@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import logo from './assets/logo_01.png';
 import './App.css';
 import { motion, AnimatePresence } from 'framer-motion';
+import { createPortal } from 'react-dom';
 import {
   Plus,
   Paperclip,
@@ -224,6 +225,16 @@ export default function App() {
   const [openQuestions, setOpenQuestions] = useState('');
   const [confirmed, setConfirmed] = useState(false);
 
+  const [showResult, setShowResult] = useState(false);
+
+  const [resultTab, setResultTab] = useState<'code' | 'preview'>('code');
+
+  const [selectedFile, setSelectedFile] = useState<'html' | 'css'>('html');
+
+  const [rejectComment, setRejectComment] = useState('');
+
+  const [hasResult, setHasResult] = useState(false);
+
   const isFormValid =
     taskTitle.trim() !== '' &&
     targetPage.trim() !== '' &&
@@ -329,6 +340,31 @@ export default function App() {
     }
   };
 
+  const beforeCode = [
+    '<article class="course-card">',
+    '  <h3>Основы веб-дизайна</h3>',
+    '  <p>Практический курс по интерфейсам.</p>',
+    '  <a href="form.html" class="btn-link">Записаться</a>',
+    '</article>'
+  ];
+
+  const afterCode = [
+    '<article class="course-card">',
+    '  <h3>Основы веб-дизайна</h3>',
+    '  <p>Практический курс по интерфейсам.</p>',
+    '  <a href="form.html" class="btn-cta-accent">Записаться онлайн</a>',
+    '</article>'
+  ];
+
+  const afterCss = [
+    '.btn-cta-accent {',
+    '  background: #ff9d24;',
+    '  color: #15110c;',
+    '  padding: 12px 20px;',
+    '  border-radius: 8px;',
+    '}'
+  ];
+
   return (
     <div className="flex h-screen overflow-hidden">
       <Particles />
@@ -413,7 +449,11 @@ export default function App() {
 
           <div className="header-right">
 
-            <button className="header-button">
+            <button
+              className="header-button"
+              disabled={!hasResult}
+              onClick={() => setShowResult(true)}
+            >
               <Eye size={14} />
               Открыть последнюю правку
             </button>
@@ -678,7 +718,11 @@ export default function App() {
                       onClick={() => {
                         if (!canSubmit) return;
 
-                        console.log('Карточка подтверждена');
+                        setResultTab('code');
+                        setSelectedFile('html');
+                        setRejectComment('');
+                        setHasResult(true);
+                        setShowResult(true);
                       }}
                     >
                     Передать агенту
@@ -690,6 +734,250 @@ export default function App() {
               </section>
             )}
           </div>
+
+          {/* Agent Result Modal */}
+          {showResult && createPortal(
+            <div
+              className="result-overlay"
+              onClick={() => setShowResult(false)}
+            >
+              <div
+                className="result-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Результат работы агента"
+                onClick={(e) => e.stopPropagation()}
+              >
+
+                {/* Заголовок окна */}
+                <div className="result-header">
+                  <span>
+                    🔍 Результат работы агента — Задача #T1 (Попытка #1)
+                  </span>
+
+                  <button
+                    className="result-close"
+                    aria-label="Закрыть окно"
+                    onClick={() => setShowResult(false)}
+                  >
+                    ×
+                  </button>
+                </div>
+
+                {/* Переключатели */}
+                <div className="result-toolbar">
+
+                  <div className="result-tabs">
+
+                    <button
+                      className={resultTab === 'code' ? 'active' : ''}
+                      onClick={() => setResultTab('code')}
+                    >
+                      {'</>'} Код: Было / Стало
+                    </button>
+
+                    <button
+                      className={resultTab === 'preview' ? 'active' : ''}
+                      onClick={() => setResultTab('preview')}
+                    >
+                      👁 Предпросмотр сайта
+                    </button>
+
+                  </div>
+
+                  <div className="result-files">
+
+                    <button
+                      className={selectedFile === 'html' ? 'active' : ''}
+                      onClick={() => setSelectedFile('html')}
+                    >
+                      catalog.html (+1 / -1)
+                    </button>
+
+                    <button
+                      className={selectedFile === 'css' ? 'active' : ''}
+                      onClick={() => setSelectedFile('css')}
+                    >
+                      style.css (+6 / -0)
+                    </button>
+
+                  </div>
+
+                </div>
+
+                {/* Содержимое окна */}
+                <div className="result-content">
+
+                  {resultTab === 'code' ? (
+
+                    <>
+                      {/* Старый код */}
+                      <div className="result-column">
+
+                        <div className="result-column-title">
+                          БЫЛО (Рабочая версия)
+                        </div>
+
+                        <div className="result-code">
+
+                          {selectedFile === 'html' ? (
+                            beforeCode.map((line, index) => (
+                              <div
+                                key={index}
+                                className={`code-line ${
+                                  index === 3 ? 'code-removed' : ''
+                                }`}
+                              >
+                                <span className="line-number">
+                                  {index + 38}
+                                </span>
+
+                                <code>
+                                  {index === 3 ? '- ' : '  '}
+                                  {line}
+                                </code>
+                              </div>
+                            ))
+                          ) : (
+                            <div className="empty-code">
+                              Новые стили отсутствуют
+                            </div>
+                          )}
+
+                        </div>
+                      </div>
+
+                      {/* Новый код */}
+                      <div className="result-column">
+
+                        <div className="result-column-title">
+                          СТАЛО (Предложение агента)
+                        </div>
+
+                        <div className="result-code">
+
+                          {(selectedFile === 'html'
+                            ? afterCode
+                            : afterCss
+                          ).map((line, index) => (
+
+                            <div
+                              key={index}
+                              className={`code-line ${
+                                selectedFile === 'css' || index === 3
+                                  ? 'code-added'
+                                  : ''
+                              }`}
+                            >
+                              <span className="line-number">
+                                {selectedFile === 'html'
+                                  ? index + 38
+                                  : index + 1}
+                              </span>
+
+                              <code>
+                                {selectedFile === 'css' || index === 3
+                                  ? '+ '
+                                  : '  '}
+                                {line}
+                              </code>
+                            </div>
+
+                          ))}
+
+                        </div>
+                      </div>
+                    </>
+
+                  ) : (
+
+                    <>
+                      {/* Предпросмотр старого сайта */}
+                      <div className="result-column preview-column">
+
+                        <div className="result-column-title">
+                          БЫЛО • Рабочая копия
+                        </div>
+
+                        <iframe
+                          title="Сайт до изменений"
+                          sandbox=""
+                          srcDoc={`
+                            <h3>Основы веб-дизайна</h3>
+                            <p>Практический курс по интерфейсам.</p>
+                            <a>Записаться</a>
+                          `}
+                        />
+
+                      </div>
+
+                      {/* Предпросмотр нового сайта */}
+                      <div className="result-column preview-column">
+
+                        <div className="result-column-title">
+                          СТАЛО • Предпросмотр правки
+                        </div>
+
+                        <iframe
+                          title="Сайт после изменений"
+                          sandbox=""
+                          srcDoc={`
+                            <h3>Основы веб-дизайна</h3>
+                            <p>Практический курс по интерфейсам.</p>
+                            <button style="
+                              background: orange;
+                              padding: 12px 20px;
+                              border: none;
+                              border-radius: 8px;
+                            ">
+                              Записаться онлайн
+                            </button>
+                          `}
+                        />
+
+                      </div>
+                    </>
+
+                  )}
+
+                </div>
+
+                {/* Нижняя панель */}
+                <div className="result-footer">
+
+                  <input
+                    placeholder="Комментарий при отклонении..."
+                    value={rejectComment}
+                    onChange={(e) => setRejectComment(e.target.value)}
+                  />
+
+                  <button
+                    className="result-reject"
+                    disabled={!rejectComment.trim()}
+                    onClick={() => {
+                      console.log('Правка отклонена:', rejectComment);
+                      setShowResult(false);
+                    }}
+                  >
+                    ✕ Отклонить с комментарием
+                  </button>
+
+                  <button
+                    className="result-accept"
+                    onClick={() => {
+                      console.log('Правка принята');
+                      setShowResult(false);
+                    }}
+                  >
+                    ✓ Принять правку
+                  </button>
+
+                </div>
+
+                  </div>
+                </div>,
+                document.body
+              )}
       </main>
     </div>
   );
