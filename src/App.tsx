@@ -1,25 +1,21 @@
 import React, { useState, useRef, useEffect } from 'react';
+import logo from './assets/logo_01.png';
+import './App.css';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Send,
   Plus,
+  Paperclip,
+  Code,
+  SendHorizontal,
   MessageSquare,
   Trash2,
-  Code2,
   Terminal,
   Cpu,
-  Database,
-  Globe,
   Sparkles,
   Menu,
   X,
   Copy,
   Check,
-  Zap,
-  BookOpen,
-  GitBranch,
-  Bug,
-  Layers,
 } from 'lucide-react';
 
 interface Message {
@@ -200,15 +196,6 @@ function Particles() {
   );
 }
 
-const SUGGESTIONS = [
-  { icon: Code2, text: 'Объясни замыкания в JavaScript', color: 'text-yellow-400' },
-  { icon: GitBranch, text: 'Как работает Git rebase?', color: 'text-orange-400' },
-  { icon: Database, text: 'Оптимизация SQL запросов', color: 'text-blue-400' },
-  { icon: Bug, text: 'Дебаг алгоритмов', color: 'text-red-400' },
-  { icon: Layers, text: 'Архитектурные паттерны', color: 'text-green-400' },
-  { icon: Zap, text: 'React хуки и оптимизация', color: 'text-purple-400' },
-];
-
 export default function App() {
   const [chats, setChats] = useState<Chat[]>([
     {
@@ -322,7 +309,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen bg-devora-900 overflow-hidden">
+    <div className="flex h-screen overflow-hidden">
       <Particles />
 
       {/* Sidebar */}
@@ -426,7 +413,7 @@ export default function App() {
         {/* Messages / Landing */}
         <div className="flex-1 overflow-y-auto">
           {showLanding ? (
-            <LandingView onSuggestionClick={(text) => sendMessage(text)} />
+            <LandingView />
           ) : (
             <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
               {activeChat.messages.map((message) => (
@@ -471,42 +458,37 @@ export default function App() {
         </div>
 
         {/* Input Area */}
-        <div className="border-t border-devora-700 bg-devora-800/50 backdrop-blur-sm p-4">
-          <div className="max-w-4xl mx-auto">
-            <div className="flex items-end gap-3 bg-devora-700 rounded-2xl border border-devora-600 focus-within:border-devora-400 transition-colors p-2">
-              <textarea
-                ref={inputRef}
-                value={input}
-                onChange={(e) => {
-                  setInput(e.target.value);
-                  e.target.style.height = '40px';
-                  e.target.style.height = Math.min(e.target.scrollHeight, 128) + 'px';
-                }}
-                onKeyDown={handleKeyDown}
-                placeholder="Спросите о программировании..."
-                rows={1}
-                className="flex-1 bg-transparent resize-none outline-none px-3 py-2 text-sm placeholder-devora-300 max-h-32"
-                style={{ minHeight: '40px' }}
-              />
-              <button
-                onClick={() => sendMessage()}
-                disabled={!input.trim() || isTyping}
-                className="p-2.5 rounded-xl bg-devora-400 hover:bg-devora-300 disabled:opacity-30 disabled:hover:bg-devora-400 transition-all duration-200"
-              >
-                <Send size={16} className="text-white" />
+          <div className="chat-input">
+            <textarea
+              className="chat-textarea"
+              placeholder="Скажите ХИХИШНИКУ что исправить"
+            />
+
+            <div className="chat-toolbar">
+              <button className="tool-button">
+                <Plus size={18} />
+              </button>
+
+              <button className="tool-button">
+                <Paperclip size={18} />
+              </button>
+
+              <button className="tool-button">
+                <Code size={18} />
+                Code Mode
+              </button>
+
+              <button className="send-button">
+                <SendHorizontal size={18} />
               </button>
             </div>
-            <p className="text-center text-xs text-devora-300 mt-2">
-              Devora может допускать ошибки. Проверяйте важную информацию.
-            </p>
           </div>
-        </div>
       </main>
     </div>
   );
 }
 
-function LandingView({ onSuggestionClick }: { onSuggestionClick: (text: string) => void }) {
+function LandingView() {
   return (
     <div className="flex flex-col items-center justify-center h-full px-4 py-12">
       <motion.div
@@ -515,57 +497,7 @@ function LandingView({ onSuggestionClick }: { onSuggestionClick: (text: string) 
         transition={{ duration: 0.5 }}
         className="text-center mb-10"
       >
-        <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-devora-400 via-neon-purple to-neon-blue flex items-center justify-center mx-auto mb-6 shadow-lg shadow-devora-400/20">
-          <Cpu size={36} className="text-white" />
-        </div>
-        <h2 className="text-4xl font-bold gradient-text mb-3">Devora</h2>
-        <p className="text-devora-200 text-lg">
-          Ваш AI-помощник в мире программирования
-        </p>
-        <p className="text-devora-300 text-sm mt-2">
-          Задайте вопрос о коде, алгоритмах, архитектурах и технологиях
-        </p>
-      </motion.div>
-
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.3, duration: 0.5 }}
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-w-3xl w-full"
-      >
-        {SUGGESTIONS.map((suggestion, index) => (
-          <motion.button
-            key={index}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.4 + index * 0.1 }}
-            onClick={() => onSuggestionClick(suggestion.text)}
-            className="flex items-center gap-3 p-4 rounded-xl bg-devora-700/50 border border-devora-600 hover:border-devora-400 hover:bg-devora-700 transition-all duration-200 text-left group"
-          >
-            <suggestion.icon size={18} className={`${suggestion.color} shrink-0 group-hover:scale-110 transition-transform`} />
-            <span className="text-sm text-devora-100">{suggestion.text}</span>
-          </motion.button>
-        ))}
-      </motion.div>
-
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ delay: 1 }}
-        className="mt-10 flex items-center gap-6 text-devora-300 text-xs"
-      >
-        <div className="flex items-center gap-2">
-          <BookOpen size={14} />
-          <span>Знание 50+ языков</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Globe size={14} />
-          <span>Актуальные технологии</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Zap size={14} />
-          <span>Мгновенные ответы</span>
-        </div>
+        <img src={logo} alt="Logo" className="w-150 h-150 flex items-center justify-center mx-auto mb-6" />
       </motion.div>
     </div>
   );

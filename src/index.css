@@ -36,18 +36,11 @@
 }
 
 body {
-  background: #0a0a1a;
+  background-image: url('./assets/fon.png');
+  background-repeat: no-repeat;
+  background-size: cover;
   color: #e0e0e0;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-}
-
-@keyframes pulse-glow {
-  0%, 100% {
-    box-shadow: 0 0 5px rgba(107, 92, 231, 0.3), 0 0 10px rgba(107, 92, 231, 0.2);
-  }
-  50% {
-    box-shadow: 0 0 10px rgba(107, 92, 231, 0.5), 0 0 20px rgba(107, 92, 231, 0.3);
-  }
 }
 
 @keyframes typing {
@@ -83,25 +76,6 @@ body {
   background-clip: text;
 }
 
-.glow-border {
-  position: relative;
-}
-
-.glow-border::before {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  background: linear-gradient(135deg, #6b5ce7, #00d4ff, #b44aff);
-  opacity: 0;
-  transition: opacity 0.3s;
-  z-index: -1;
-}
-
-.glow-border:hover::before {
-  opacity: 1;
-}
-
 .code-block {
   background: #1e1e2e;
   border: 1px solid #313244;
@@ -111,21 +85,6 @@ body {
   font-size: 13px;
   line-height: 1.6;
   overflow-x: auto;
-}
-
-.message-enter {
-  animation: messageSlideIn 0.3s ease-out;
-}
-
-@keyframes messageSlideIn {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .particle {
