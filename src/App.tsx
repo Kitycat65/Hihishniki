@@ -12,14 +12,11 @@ import {
   Trash2,
   Terminal,
   Cpu,
-  Sparkles,
   Bot,
   Eye,
   Clipboard,
   Clock,
   Undo2,
-  Menu,
-  X,
   Copy,
   Check,
 } from 'lucide-react';
@@ -214,7 +211,7 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState(chats[0].id);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const sidebarOpen = true;
   const [showLanding, setShowLanding] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [taskTitle, setTaskTitle] = useState('');

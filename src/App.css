@@ -181,14 +181,6 @@
   color: #ffffff;
 }
 
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #ff9d24;
-  box-shadow: 0 0 10px #ff9d24;
-}
-
 .header-button {
   display: flex;
   align-items: center;

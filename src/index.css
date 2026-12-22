@@ -1,19 +1,12 @@
 @import "tailwindcss";
 
 @theme {
-  --color-devora-900: #0a0a1a;
-  --color-devora-800: #12122a;
   --color-devora-700: #1a1a3e;
   --color-devora-600: #252552;
-  --color-devora-500: #3d3d7a;
   --color-devora-400: #6b5ce7;
-  --color-devora-300: #8b7cf7;
   --color-devora-200: #b8a9ff;
-  --color-devora-100: #e0d9ff;
   --color-neon-green: #00ff88;
   --color-neon-blue: #00d4ff;
-  --color-neon-purple: #b44aff;
-  --color-code-bg: #1e1e2e;
   --color-code-border: #313244;
 }
 
@@ -59,21 +52,6 @@ body {
 
 .typing-dot:nth-child(3) {
   animation-delay: 0.4s;
-}
-
-@keyframes gradient-shift {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
-}
-
-.gradient-text {
-  background: linear-gradient(135deg, #6b5ce7, #00d4ff, #b44aff);
-  background-size: 200% 200%;
-  animation: gradient-shift 4s ease infinite;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
 }
 
 .code-block {
