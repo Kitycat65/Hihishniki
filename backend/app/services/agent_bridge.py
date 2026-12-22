@@ -1,0 +1,465 @@
+from __future__ import annotations
+
+"""
+AGENT & GIT SANDBOX BRIDGE (Unified Backend Dev 1 + Backend Dev 2)
+==================================================================
+
+Uses Backend Dev 2's production-grade `GitSandbox` (`app/services/git_sandbox.py`)
+under the hood for:
+  - Atomic Git commits via temporary clone + `git bundle`
+  - Snapshot integrity checks (`snapshot_hash` + `base_commit`)
+  - Strict sandbox validation (no symlinks, no path traversal, no empty/deleted files)
+  - Two-step selective rollback with conflict detection (`preview_rollback` + `confirm_rollback`)
+
+Backend Dev 2 only needs to tune `_call_qwen_llm(...)` once Qwen API credentials arrive.
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from app.config import (
+    AGENT_MODE,
+    LLM_API_KEY,
+    LLM_BASE_URL,
+    LLM_MODEL,
+    LLM_TIMEOUT_SECONDS,
+    STORAGE_DIR,
+)
+from app.services.git_sandbox import (
+    SITE_FILES,
+    GitSandbox,
+    SandboxError,
+    site_contents,
+)
+
+# Shared singleton sandbox instance used by all routers & preview routes
+sandbox = GitSandbox(STORAGE_DIR, preview_base="/preview/staging")
+
+
+@dataclass
+class AgentRunResult:
+    mode: str
+    stage_id: str
+    preview_url: str | None
+    changed_files: list[str]
+    diff: str
+    file_diffs: list[dict[str, Any]]
+    summary: str
+    prompt_used: str
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RollbackPreviewResult:
+    stage_id: str
+    preview_url: str | None
+    can_rollback_cleanly: bool
+    has_conflicts: bool
+    conflict_files: list[str]
+    conflict_details: str
+    changed_files: list[str]
+    diff: str
+    file_diffs: list[dict[str, Any]]
+
+
+def resolve_sandbox_page(page_text: str, files: list[str]) -> str:
+    """Extracts a valid HTML filename in SITE_FILES from human-readable task.page or task.files."""
+    candidates = [page_text or ""] + list(files or [])
+    for item in candidates:
+        for html_name in ("index.html", "lesson.html", "signup.html", "about.html"):
+            if html_name in (item or "").lower():
+                return html_name
+    return "index.html"
+
+
+def _normalize_task_files(files: list[str]) -> list[str]:
+    result: list[str] = []
+    for raw in files or []:
+        cleaned = (raw or "").strip().replace("\\", "/").lstrip("/")
+        if cleaned.startswith("site/"):
+            cleaned = cleaned[len("site/") :]
+        if cleaned in SITE_FILES and cleaned not in result:
+            result.append(cleaned)
+    return result
+
+
+def _normalize_title_for_sandbox(title: str, task_id: int) -> str:
+    single_line = re.sub(r"[\x00-\x1f\x7f]+", " ", (title or "").strip())
+    single_line = re.sub(r"\s+", " ", single_line).strip()
+    if not single_line:
+        single_line = f"Task {task_id}"
+    return single_line[:160]
+
+
+def _run_extra_html_css_checks(file_diffs: list[dict[str, Any]]) -> list[str]:
+    warnings: list[str] = []
+    for fd in file_diffs:
+        path = fd["path"]
+        before = fd["before"]
+        after = fd["after"]
+
+        if path.endswith(".html"):
+            for tag in ("<header", "<main", "<footer"):
+                if tag in before.lower() and tag not in after.lower():
+                    warnings.append(
+                        f"В файле {path} пропал структурный блок {tag}> — возможна потеря контента."
+                    )
+
+        for match in re.finditer(r"(?:^|[;\s{])width\s*:\s*(\d+)px", after, flags=re.IGNORECASE):
+            px = int(match.group(1))
+            if px > 375 and match.group(0) not in before:
+                warnings.append(
+                    f"В файле {path} добавлена фиксированная ширина {px}px (> 375px) — риск горизонтального скролла на 375 px."
+                )
+    return warnings
+
+
+# ---------------------------------------------------------------------------
+# Prompt Builder & Qwen / OpenAI-Compatible Client
+# ---------------------------------------------------------------------------
+
+def _build_agent_prompt(
+    task_payload: dict[str, Any],
+    site_snapshot: dict[str, str],
+    previous_attempt: dict[str, Any] | None = None,
+) -> str:
+    parts = [
+        "КАРТОЧКА ПОДТВЕРЖДЁННОЙ ЗАДАЧИ:",
+        json.dumps(task_payload, ensure_ascii=False, indent=2),
+    ]
+    if previous_attempt:
+        parts.extend(
+            [
+                "\nПРЕДЫДУЩАЯ ПОПЫТКА БЫЛА ОТКЛОНЕНА ЧЕЛОВЕКОМ.",
+                f"Комментарий ревьюера (ОБЯЗАТЕЛЬНО ИСПРАВИТЬ): {previous_attempt.get('comment', '')}",
+                f"Предыдущий diff:\n{previous_attempt.get('diff', '')}",
+            ]
+        )
+
+    parts.append("\nТЕКУЩИЕ ФАЙЛЫ САЙТА (папка site/):")
+    for rel_path, content in site_snapshot.items():
+        parts.append(f"\n--- FILE: {rel_path} ---\n{content}")
+
+    return "\n".join(parts)
+
+
+SYSTEM_PROMPT = """Ты — аккуратный ИИ-агент для внесения точечных правок в статический сайт под контролем человека.
+ЖЁСТКИЕ ПРАВИЛА:
+1. Выполняй СТРОГО ТОЛЬКО то, что указано в карточке задачи (поля change, expected_result, acceptance_checks). Никакой самодеятельности и лишних улучшений!
+2. СТРОГО ЗАПРЕЩЕНО удалять файлы или вырезать существующие разделы сайта.
+3. Если передан комментарий ревьюера к отклонённой попытке — строго учти его.
+4. Верни ТОЛЬКО валидный JSON без markdown-обёртки следующего формата:
+{
+  "summary": "Краткое описание внесённых изменений на русском",
+  "files": [
+    {
+      "path": "имя_файла_например_index.html",
+      "content": "ПОЛНОЕ новое содержимое изменённого файла"
+    }
+  ]
+}
+В массив "files" включай ТОЛЬКО те файлы, которые действительно изменились."""
+
+
+def _extract_json_object(raw_text: str) -> dict[str, Any]:
+    cleaned = raw_text.strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            return json.loads(cleaned[start : end + 1])
+        raise
+
+
+def _call_qwen_llm(user_prompt: str) -> tuple[str, dict[str, str]]:
+    if not LLM_BASE_URL:
+        raise RuntimeError("LLM_BASE_URL не задан в .env — укажите адрес локального Qwen API")
+
+    endpoint = LLM_BASE_URL.rstrip("/")
+    if not endpoint.endswith("/chat/completions"):
+        endpoint = f"{endpoint}/chat/completions"
+
+    headers = {"Content-Type": "application/json"}
+    if LLM_API_KEY:
+        headers["Authorization"] = f"Bearer {LLM_API_KEY}"
+
+    payload = {
+        "model": LLM_MODEL,
+        "temperature": 0.1,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+
+    with httpx.Client(timeout=LLM_TIMEOUT_SECONDS) as client:
+        response = client.post(endpoint, headers=headers, json=payload)
+        response.raise_for_status()
+        data = response.json()
+
+    content = data["choices"][0]["message"]["content"]
+    parsed = _extract_json_object(content)
+    changed_map: dict[str, str] = {}
+    for item in parsed.get("files") or []:
+        raw_path = (item.get("path") or "").strip().replace("\\", "/").lstrip("/")
+        if raw_path.startswith("site/"):
+            raw_path = raw_path[len("site/") :]
+        changed_map[raw_path] = item.get("content")
+    summary = parsed.get("summary") or "Правка сгенерирована языковой моделью"
+    return summary, changed_map
+
+
+# ---------------------------------------------------------------------------
+# Smart Built-in Mock Generator (Works out-of-the-box before Qwen key arrives)
+# ---------------------------------------------------------------------------
+
+def _generate_mock_patches(
+    task_payload: dict[str, Any],
+    site_snapshot: dict[str, str],
+    previous_attempt: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, str]]:
+    combined_text = " ".join(
+        [
+            task_payload.get("source_message", ""),
+            task_payload.get("title", ""),
+            task_payload.get("change", ""),
+            (previous_attempt or {}).get("comment", ""),
+        ]
+    )
+    target_files = _normalize_task_files(task_payload.get("files") or []) or list(site_snapshot.keys())
+
+    patches: dict[str, str] = {}
+    notes: list[str] = []
+
+    # 1. Year replacement pattern (e.g. 2019 -> 2026)
+    year_match = re.search(r"\b(20\d{2})\b.*?\b(20\d{2})\b", combined_text)
+    if year_match and year_match.group(1) != year_match.group(2):
+        old_y, new_y = year_match.group(1), year_match.group(2)
+        for path in target_files:
+            src = patches.get(path, site_snapshot[path])
+            if old_y in src:
+                patches[path] = src.replace(old_y, new_y)
+        if patches:
+            notes.append(f"Обновлён год {old_y} → {new_y}")
+
+    # 2. Typo fix pattern ("програмирован..." -> "программирован...")
+    if "програмир" in combined_text.lower() or "опечат" in combined_text.lower():
+        for path in target_files:
+            src = patches.get(path, site_snapshot[path])
+            updated = re.sub(
+                r"програмирован([а-яё]*)",
+                r"программирован\1",
+                src,
+                flags=re.IGNORECASE,
+            )
+            if updated != src:
+                patches[path] = updated
+                notes.append(f"Исправлена опечатка в {path}")
+
+    # 3. Free filter pattern ("Бесплатно", price === 0)
+    if "бесплатн" in combined_text.lower() and "фильтр" in combined_text.lower():
+        idx_html = patches.get("index.html", site_snapshot.get("index.html", ""))
+        cat_js = patches.get("catalog.js", site_snapshot.get("catalog.js", ""))
+        if idx_html and 'id="freeOnly"' not in idx_html and "</select>" in idx_html:
+            patches["index.html"] = idx_html.replace(
+                "</select>",
+                '</select>\n        <label style="display:inline-flex;align-items:center;gap:6px;margin-left:8px;">'
+                '<input type="checkbox" id="freeOnly" /> Бесплатно</label>',
+                1,
+            )
+        if cat_js and "freeOnly" not in cat_js:
+            patches["catalog.js"] = (
+                cat_js
+                + "\n// Фильтр «Бесплатно» (price === 0)\n"
+                + "(function(){\n"
+                + "  const cb = document.getElementById('freeOnly');\n"
+                + "  if (!cb) return;\n"
+                + "  const applyFreeFilter = () => {\n"
+                + "    document.querySelectorAll('.card, .lesson-card, [data-price]').forEach((el) => {\n"
+                + "      if (!cb.checked) { el.style.display = ''; return; }\n"
+                + "      const txt = (el.textContent || '').toLowerCase();\n"
+                + "      const isFree = txt.includes('бесплат') || /\\b0\\s*₽/.test(txt) || /цена:\\s*0\\b/.test(txt);\n"
+                + "      el.style.display = isFree ? '' : 'none';\n"
+                + "    });\n"
+                + "  };\n"
+                + "  cb.addEventListener('change', applyFreeFilter);\n"
+                + "  document.addEventListener('input', () => setTimeout(applyFreeFilter, 0));\n"
+                + "  document.addEventListener('change', () => setTimeout(applyFreeFilter, 0));\n"
+                + "})();\n"
+            )
+            notes.append("Добавлен фильтр «Бесплатно» в index.html и catalog.js")
+
+    # 4. Generic quoted string replacement: «Старый текст» -> «Новый текст»
+    quoted = re.findall(
+        r"«([^»]{1,80})»",
+        task_payload.get("change", "") + " " + task_payload.get("source_message", ""),
+    )
+    if len(quoted) >= 2 and quoted[0] != quoted[1]:
+        old_str, new_str = quoted[0], quoted[1]
+        for path in list(dict.fromkeys(target_files + ["index.html", "catalog.js"])):
+            if path not in site_snapshot:
+                continue
+            src = patches.get(path, site_snapshot[path])
+            if old_str in src:
+                patches[path] = src.replace(old_str, new_str)
+                notes.append(f"Заменён текст «{old_str}» → «{new_str}» в {path}")
+
+    # 5. Responsive 375px table fix if mentioned
+    if "375" in combined_text and ("таблиц" in combined_text.lower() or "schedule-table" in combined_text.lower()):
+        css = patches.get("styles.css", site_snapshot.get("styles.css", ""))
+        if "1100px" in css:
+            patches["styles.css"] = css.replace("width: 1100px;", "width: 100%; max-width: 100%;")
+            notes.append("Исправлена фиксированная ширина таблицы 1100px для 375px")
+
+    # 6. Make button more prominent
+    if "button-secondary" in combined_text or ("записаться" in combined_text.lower() and "синей" in combined_text.lower()):
+        lesson = patches.get("lesson.html", site_snapshot.get("lesson.html", ""))
+        if "button-secondary" in lesson:
+            patches["lesson.html"] = lesson.replace("button-secondary", "button")
+            notes.append("Обновлён класс кнопки на основной стиль .button в lesson.html")
+
+    summary = (
+        "[Mock-режим] " + "; ".join(notes)
+        if notes
+        else "[Mock-режим] Подготовлена черновая попытка (подключите Qwen в .env для свободной генерации)"
+    )
+    return summary, patches
+
+
+# ---------------------------------------------------------------------------
+# 4 Public Contract Functions powered by teammate's GitSandbox
+# ---------------------------------------------------------------------------
+
+def run_agent(
+    *,
+    project_slug: str,
+    task_id: int,
+    task_payload: dict[str, Any],
+    previous_attempt: dict[str, Any] | None = None,
+    requested_mode: str = "auto",
+    manual_files: list[dict[str, str]] | None = None,
+    manual_summary: str = "",
+) -> AgentRunResult:
+    repo = sandbox._project(project_slug)
+    site_snapshot = site_contents(repo)
+    prompt_used = _build_agent_prompt(task_payload, site_snapshot, previous_attempt)
+
+    effective_mode = requested_mode
+    if effective_mode == "auto":
+        if AGENT_MODE == "llm" or (AGENT_MODE == "auto" and LLM_BASE_URL):
+            effective_mode = "llm"
+        else:
+            effective_mode = "mock"
+
+    if effective_mode == "manual":
+        if not manual_files:
+            raise SandboxError("Для режима manual необходимо передать список manual_files", 400)
+        changed_map = {
+            (m.get("path") or "").strip().replace("\\", "/").lstrip("/"): m.get("content")
+            for m in manual_files
+        }
+        summary = manual_summary or "Ручная правка через операторский интерфейс"
+    elif effective_mode == "llm":
+        summary, changed_map = _call_qwen_llm(prompt_used)
+    else:
+        summary, changed_map = _generate_mock_patches(task_payload, site_snapshot, previous_attempt)
+
+    page = resolve_sandbox_page(task_payload.get("page", ""), task_payload.get("files") or [])
+    task_files = _normalize_task_files(task_payload.get("files") or [])
+    safe_title = _normalize_title_for_sandbox(task_payload.get("title", ""), task_id)
+
+    stage_res = sandbox.create_staging(
+        project_id=project_slug,
+        task_id=f"t{task_id}",
+        title=safe_title,
+        page=page,
+        task_files=task_files,
+        changed_files=changed_map,
+    )
+
+    changes = stage_res.get("changes") or []
+    changed_files = [ch["path"] for ch in changes]
+    unified_diff = "\n".join(ch["unified_diff"] for ch in changes)
+    file_diffs = [
+        {
+            "path": ch["path"],
+            "before": ch["before"],
+            "after": ch["after"],
+            "diff": ch["unified_diff"],
+            "lines_added": ch.get("lines_added", 0),
+            "lines_removed": ch.get("lines_removed", 0),
+        }
+        for ch in changes
+    ]
+    warnings = list(stage_res.get("warnings") or []) + _run_extra_html_css_checks(file_diffs)
+
+    return AgentRunResult(
+        mode=effective_mode,
+        stage_id=stage_res["stage_id"],
+        preview_url=stage_res.get("preview_url"),
+        changed_files=changed_files,
+        diff=unified_diff,
+        file_diffs=file_diffs,
+        summary=summary,
+        prompt_used=prompt_used,
+        warnings=warnings,
+    )
+
+
+def apply_attempt(*, project_slug: str, stage_id: str) -> str:
+    res = sandbox.apply_staging(project_slug, stage_id)
+    return res["commit_hash"]
+
+
+def preview_rollback(
+    *,
+    project_slug: str,
+    task_id: int,
+    commit_hash: str,
+    page: str = "index.html",
+) -> RollbackPreviewResult:
+    res = sandbox.preview_rollback(
+        project_id=project_slug,
+        task_id=f"t{task_id}",
+        commit_hash=commit_hash,
+        page=page,
+    )
+    changes = res.get("changes") or []
+    changed_files = [ch["path"] for ch in changes]
+    unified_diff = "\n".join(ch["unified_diff"] for ch in changes)
+    file_diffs = [
+        {
+            "path": ch["path"],
+            "before": ch["before"],
+            "after": ch["after"],
+            "diff": ch["unified_diff"],
+            "lines_added": ch.get("lines_added", 0),
+            "lines_removed": ch.get("lines_removed", 0),
+        }
+        for ch in changes
+    ]
+    has_conflicts = bool(res.get("has_conflicts"))
+    return RollbackPreviewResult(
+        stage_id=res["stage_id"],
+        preview_url=res.get("preview_url"),
+        can_rollback_cleanly=not has_conflicts,
+        has_conflicts=has_conflicts,
+        conflict_files=list(res.get("conflict_files") or []),
+        conflict_details=res.get("conflict_details") or "",
+        changed_files=changed_files,
+        diff=unified_diff,
+        file_diffs=file_diffs,
+    )
+
+
+def confirm_rollback(*, project_slug: str, stage_id: str) -> str:
+    res = sandbox.confirm_rollback(project_slug, stage_id)
+    return res["commit_hash"]
