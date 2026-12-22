@@ -1,0 +1,348 @@
+"""Versioned staging for the bundled Open City training site.
+
+Integrated from teammate's branch `backend/git-sandbox-review` (`backend-staging/backend/git_sandbox.py`).
+"""
+
+import difflib
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import uuid
+from contextlib import closing, contextmanager
+from pathlib import Path
+from urllib.parse import quote
+
+from app.services.git_utils import resolve_git_executable
+
+
+SITE_FILES = (
+    "about.html", "catalog.js", "index.html", "lesson.html", "signup.html", "styles.css",
+)
+MAX_FILE_BYTES = 256 * 1024
+SEED = Path(__file__).resolve().parent.parent.parent / "site_seed"
+
+
+class SandboxError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def identifier(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", value):
+        raise SandboxError("Используйте идентификатор из строчных латинских букв, цифр, '-' и '_'.")
+    if re.fullmatch(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", value):
+        raise SandboxError("Зарезервированный идентификатор.")
+    return value
+
+
+def safe_path(root, *parts):
+    path = root
+    for part in parts:
+        if part in {"", ".", ".."} or any(char in part for char in "/\\:"):
+            raise SandboxError("Недопустимый путь.")
+        path = path / part
+        if path.is_symlink() or path.is_junction():
+            raise SandboxError("Ссылки и точки подключения в песочнице запрещены.")
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise SandboxError("Путь находится вне песочницы.")
+    return path
+
+
+def git(repo, *args, check=True):
+    # Commands come from the engine. Content from proposals is only written as data.
+    git_bin = resolve_git_executable()
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+    result = subprocess.run(
+        [
+            git_bin, "-c", "core.hooksPath=" + os.devnull, "-c", "core.autocrlf=false",
+            "-c", "commit.gpgsign=false", "-c", "user.name=Site Sandbox",
+            "-c", "user.email=sandbox@example.invalid", "-C", str(repo), *args,
+        ],
+        env=env, capture_output=True, timeout=30,
+    )
+    if check and result.returncode:
+        raise SandboxError(result.stderr.decode("utf-8", errors="replace").strip()
+                           or "Операция Git завершилась ошибкой.", 500)
+    return result
+
+
+def site_contents(root, *, conflict_preview=False):
+    if not root.is_dir():
+        raise SandboxError("Копия сайта отсутствует.", 404)
+    allowed = {*SITE_FILES, ".git"}
+    if {entry.name for entry in root.iterdir()} - allowed:
+        raise SandboxError("Копия содержит посторонние файлы.")
+    files = {}
+    for name in SITE_FILES:
+        path = safe_path(root, name)
+        if conflict_preview and not path.exists():
+            continue
+        if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+            raise SandboxError(f"Файл отсутствует или слишком велик: {name}.")
+        try:
+            contents = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise SandboxError(f"Файл должен быть в UTF-8: {name}.") from error
+        if not conflict_preview and (not contents.strip() or "\0" in contents):
+            raise SandboxError(f"Пустой или двоичный файл запрещён: {name}.")
+        files[name] = contents
+    return files
+
+
+def snapshot_hash(files):
+    payload = json.dumps(files, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def compare(before, after):
+    changes = []
+    for name in SITE_FILES:
+        old, new = before.get(name, ""), after.get(name, "")
+        if old == new:
+            continue
+        old_lines, new_lines = old.splitlines(keepends=True), new.splitlines(keepends=True)
+        diff_lines = difflib.unified_diff(
+            old_lines, new_lines, fromfile=f"a/{name}", tofile=f"b/{name}",
+        )
+        unified = "".join(
+            line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n"
+            for line in diff_lines
+        )
+        blocks = difflib.SequenceMatcher(None, old_lines, new_lines).get_opcodes()
+        changes.append({
+            "path": name,
+            "before": old,
+            "after": new,
+            "unified_diff": unified,
+            "lines_added": sum(j2 - j1 for tag, _, _, j1, j2 in blocks if tag != "equal"),
+            "lines_removed": sum(i2 - i1 for tag, i1, i2, _, _ in blocks if tag != "equal"),
+        })
+    return changes
+
+
+class GitSandbox:
+    def __init__(self, data_root, preview_base="/preview/staging"):
+        self.root = Path(data_root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.projects = safe_path(self.root, "projects")
+        self.staging = safe_path(self.root, "staging")
+        self.projects.mkdir(exist_ok=True)
+        self.staging.mkdir(exist_ok=True)
+        self.preview_base = preview_base.rstrip("/")
+
+    @contextmanager
+    def _locked(self):
+        # A local SQLite write lock also serializes two service processes.
+        with closing(sqlite3.connect(safe_path(self.root, "lock.sqlite"), timeout=30)) as lock:
+            lock.execute("BEGIN IMMEDIATE")
+            yield
+
+    def _project(self, project_id):
+        return safe_path(self.root, "projects", identifier(project_id), "site")
+
+    def _stage(self, stage_id):
+        return safe_path(self.root, "staging", identifier(stage_id))
+
+    @staticmethod
+    def _head(repo):
+        if not safe_path(repo, ".git").is_dir():
+            raise SandboxError("Проект не найден.", 404)
+        status = git(repo, "status", "--porcelain", "--untracked-files=all").stdout
+        if status:
+            raise SandboxError("Рабочая копия содержит несохранённые изменения.", 409)
+        return git(repo, "rev-parse", "HEAD").stdout.decode("ascii").strip()
+
+    def init_project(self, project_id):
+        with self._locked():
+            repo = self._project(project_id)
+            if repo.exists():
+                return {"project_id": project_id, "commit_hash": self._head(repo)}
+            repo.parent.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=self.projects) as folder:
+                work = Path(folder) / "site"
+                work.mkdir()
+                for name, contents in site_contents(SEED).items():
+                    (work / name).write_bytes(contents.encode("utf-8"))
+                git(work, "init", "--initial-branch=main")
+                git(work, "add", "--", *SITE_FILES)
+                git(work, "commit", "-m", "Initial site")
+                head = self._head(work)
+                work.rename(repo)
+            return {"project_id": project_id, "commit_hash": head}
+
+    def reset_project(self, project_id):
+        with self._locked():
+            repo = self._project(project_id)
+            if repo.exists():
+                shutil.rmtree(repo)
+        return self.init_project(project_id)
+
+    def _publish_stage(self, metadata, before, after):
+        stage_id = metadata["stage_id"]
+        with tempfile.TemporaryDirectory(dir=self.staging) as folder:
+            stage = Path(folder) / "stage"
+            (stage / "site").mkdir(parents=True)
+            for name, contents in after.items():
+                safe_path(stage, "site", name).write_bytes(contents.encode("utf-8"))
+            metadata["snapshot_hash"] = snapshot_hash(after)
+            (stage / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+            stage.rename(self._stage(stage_id))
+        page = next((name for name in (metadata.get("page"), "index.html", *SITE_FILES)
+                     if name in after and name.endswith(".html")), None)
+        return {
+            **{key: value for key, value in metadata.items() if key != "snapshot_hash"},
+            "preview_url": f"{self.preview_base}/{stage_id}/{quote(page)}" if page else None,
+            "changes": compare(before, after),
+        }
+
+    def create_staging(self, project_id, task_id, title, page, task_files, changed_files):
+        identifier(task_id)
+        if (not isinstance(title, str) or not title.strip() or len(title) > 160
+                or any(ord(char) < 32 or ord(char) == 127 for char in title)):
+            raise SandboxError("Название задачи должно быть одной строкой до 160 символов.")
+        if page not in SITE_FILES or not page.endswith(".html"):
+            raise SandboxError("Укажите HTML-страницу учебного сайта.")
+        if not isinstance(task_files, list) or any(
+            not isinstance(name, str) or name not in SITE_FILES for name in task_files
+        ):
+            raise SandboxError("files должен содержать имена файлов учебного сайта.")
+        if not isinstance(changed_files, dict) or not changed_files:
+            raise SandboxError("changed_files должен содержать файлы и их полный новый текст.")
+
+        with self._locked():
+            repo = self._project(project_id)
+            base = self._head(repo)
+            before = site_contents(repo)
+            after = before.copy()
+            for name, contents in changed_files.items():
+                if not isinstance(name, str) or name not in before:
+                    raise SandboxError(f"Недопустимое имя файла: {name!r}.")
+                safe_path(repo, name)
+                if not isinstance(contents, str) or not contents.strip() or "\0" in contents:
+                    raise SandboxError(f"Удаление и пустое или двоичное содержимое запрещены: {name}.")
+                try:
+                    size = len(contents.encode("utf-8"))
+                except UnicodeEncodeError as error:
+                    raise SandboxError(f"Файл должен быть в UTF-8: {name}.") from error
+                if size > MAX_FILE_BYTES:
+                    raise SandboxError(f"Файл слишком велик: {name}.")
+                after[name] = contents
+            modified = [name for name in before if before[name] != after[name]]
+            if not modified:
+                raise SandboxError("Предложение не содержит изменений.")
+            out_of_scope = [name for name in modified if name not in (task_files or [page])]
+            return self._publish_stage({
+                "stage_id": f"attempt_{uuid.uuid4().hex}",
+                "kind": "attempt", "project_id": project_id, "task_id": task_id,
+                "title": title.strip(), "page": page, "base_commit": base,
+                "out_of_scope_files": out_of_scope,
+                "warnings": [f"Файл вне списка задачи: {name}." for name in out_of_scope],
+            }, before, after)
+
+    def _clone(self, repo, folder):
+        clone = Path(folder) / "repo"
+        shutil.copytree(repo, clone, symlinks=True)
+        return clone
+
+    def preview_rollback(self, project_id, task_id, commit_hash, page="index.html"):
+        identifier(task_id)
+        if not isinstance(commit_hash, str) or not re.fullmatch(r"[a-f0-9]{40}", commit_hash):
+            raise SandboxError("Передайте полный хеш коммита задачи.")
+        if page not in SITE_FILES or not page.endswith(".html"):
+            raise SandboxError("Укажите HTML-страницу учебного сайта.")
+        with self._locked():
+            repo = self._project(project_id)
+            base = self._head(repo)
+            if git(repo, "merge-base", "--is-ancestor", commit_hash, base, check=False).returncode:
+                raise SandboxError("Коммит отсутствует в истории проекта.", 404)
+            subject = git(repo, "show", "-s", "--format=%s", commit_hash).stdout.decode("utf-8")
+            if not subject.startswith(f"Task #{task_id}: "):
+                raise SandboxError("Коммит не принадлежит указанной задаче.")
+            history = git(repo, "log", "--format=%B", base).stdout.decode("utf-8")
+            if f"Reverts-Commit: {commit_hash}" in history.splitlines():
+                raise SandboxError("Этот коммит уже откачен.", 409)
+            before = site_contents(repo)
+            with tempfile.TemporaryDirectory(dir=self.staging) as folder:
+                clone = self._clone(repo, folder)
+                result = git(clone, "revert", "--no-commit", commit_hash, check=False)
+                unmerged = git(clone, "diff", "--name-only", "--diff-filter=U", "-z").stdout
+                conflicts = [name for name in unmerged.decode("utf-8").split("\0") if name]
+                details = result.stderr.decode("utf-8", errors="replace").strip()
+                if result.returncode and not conflicts:
+                    raise SandboxError(details or "Git не смог подготовить откат.", 409)
+                after = site_contents(clone, conflict_preview=bool(conflicts))
+            if before == after and not conflicts:
+                raise SandboxError("Откат не меняет рабочую версию сайта.", 409)
+            return self._publish_stage({
+                "stage_id": f"rollback_{uuid.uuid4().hex}",
+                "kind": "rollback", "project_id": project_id, "task_id": task_id,
+                "page": page, "base_commit": base, "target_commit": commit_hash,
+                "has_conflicts": bool(conflicts), "conflict_files": conflicts,
+                "conflict_details": details if conflicts else "",
+            }, before, after)
+
+    def _apply(self, project_id, stage_id, kind):
+        with self._locked():
+            repo = self._project(project_id)
+            stage = self._stage(stage_id)
+            metadata_path = safe_path(stage, "metadata.json")
+            if not metadata_path.is_file():
+                raise SandboxError("Staging не найден.", 404)
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            if metadata["kind"] != kind or metadata["project_id"] != project_id:
+                raise SandboxError("Staging не относится к этой операции или проекту.", 404)
+            if metadata.get("has_conflicts"):
+                raise SandboxError("Откат с конфликтами нельзя подтвердить.", 409)
+            base = self._head(repo)
+            if metadata["base_commit"] != base:
+                raise SandboxError("Рабочая версия изменилась. Подготовьте новый предпросмотр.", 409)
+            before = site_contents(repo)
+            after = site_contents(safe_path(stage, "site"))
+            if metadata["snapshot_hash"] != snapshot_hash(after):
+                raise SandboxError("Файлы staging были изменены после подготовки.", 409)
+            if after == before:
+                raise SandboxError("Изменений для применения нет.", 409)
+
+            task_id = metadata["task_id"]
+            if kind == "attempt":
+                message = ["-m", f"Task #{task_id}: {metadata['title']}"]
+            else:
+                message = ["-m", f"Revert Task #{task_id}",
+                           "-m", f"Reverts-Commit: {metadata['target_commit']}"]
+            # Commit in a private local clone so a failed commit leaves the live site untouched.
+            with tempfile.TemporaryDirectory(dir=self.staging) as folder:
+                clone = self._clone(repo, folder)
+                for name, contents in after.items():
+                    if contents != before[name]:
+                        safe_path(clone, name).write_bytes(contents.encode("utf-8"))
+                git(clone, "add", "--", *SITE_FILES)
+                git(clone, "commit", *message)
+                commit = self._head(clone)
+                bundle = str(Path(folder) / "commit.bundle")
+                git(clone, "bundle", "create", bundle, "HEAD", f"^{base}")
+                git(repo, "bundle", "unbundle", bundle)
+                git(repo, "merge", "--ff-only", commit)
+            return {"project_id": project_id, "task_id": task_id, "commit_hash": commit}
+
+    def apply_staging(self, project_id, stage_id):
+        return self._apply(project_id, stage_id, "attempt")
+
+    def confirm_rollback(self, project_id, stage_id):
+        return self._apply(project_id, stage_id, "rollback")
+
+    def read_site_file(self, kind, owner_id, name):
+        if name not in SITE_FILES:
+            raise SandboxError("Файл не найден.", 404)
+        with self._locked():
+            root = self._project(owner_id) if kind == "live" else safe_path(self._stage(owner_id), "site")
+            path = safe_path(root, name)
+            if not path.is_file():
+                raise SandboxError("Файл не найден.", 404)
+            return path.read_bytes()
