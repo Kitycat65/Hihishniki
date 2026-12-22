@@ -12,6 +12,11 @@ import {
   Terminal,
   Cpu,
   Sparkles,
+  Bot,
+  Eye,
+  Clipboard,
+  Clock,
+  Undo2,
   Menu,
   X,
   Copy,
@@ -211,7 +216,23 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [showLanding, setShowLanding] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [taskTitle, setTaskTitle] = useState('');
+  const [targetPage, setTargetPage] = useState('');
+  const [taskChanges, setTaskChanges] = useState('');
+  const [expectedResult, setExpectedResult] = useState('');
+  const [acceptanceCriteria, setAcceptanceCriteria] = useState('');
+  const [openQuestions, setOpenQuestions] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+
+  const isFormValid =
+    taskTitle.trim() !== '' &&
+    targetPage.trim() !== '' &&
+    taskChanges.trim() !== '' &&
+    expectedResult.trim() !== '' &&
+    acceptanceCriteria.trim() !== '' &&
+    openQuestions.trim() === '';
+
+  const canSubmit = isFormValid && confirmed;
 
   const activeChat = chats.find((c) => c.id === activeChatId) || chats[0];
 
@@ -320,68 +341,59 @@ export default function App() {
             animate={{ x: 0, opacity: 1 }}
             exit={{ x: -300, opacity: 0 }}
             transition={{ type: 'spring', damping: 25 }}
-            className="w-72 bg-devora-800 border-r border-devora-700 flex flex-col z-20 relative"
+            className="sidebar"
           >
             {/* Logo */}
-            <div className="p-4 border-b border-devora-700">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-devora-400 to-neon-blue flex items-center justify-center">
-                  <Cpu size={20} className="text-white" />
-                </div>
-                <div>
-                  <h1 className="text-xl font-bold gradient-text">Devora</h1>
-                  <p className="text-xs text-devora-200">AI для разработчиков</p>
-                </div>
+            <div className="sidebar-logo">
+              <div className="sidebar-logo-icon">
+                <Bot size={24} />
+              </div>
+
+              <div>
+                <h1>ХИХИ<span>ШНИКИ</span></h1>
+                <p>AI для разработчиков</p>
               </div>
             </div>
 
-            {/* New Chat Button */}
-            <div className="p-3">
-              <button
-                onClick={createNewChat}
-                className="w-full flex items-center gap-2 px-4 py-3 rounded-xl bg-devora-700 hover:bg-devora-600 border border-devora-600 hover:border-devora-400 transition-all duration-200 text-sm"
-              >
-                <Plus size={16} className="text-devora-300" />
-                <span>Новый чат</span>
-              </button>
-            </div>
+            {/* New Chat */}
+            <button
+              className="new-chat-button"
+              onClick={createNewChat}
+            >
+              <Plus size={18} />
+              Новый чат
+            </button>
 
             {/* Chat List */}
-            <div className="flex-1 overflow-y-auto px-3 space-y-1">
+            <div className="chat-list">
               {chats.map((chat) => (
                 <div
                   key={chat.id}
-                  className={`group flex items-center gap-2 px-3 py-2.5 rounded-lg cursor-pointer transition-all duration-200 ${
-                    chat.id === activeChatId
-                      ? 'bg-devora-600 border border-devora-500'
-                      : 'hover:bg-devora-700/50'
+                  className={`chat-item ${
+                    chat.id === activeChatId ? 'active' : ''
                   }`}
                   onClick={() => {
                     setActiveChatId(chat.id);
                     setShowLanding(chat.messages.length === 0);
                   }}
                 >
-                  <MessageSquare size={14} className="text-devora-300 shrink-0" />
-                  <span className="text-sm truncate flex-1">{chat.title}</span>
+                  <MessageSquare size={15} />
+
+                  <span className="chat-title">
+                    {chat.title}
+                  </span>
+
                   <button
+                    className="delete-chat-button"
                     onClick={(e) => {
                       e.stopPropagation();
                       deleteChat(chat.id);
                     }}
-                    className="opacity-0 group-hover:opacity-100 text-devora-300 hover:text-red-400 transition-all"
                   >
-                    <Trash2 size={14} />
+                    <Trash2 size={15} />
                   </button>
                 </div>
               ))}
-            </div>
-
-            {/* Footer */}
-            <div className="p-4 border-t border-devora-700">
-              <div className="flex items-center gap-2 text-xs text-devora-300">
-                <Sparkles size={12} className="text-devora-400" />
-                <span>Devora AI v2.0</span>
-              </div>
             </div>
           </motion.aside>
         )}
@@ -390,26 +402,42 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 flex flex-col relative z-10">
         {/* Header */}
-        <header className="flex items-center justify-between px-4 py-3 border-b border-devora-700 bg-devora-800/50 backdrop-blur-sm">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="p-2 rounded-lg hover:bg-devora-700 transition-colors"
-            >
-              {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
-            </button>
-            <div className="flex items-center gap-2">
-              <div className="w-2 h-2 rounded-full bg-neon-green animate-pulse"></div>
-              <span className="text-sm text-devora-200">Devora Online</span>
+        <header className="app-header">
+          <div className="header-left">
+
+            <div className="header-logo">
+              <Bot size={24} />
+              <span>ХИХИ<b>ШНИКИ</b></span>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs px-2 py-1 rounded-full bg-devora-700 text-devora-200 border border-devora-600">
-              GPT-Devora
-            </span>
+
+          <div className="header-right">
+
+            <button className="header-button">
+              <Eye size={14} />
+              Открыть последнюю правку
+            </button>
+
+            <button className="header-button">
+              <Clipboard size={14} />
+              Ручной агент
+            </button>
+
+            <button className="header-button">
+              <Clock size={14} />
+              Журнал
+            </button>
+
+            <button className="header-button" disabled>
+              <Undo2 size={14} />
+              Откатить
+            </button>
+
           </div>
         </header>
 
+        <div className={`workspace ${!showLanding ? 'workspace-active' : ''}`}>
+          <section className="chat-panel">
         {/* Messages / Landing */}
         <div className="flex-1 overflow-y-auto">
           {showLanding ? (
@@ -434,10 +462,17 @@ export default function App() {
                   <div
                     className={`max-w-[80%] rounded-2xl px-4 py-3 ${
                       message.role === 'user'
-                        ? 'bg-devora-400 text-white rounded-br-sm'
-                        : 'bg-devora-700 border border-devora-600 rounded-bl-sm'
+                        ? 'user-message'
+                        : 'assistant-message'
                     }`}
                   >
+
+                    <div className="message-author">
+                      {message.role === 'user'
+                        ? 'Заказчик'
+                        : 'ХИХИШНИКИ AI'}
+                    </div>
+
                     {message.role === 'assistant' ? (
                       formatMessageContent(message.content)
                     ) : (
@@ -462,6 +497,9 @@ export default function App() {
             <textarea
               className="chat-textarea"
               placeholder="Скажите ХИХИШНИКУ что исправить"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
             />
 
             <div className="chat-toolbar">
@@ -478,10 +516,179 @@ export default function App() {
                 Code Mode
               </button>
 
-              <button className="send-button">
+              <button className="send-button" onClick={() => sendMessage()} disabled={!input.trim() || isTyping}>
                 <SendHorizontal size={18} />
               </button>
             </div>
+          </div>
+          </section>
+
+            {!showLanding && (
+              <section className="task-panel">
+                <div className="task-header">
+                  Карточка задачи и уточнения
+                </div>
+
+                <div className="task-form">
+
+                  {/* Уведомление о состоянии карточки */}
+                  <div className={`task-notice ${
+                    canSubmit ? 'notice-success' : 'notice-warning'
+                  }`}>
+                    {canSubmit
+                      ? '✅ Карточка подтверждена человеком и готова к передаче ИИ-агенту.'
+                      : isFormValid
+                        ? 'ℹ️ Все поля заполнены. Поставьте галочку подтверждения ниже, чтобы разблокировать запуск.'
+                        : 'ℹ️ Заполните все обязательные поля и закройте открытые вопросы.'
+                    }
+                  </div>
+
+                  {/* Название задачи и целевая страница */}
+                  <div className="task-row">
+
+                    <div className="task-field">
+                      <label>
+                        Название задачи
+                        <span>*</span>
+                      </label>
+
+                      <input
+                        required
+                        placeholder="Введите название задачи"
+                        value={taskTitle}
+                        onChange={(e) => {
+                          setTaskTitle(e.target.value);
+                          setConfirmed(false);
+                        }}
+                      />
+                    </div>
+
+                    <div className="task-field">
+                      <label>
+                        Целевая страница
+                        <span>*</span>
+                      </label>
+
+                      <input
+                        required
+                        placeholder="site/index.html"
+                        value={targetPage}
+                        onChange={(e) => {
+                          setTargetPage(e.target.value);
+                          setConfirmed(false);
+                        }}
+                      />
+                    </div>
+
+                  </div>
+
+                  {/* Что изменить */}
+                  <div className="task-field">
+                    <label>
+                      Что изменить
+                      <span>*</span>
+                    </label>
+
+                    <textarea
+                      required
+                      placeholder="Опишите изменения"
+                      value={taskChanges}
+                      onChange={(e) => {
+                        setTaskChanges(e.target.value);
+                        setConfirmed(false);
+                      }}
+                    />
+                  </div>
+
+                  {/* Результат и критерий приёмки */}
+                  <div className="task-row">
+
+                    <div className="task-field">
+                      <label>
+                        Ожидаемый результат
+                        <span>*</span>
+                      </label>
+
+                      <textarea
+                        required
+                        placeholder="Опишите результат"
+                        value={expectedResult}
+                        onChange={(e) => {
+                          setExpectedResult(e.target.value);
+                          setConfirmed(false);
+                        }}
+                      />
+                    </div>
+
+                    <div className="task-field">
+                      <label>
+                        Критерий приёмки (хотя бы один)
+                        <span>*</span>
+                      </label>
+
+                      <textarea
+                        required
+                        placeholder="Условия выполнения задачи"
+                        value={acceptanceCriteria}
+                        onChange={(e) => {
+                          setAcceptanceCriteria(e.target.value);
+                          setConfirmed(false);
+                        }}
+                      />
+                    </div>
+
+                  </div>
+
+                  {/* Открытые вопросы */}
+                  <div className="task-field">
+                    <label>
+                      Открытые вопросы (должно быть пусто перед запуском)
+                    </label>
+
+                    <textarea
+                      placeholder="Оставьте пустым, если все вопросы уточнены..."
+                      value={openQuestions}
+                      onChange={(e) => {
+                        setOpenQuestions(e.target.value);
+                        setConfirmed(false);
+                      }}
+                    />
+                  </div>
+
+                  {/* Подтверждение и кнопка */}
+                  <div className="task-footer">
+
+                    <label className="task-confirm">
+                      <input
+                        type="checkbox"
+                        checked={confirmed}
+                        disabled={!isFormValid}
+                        onChange={(e) => setConfirmed(e.target.checked)}
+                      />
+
+                      <span>
+                        Я проверил(а) карточку задачи и подтверждаю
+                        передачу агенту
+                      </span>
+                    </label>
+
+                    <button
+                      className="task-submit"
+                      disabled={!canSubmit}
+                      onClick={() => {
+                        if (!canSubmit) return;
+
+                        console.log('Карточка подтверждена');
+                      }}
+                    >
+                    Передать агенту
+                    </button>
+
+                  </div>
+
+                </div>
+              </section>
+            )}
           </div>
       </main>
     </div>
@@ -502,3 +709,4 @@ function LandingView() {
     </div>
   );
 }
+

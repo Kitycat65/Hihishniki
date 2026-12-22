@@ -1,3 +1,224 @@
+/* Боковая панель */
+.sidebar {
+  width: 280px;
+  flex-shrink: 0;
+  background: #100e0b;
+  border-right: 1px solid #30271d;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+  z-index: 20;
+}
+
+/* Логотип */
+.sidebar-logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 16px;
+  border-bottom: 1px solid #30271d;
+}
+
+.sidebar-logo-icon {
+  width: 42px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #292016;
+  border: 1px solid #50351b;
+  border-radius: 12px;
+  color: #ff9d24;
+}
+
+.sidebar-logo h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: #ff9d24;
+}
+
+.sidebar-logo h1 span {
+  color: #ffffff;
+}
+
+.sidebar-logo p {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: #9e9387;
+}
+
+/* Кнопка нового чата */
+.new-chat-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 12px;
+  padding: 12px 14px;
+  background: #211a13;
+  border: 1px solid #3d2c19;
+  border-radius: 10px;
+  color: #eee5d9;
+  font-size: 14px;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.new-chat-button svg {
+  color: #ff9d24;
+}
+
+.new-chat-button:hover {
+  background: #302317;
+  border-color: #ff9d24;
+}
+
+/* Список чатов */
+.chat-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 12px;
+}
+
+/* Отдельный чат */
+.chat-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 5px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: #c9bfb3;
+  font-size: 13px;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.chat-item:hover {
+  background: #211a13;
+}
+
+.chat-item.active {
+  background: #302317;
+  border-color: #80501e;
+  color: #ffcf96;
+}
+
+.chat-item > svg {
+  color: #ff9d24;
+  flex-shrink: 0;
+}
+
+.chat-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Удаление чата */
+.delete-chat-button {
+  opacity: 0;
+  background: transparent;
+  border: none;
+  color: #9e9387;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.chat-item:hover .delete-chat-button,
+.chat-item:focus-within .delete-chat-button {
+  opacity: 1;
+}
+
+.delete-chat-button:hover {
+  color: #ef4444;
+}
+
+/* Хедер */
+.app-header {
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 24px;
+  box-sizing: border-box;
+  background: #100e0b;
+  border-bottom: 1px solid #30271d;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.header-left,
+.header-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Логотип */
+.header-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  padding: 8px 14px;
+  background: #1d1914;
+  border: 1px solid #30271d;
+  border-radius: 30px;
+
+  color: #ff9d24;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.header-logo b {
+  color: #ffffff;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff9d24;
+  box-shadow: 0 0 10px #ff9d24;
+}
+
+.header-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+
+  padding: 9px 14px;
+  border: 1px solid #332c24;
+  border-radius: 8px;
+  background: #1c1813;
+
+  color: #eee5d9;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.header-button:hover:not(:disabled) {
+  background: #302419;
+  border-color: #ff9d24;
+  color: #ff9d24;
+}
+
+.header-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Чат */
 .chat-input {
   display: flex;
   flex-direction: column;
@@ -74,4 +295,267 @@
 
 .send-button:hover {
   background-color: #ffbd55;
+}
+
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.chat-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  transition: width 0.4s ease;
+}
+
+/* Чат после отправки сообщения */
+.workspace-active .chat-panel {
+  width: 50%;
+  flex-shrink: 0;
+  background: #100e0b;
+  border-right: 1px solid #30271d;
+}
+
+/* Поле ввода в свёрнутом чате */
+.workspace-active .chat-input {
+  position: relative;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  width: auto;
+  max-width: none;
+  margin: 12px;
+  flex-shrink: 0;
+}
+
+/* Правая панель */
+.task-panel {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  animation: task-appear 0.4s ease;
+}
+
+@keyframes task-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.task-header {
+  padding: 18px 24px;
+  background: #15120e;
+  border-bottom: 1px solid #30271d;
+  color: #ff9d24;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px;
+  max-width: 850px;
+}
+
+.task-form label {
+  color: #a99c8d;
+  font-size: 13px;
+}
+
+.task-form input,
+.task-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: #1c1813;
+  border: 1px solid #382e23;
+  border-radius: 8px;
+  padding: 12px;
+  color: #eee5d9;
+  outline: none;
+}
+
+.task-form textarea {
+  min-height: 70px;
+  resize: vertical;
+}
+
+.task-form input:focus,
+.task-form textarea:focus {
+  border-color: #ff9d24;
+}
+
+.task-submit {
+  align-self: flex-end;
+  background: #ff9d24;
+  color: #15110c;
+  border: none;
+  border-radius: 8px;
+  padding: 12px 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Сообщение пользователя */
+.user-message {
+    background: #302311;
+    border: 1px solid #79501b;
+    color: #f5e6d3;
+    border-radius: 12px;
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+/* Сообщение ИИ */
+.assistant-message {
+    background: #1c1813;
+    border: 1px solid #332c24;
+    color: #eee5d9;
+    border-radius: 12px;
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+/* Сообщения в свёрнутом чате */
+.workspace-active .user-message,
+.workspace-active .assistant-message {
+    max-width: 90%;
+    font-size: 14px;
+    line-height: 1.6;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.message-author {
+    color: #ff9d24;
+    font-size: 11px;
+    font-weight: 700;
+    margin-bottom: 8px;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+/* Расположение полей */
+.task-row {
+  display: grid;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.task-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.task-field label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: #a99c8d;
+}
+
+/* Звёздочки обязательных полей */
+.task-field label span {
+  color: #ff9d24;
+}
+
+/* Уведомление */
+.task-notice {
+  padding: 14px 18px;
+  border: 1px solid;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-bottom: 6px;
+  transition: 0.3s ease;
+}
+
+/* Красное уведомление */
+.notice-warning {
+  background: rgba(180, 50, 50, 0.12);
+  border-color: #79342f;
+  color: #fca5a5;
+}
+
+/* Зелёное уведомление */
+.notice-success {
+  background: rgba(34, 197, 94, 0.1);
+  border-color: #28683c;
+  color: #86efac;
+}
+
+/* Нижняя часть карточки */
+.task-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding-top: 16px;
+  margin-top: 6px;
+  border-top: 1px solid #30271d;
+}
+
+/* Подтверждение */
+.task-form .task-confirm {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  color: #eee5d9;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* Галочка */
+.task-form .task-confirm input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: #ff9d24;
+  cursor: pointer;
+}
+
+.task-confirm input:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Заблокированная кнопка */
+.task-submit:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Активная кнопка */
+.task-submit:not(:disabled):hover {
+  background: #ffb347;
+  box-shadow: 0 0 15px rgba(255, 157, 36, 0.2);
+}
+
+.task-submit {
+  flex-shrink: 0;
+  transition: 0.2s ease;
+}
+
+/* Адаптация под узкий экран */
+@media (max-width: 900px) {
+  .task-row {
+    grid-template-columns: 1fr;
+  }
 }
