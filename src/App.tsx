@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
+import { loadHome, uploadSite } from './api'
 import { motion } from 'framer-motion'
+import SiteFolders from './SiteFolders'
 import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, MicOff } from 'lucide-react'
 import logo from './assets/logo_01.png'
 import { api, names, type Home, type Task, type Review, type Undo } from './api'
@@ -9,10 +11,24 @@ import Result, { Window, type Comparison } from './Result'
 import './App.css'
 import './Integration.css'
 
-function Landing({home,busy,create}:{home:Home; busy:boolean; create:(text:string)=>void}) {
+function Landing({home,busy,create}:{
+  home: Home
+  busy: boolean
+  create: (text: string, mode: 'free' | 'strict') => void
+}) {
   const [input,setInput]=useState('')
   const [chosen,setChosen]=useState('')
   const [listening,setListening]=useState(false)
+    const [requestMode, setRequestMode] = useState<'free' | 'strict'>(
+    () => localStorage.getItem('request-mode') === 'free'
+      ? 'free'
+      : 'strict'
+  )
+
+  function changeRequestMode(mode: 'free' | 'strict') {
+    setRequestMode(mode)
+    localStorage.setItem('request-mode', mode)
+  }
   const SpeechApi = typeof window !== 'undefined'
     ? ((window as unknown as Record<string, unknown>).SpeechRecognition || (window as unknown as Record<string, unknown>).webkitSpeechRecognition)
     : undefined
@@ -41,6 +57,41 @@ function Landing({home,busy,create}:{home:Home; busy:boolean; create:(text:strin
       </motion.div>
       <div className="compose">
         <h2>Что нужно изменить на сайте?</h2>
+                <div className="request-mode-container">
+          <div
+            className="request-mode-switch"
+            role="group"
+            aria-label="Режим обработки заявки"
+          >
+            <button
+              type="button"
+              className={requestMode === 'free' ? 'active' : ''}
+              aria-pressed={requestMode === 'free'}
+              disabled={busy}
+              onClick={() => changeRequestMode('free')}
+            >
+              <Bot size={17} />
+              Свободный
+            </button>
+
+            <button
+              type="button"
+              className={requestMode === 'strict' ? 'active' : ''}
+              aria-pressed={requestMode === 'strict'}
+              disabled={busy}
+              onClick={() => changeRequestMode('strict')}
+            >
+              <MessageSquare size={17} />
+              Строгий
+            </button>
+          </div>
+
+          <p className="request-mode-description">
+            {requestMode === 'free'
+              ? 'Опишите задачу своими словами. Агент поможет уточнить детали.'
+              : 'Сформулируйте конкретную задачу или выберите готовый пример.'}
+          </p>
+        </div>
         <div className="chat-input">
           <textarea className="chat-textarea" placeholder="Напишите пожелание заказчика или надиктуйте голосом" aria-label="Исходное сообщение"
             rows={3} maxLength={4000} value={input} disabled={busy}
@@ -48,7 +99,7 @@ function Landing({home,busy,create}:{home:Home; busy:boolean; create:(text:strin
             onKeyDown={e=>{
               if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){
                 e.preventDefault()
-                if(input.trim() && !busy)create(input)
+                if(input.trim() && !busy)create(input, requestMode)
               }
             }}/>
           <div className="chat-toolbar">
@@ -60,7 +111,7 @@ function Landing({home,busy,create}:{home:Home; busy:boolean; create:(text:strin
               aria-label="Голосовой ввод" title={listening?'Слушаю…':'Надиктовать задачу голосом'}
               disabled={busy} onClick={toggleVoice}>{listening?<MicOff size={16}/>:<Mic size={16}/>}</button>}
             <button className="send-button" aria-label="Создать карточку" title="Создать карточку"
-              disabled={busy || !input.trim()} onClick={()=>create(input)}><SendHorizontal size={18}/></button>
+              disabled={busy || !input.trim()} onClick={()=>create(input, requestMode)}><SendHorizontal size={18}/></button>
           </div>
         </div>
         <small>Сначала вы проверите карточку. Агент получит задание только после подтверждения.</small>
@@ -93,7 +144,7 @@ export default function App() {
   useEffect(()=>{
     let active=true
     async function init(){
-      const h=await api<Home>('home')
+      const h=await loadHome()
       const id=Number(sessionStorage.getItem('task:'+h.mode))
       const t=h.tasks.some(t=>t.id===id)?await api<Task>('tasks/'+id):undefined
       if(active){setHome(h);setTask(t)}
@@ -108,7 +159,7 @@ export default function App() {
     const handle=setTimeout(async()=>{
       try{
         const t=await api<Task>(path)
-        const h=await api<Home>('home')
+        const h=await loadHome()
         if(active){setHome(h);setTask(t)}
       }catch(e){if(active && e instanceof Error)setError(e.message)}
     },1600)
@@ -120,7 +171,7 @@ export default function App() {
     setBusy(message);setError('');setNote('')
     try{
       await work()
-      setHome(await api<Home>('home'))
+      setHome(await loadHome())
     }catch(e){
       setError(e instanceof Error?e.message:'Не удалось получить ответ сервера.')
       if(task){
@@ -128,11 +179,54 @@ export default function App() {
           const latest=await api<Task>(path)
           setTask(latest)
           if(latest.status!==task.status || latest.attempts.length!==task.attempts.length)setModal(undefined)
-          setHome(await api<Home>('home'))
+          setHome(await loadHome())
         }catch{ /* Keep the last known state if the local service is unavailable. */ }
       }
     }finally{setBusy('')}
   }
+
+  const activeSite = home?.sites.find(
+    site => site.id === home.active_project_id
+  )
+
+  async function changeSite(target: number | File) {
+    if (locked || task?.status === 'in_progress') return
+
+    setBusy(
+      typeof target === 'number'
+        ? 'Открываем сайт…'
+        : 'Загружаем ZIP-архив…'
+    )
+
+    setError('')
+
+    try {
+      let projectId: number
+
+      if (typeof target === 'number') {
+        projectId = target
+      } else {
+        const uploaded = await uploadSite(target)
+        projectId = uploaded.id
+      }
+
+      const updatedHome = await loadHome(projectId)
+
+      show()
+      setHome(updatedHome)
+      setReset(x => x + 1)
+
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : 'Ошибка открытия сайта'
+      )
+    } finally {
+      setBusy('')
+    }
+  }
+
   async function openReview(t:Task){
     const attempt=t.attempts.at(-1)!
     const data=await api<Review>('tasks/'+t.id+'/'+attempt.id+'/review',{})
@@ -165,12 +259,17 @@ export default function App() {
     <aside className="sidebar">
       <div className="sidebar-logo">
         <div className="sidebar-logo-icon"><Bot size={24}/></div>
-        <div><h1>ХИХИ<span>ШНИКИ</span></h1><p>Открытый город</p></div>
+        <div><h1>ХИХИ<span>ШНИКИ</span></h1><p>{activeSite?.name || 'Сайт не выбран'}</p></div>
       </div>
-      <button className="new-chat-button" disabled={locked || !home} onClick={()=>{show();setReset(x=>x+1)}}>
+      <button className="new-chat-button" disabled={locked || !activeSite} onClick={()=>{show();setReset(x=>x+1)}}>
         <Plus size={18}/>Новая задача
       </button>
       <div className="chat-list">
+        {home && activeSite && home.tasks.length === 0 && (
+          <div className="empty-folder-tasks">
+            В этой папке пока нет задач
+          </div>
+        )}
         {home?.tasks.map(t=><button key={t.id} title={t.title} disabled={locked}
           className={'chat-item '+(task?.id===t.id?'active':'')} aria-current={task?.id===t.id?'page':undefined}
           onClick={()=>act(async()=>show(await api<Task>('tasks/'+t.id)),'Загружаем…')}>
@@ -181,7 +280,45 @@ export default function App() {
     </aside>
     <main>
       <header className="app-header">
-        <div className="header-logo"><Bot size={19}/><span>{home?names[home.mode] || home.mode:'Подключение…'}</span></div>
+        <div className="header-logo">
+          <Bot size={19}/>
+          <span>
+            {home ? names[home.mode] || home.mode : 'Подключение…'}
+          </span>
+        </div>
+
+        {home && home.sites.length > 0 && (
+          <SiteFolders
+            sites={home.sites}
+            active={home.active_project_id}
+            onSelect={id => void changeSite(id)}
+            disabled={locked || task?.status === 'in_progress'}
+          />
+        )}
+
+        <label className="upload-site-button">
+          <Plus size={16} />
+          Загрузить ZIP
+
+          <input
+            type="file"
+            accept=".zip"
+            hidden
+            disabled={
+              !home || locked || task?.status === 'in_progress'
+            }
+            onChange={e => {
+              const file = e.target.files?.[0]
+
+              if (file) {
+                void changeSite(file)
+              }
+
+              e.target.value = ''
+            }}
+          />
+        </label>
+
         <div className="header-right">
           <button className="header-button" disabled={locked || !last} onClick={review}><Eye/>Открыть последнюю правку</button>
           <button className="header-button" disabled={locked || !task} onClick={journal}><Clock/>Журнал</button>
@@ -193,9 +330,46 @@ export default function App() {
           {error || note}<button aria-label="Скрыть" onClick={()=>{setError('');setNote('')}}><X size={15}/></button>
         </>}
       </div>}
-      {home && (task ? <TaskBoard key={task.id+'-'+task.journal.at(-1)?.id} task={task} home={home}
-        busy={busy} submit={submit} review={review} undo={undo} journal={journal}/> :
-        <Landing key={reset} home={home} busy={locked} create={text=>act(async()=>show(await api<Task>('tasks',{text})))}/>)}
+      {home && (
+        !activeSite ? (
+          <div className="empty-sites">
+            <h2>Добавьте первый сайт</h2>
+
+            <p>
+              Загрузите ZIP-архив сайта,
+              чтобы начать работу с задачами
+            </p>
+          </div>
+        ) : task ? (
+          <TaskBoard
+            key={task.id + '-' + task.journal.at(-1)?.id}
+            task={task}
+            home={home}
+            busy={busy}
+            submit={submit}
+            review={review}
+            undo={undo}
+            journal={journal}
+          />
+        ) : (
+          <Landing
+            key={reset}
+            home={home}
+            busy={locked}
+            create={(text, mode) =>
+              act(async () => {
+                const newTask = await api<Task>('tasks', {
+                  text,
+                  project_id: activeSite.id,
+                  request_mode: mode
+                })
+
+                show(newTask)
+              })
+            }
+          />
+        )
+      )}
     </main>
     {home && task && modal && <Window key={title} title={title} error={error} close={close} busy={locked}>
       {modal==='journal'?<Journal task={task} compare={attempt=>setModal({kind:'archive',attempt})}/>:

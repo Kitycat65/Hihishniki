@@ -1,4 +1,8 @@
 """Loopback-only MVP. Reuses the team's Task, Attempt, audit, Git and preview code."""
+from sqlalchemy import func
+from app.models import Project, AuditLog
+from app.routers.projects import upload_project
+
 import json
 import secrets
 from contextlib import asynccontextmanager
@@ -22,12 +26,15 @@ from app.services.checked import check_card, checked_generator, live
 from app.services.fsm import log_audit
 from app.services.journal import align, history, utc
 from app.services.git_sandbox import SandboxError, snapshot_hash, site_contents, safe_path
-from app.services.agent_bridge import sandbox
-
+from app.services.agent_bridge import sandbox, run_clarifier_agent
+from app.services.git_sandbox import tracked_files
+from pathlib import Path
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=4000)
+    project_id: int = Field(gt=0)
+    request_mode: Literal["free", "strict"] = "strict"
 
 
 class Fields(BaseModel):
@@ -72,6 +79,8 @@ def prepare(t, body):
     require(t.status == "draft")
     require(set(body.answers) <= set(t.questions), "Проверьте список вопросов.")
     card = draft(t.source_message, t.source_message_id)
+    card["questions"] = list(t.questions)
+    card["files"] = list(t.files) or card["files"]
     require(body.operation == card.get("operation") if card.get("operation")
             else body.operation in ("label", "color"),
             "Вид правки не соответствует запросу.")
@@ -139,13 +148,82 @@ def create_app(editor, access, port=8765):
     async def invalid_site(_, err):
         return JSONResponse({"detail": "Проверьте версию рабочей копии."}, status_code=err.status)
 
+    app.add_api_route(
+        "/api/projects/upload",
+        upload_project,
+        methods=["POST"],
+        status_code=201,
+    )
+
     @app.get("/api/home")
-    def home():
+    def home(project_id: int | None = None):
         with SessionLocal() as db:
-            return dict(mode=editor.mode, preview=f"/view/{preview}",
-                        messages=[{"id": m["id"], "text": m["message"]} for m in load_case_messages()],
-                        tasks=[dict(id=t.id, title=t.title or t.source_message, status=t.status)
-                               for t in db.query(Task).order_by(Task.id.desc()).all()])
+
+            # Только проекты, загруженные через ZIP
+            uploaded_ids = db.query(AuditLog.project_id).filter(
+                AuditLog.event_type == "project_uploaded"
+            )
+
+            projects = (
+                db.query(Project, func.max(Task.updated_at))
+                .outerjoin(Task, Task.project_id == Project.id)
+                .filter(Project.id.in_(uploaded_ids))
+                .group_by(Project.id)
+                .all()
+            )
+
+            sites = [
+                {
+                    "id": project.id,
+                    "name": project.name,
+                    "updated": utc(
+                        last_update or project.created_at
+                    ).timestamp()
+                }
+                for project, last_update in projects
+            ]
+
+            sites.sort(
+                key=lambda site: site["updated"],
+                reverse=True
+            )
+
+            available_ids = {site["id"] for site in sites}
+
+            if project_id not in available_ids:
+                project_id = sites[0]["id"] if sites else None
+
+            tasks_list = []
+
+            if project_id is not None:
+                tasks_list = (
+                    db.query(Task)
+                    .filter(Task.project_id == project_id)
+                    .order_by(Task.updated_at.desc())
+                    .all()
+                )
+
+            return {
+                "mode": editor.mode,
+                "preview": f"/view/{preview}",
+                "sites": sites,
+                "active_project_id": project_id,
+
+                "messages": [
+                    {"id": m["id"], "text": m["message"]}
+                    for m in load_case_messages()
+                ],
+
+                "tasks": [
+                    {
+                        "id": t.id,
+                        "title": t.title or t.source_message,
+                        "status": t.status,
+                        "project_id": t.project_id
+                    }
+                    for t in tasks_list
+                ]
+            }
 
     @app.get("/api/tasks/{tid}")
     def get(tid: int):
@@ -155,9 +233,57 @@ def create_app(editor, access, port=8765):
     @app.post("/api/tasks")
     def create(body: Input):
         with write, SessionLocal() as db:
-            mid = next((m["id"] for m in load_case_messages() if m["message"] == body.text), "")
+            mid = next((
+                m["id"] for m in load_case_messages()
+                if m["message"].strip().casefold() == body.text.strip().casefold()
+            ), "")
+            uploaded = db.query(AuditLog.id).filter(
+                AuditLog.project_id == body.project_id,
+                AuditLog.event_type == "project_uploaded"
+            ).first()
+
+            if not uploaded:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Выберите сайт, загруженный через ZIP."
+                )
+
             c = draft(body.text, mid)
-            out = tasks.create_task(TaskCreate(**c), "operator", db)
+
+            # Свободный режим для нестандартных заявок
+            if (
+                body.request_mode == "free"
+                and not mid
+                and not c["title"]
+                and not forbidden(body.text)
+                and editor.mode == "test"
+            ):
+                project = db.get(Project, body.project_id)
+
+                if not project:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Сайт не найден"
+                    )
+
+                available_files = tracked_files(
+                    Path(project.repo_path)
+                )
+
+                result = run_clarifier_agent(
+                    source_message=body.text,
+                    current_card={},
+                    requested_mode="mock",
+                    available_files=available_files
+                )
+
+                c.update(result.card)
+
+            out = tasks.create_task(
+                TaskCreate(**c, project_id=body.project_id),
+                "operator",
+                db
+            )
             return status(db.get(Task, out.id))
 
     @app.post("/api/tasks/{tid}/save")

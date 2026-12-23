@@ -107,7 +107,7 @@ def validate(card):
         if any(card.get(k) != reference.get(k) for k in ("operation", "files", "lesson", "page", "before", "after")):
             raise Blocked("Проверьте страницы и границы согласованной правки.")
         return
-    if card["page"] != "Каталог" or card.get("files") != ["index.html"]:
+    if card["page"].strip().casefold() != "каталог" or card.get("files") != ["index.html"]:
         raise Blocked("Доступна только кнопка в карточках каталога.")
     if card.get("operation", "label") not in ("label", "color"):
         raise Blocked("Недоступный вид правки.")
@@ -129,12 +129,23 @@ def expected_html(html, card):
     """Независимый эталон проверки. Ответ редактора не исправляем автоматически."""
     start = "<a class='button'"
     tail = """ href='lesson.html?id=" + lesson.id + "'>"""
-    match = list(re.finditer(re.escape(start)
-                             + r"(?: style='background-color: #[a-fA-F0-9]{6};')?"
-                             + re.escape(tail + card["before"] + "</a>"), html))
+    match = list(re.finditer(
+        re.escape(start)
+        + r"(?: style='background-color: #[a-fA-F0-9]{6};')?"
+        + re.escape(tail)
+        + r"(?i:(" + re.escape(card["before"]) + r"))"
+        + re.escape("</a>"),
+        html
+    ))
+
     if len(match) != 1:
         raise Blocked("Не найдена единственная подходящая кнопка. Уточните задание.")
+
     old = match[0].group()
+    card["before"] = match[0].group(1)
+
+    if card.get("operation") != "color" and card["before"] == card["after"]:
+        raise Blocked("Подпись не изменилась.")
     if card.get("operation") == "color":
         style = " style='background-color: " + card["after"] + ";'"
         new = start + style + tail + card["before"] + "</a>"
@@ -147,8 +158,12 @@ def expected_html(html, card):
 
 def corrected_description(source, card):
     """Only one word in one matching lesson. Never evaluate the JavaScript."""
-    rows = list(re.finditer(r'\bid:\s*(\d+),\s*title:\s*"' + re.escape(card["lesson"])
-                            + r'",[^{}]*?\bdescription:\s*"([^"]*)"', source))
+    rows = list(re.finditer(
+        r'\bid:\s*(\d+),\s*title:\s*"'
+        + r'(?i:' + re.escape(card["lesson"]) + r')'
+        + r'",[^{}]*?\bdescription:\s*"([^"]*)"',
+        source
+    ))
     if len(rows) != 1 or rows[0][2].count(card["before"]) != 1:
         raise Blocked("В описании выбранного занятия нет единственного совпадения.")
     row = rows[0]

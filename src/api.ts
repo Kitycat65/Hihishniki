@@ -2,9 +2,26 @@ export type Edit = {
   title: string; page: string; before: string; after: string; operation: 'label'|'color'|'typo'|'filter'|'year'
   change: string; expected_result: string; answers: Record<string, string>; acceptance_checks: string[]
 }
-export type Item = {id:number; title:string; status:string}
+export type Site = {
+  id: number
+  name: string
+  updated: number
+}
+
+export type Item = {
+  id: number
+  title: string
+  status: string
+  project_id: number
+}
+
 export type Home = {
-  mode:string; tasks:Item[]; messages:{id:string;text:string}[]; preview:string
+  mode: string
+  tasks: Item[]
+  messages: { id: string; text: string }[]
+  preview: string
+  sites: Site[]
+  active_project_id: number | null
 }
 export type FileDiff = {
   path:string; before:string; after:string; lines_added:number; lines_removed:number
@@ -63,4 +80,53 @@ export const names:Record<string,string> = {
   rejected:'На доработке',accepted:'Принята', rolled_back:'Отменена',declined:'Отказ',
   pending:'Ожидает решения', blocked:'Заблокирована',
   'local-qwen3:8b':'Qwen3 8B · на Mac','qwen-api':'Qwen · ТУСУР',test:'Тест · без ИИ',
+}
+
+export async function loadHome(
+  projectId = Number(sessionStorage.getItem('active-site'))
+): Promise<Home> {
+  const path = projectId
+    ? `home?project_id=${projectId}`
+    : 'home'
+
+  const data = await api<Home>(path)
+
+  if (data.active_project_id !== null) {
+    sessionStorage.setItem(
+      'active-site',
+      String(data.active_project_id)
+    )
+  } else {
+    sessionStorage.removeItem('active-site')
+  }
+
+  return data
+}
+
+export async function uploadSite(file: File) {
+  const form = new FormData()
+
+  form.append('file', file)
+  form.append('name', file.name.replace(/\.zip$/i, ''))
+  form.append('slug', `site-${crypto.randomUUID()}`)
+
+  const response = await fetch('/api/projects/upload', {
+    method: 'POST',
+    headers: {
+      'X-MVP': sessionStorage.getItem('mvp') || ''
+    },
+    body: form
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(
+      typeof data.detail === 'string'
+        ? data.detail
+        : 'Не удалось загрузить сайт'
+    )
+  }
+
+  return data as { id: number; name: string }
 }
