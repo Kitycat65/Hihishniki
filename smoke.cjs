@@ -137,7 +137,7 @@ async function main(){
       await page.locator('.pick-launch').click()
       await page.locator('.editor-tools').waitFor()
       assert.deepEqual(await page.locator('.editor-tools button').allTextContents(),
-        ['Оформление','Перемещение','Текст страницы','Картинка','Подписи кнопок','Фильтр','Год в подвале','Опечатка'])
+        ['Оформление','Перемещение','Текст страницы','Картинка','Новый блок','Подписи кнопок','Фильтр','Год в подвале','Опечатка'])
     }
     const frame=page.frameLocator('iframe[title="Выбор элемента"]:visible')
     const transfer=async()=>{
@@ -666,7 +666,7 @@ with zipfile.ZipFile(sys.argv[1],"w") as z:
     await snap('unified-free')
     await page.locator('.pick-launch').click()
     await page.locator('.editor-tools').waitFor()
-    assert.deepEqual(await page.locator('.editor-tools button').allTextContents(),['Оформление','Перемещение','Текст страницы','Картинка'])
+    assert.deepEqual(await page.locator('.editor-tools button').allTextContents(),['Оформление','Перемещение','Текст страницы','Картинка','Новый блок'])
     await page.getByLabel('Страница сайта').selectOption('pages/наш парк.html')
     await click('Текст страницы')
     await frame.locator('h1[data-pick]').click()

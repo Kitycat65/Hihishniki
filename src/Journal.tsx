@@ -6,7 +6,7 @@ export function CardSummary({card}:{card:Card}) {
     ['Название',card.title], ['Страница',card.page], ['Файлы',card.files.join(', ')],
     ...(card.scope_change ? [['Уточнение','Модератор выбрал другую правку']] : []),
     ...(card.anchor ? [['Выбор на сайте',card.anchor.label]] : []),
-    ['Задание',card.change], [card.visual?.effect==='image'?'Место и изображение':card.visual?.effect==='move'?'Элемент и новое место':card.visual?.effect==='content'?'Элемент и новый текст':card.visual?'Элемент и цвет':card.operation==='color'?'Кнопка и фон':'Было → Стало',
+    ['Задание',card.change], [card.visual?.effect==='block'?'Место и новый блок':card.visual?.effect==='image'?'Место и изображение':card.visual?.effect==='move'?'Элемент и новое место':card.visual?.effect==='content'?'Элемент и новый текст':card.visual?'Элемент и цвет':card.operation==='color'?'Кнопка и фон':'Было → Стало',
       card.before || card.after ? (card.before || '…')+' → '+(card.after || '…') : ''],
     ['Результат',card.expected_result], ['Проверка',card.acceptance_checks.join('\n')],
     ...card.questions.map(q=>[card.question_labels?.[q] || q,card.answers[q] || 'Ожидает ответа'])

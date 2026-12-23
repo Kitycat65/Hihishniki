@@ -191,7 +191,7 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
           {(fixed || visual || form.anchor) && <small>Страница и исходное значение должны совпадать с сайтом. Для другой цели выберите элемент заново.</small>}
           {!marked && <div className="task-row">
             {field('before',visual?'Выбранный элемент':fixed?'Было':'Текущая подпись')}
-            {field('after',visual?'Новое значение':fixed?'Стало':color?'Цвет фона':'Новая подпись',color?'#FF9D24':'')}
+            {field('after',visual?'Новое значение':fixed?'Стало':color?'Цвет фона':'Новая подпись',color?'#FF9D24':'',form.visual?.effect==='block'?5:0)}
           </div>}
           {field('expected_result','Ожидаемый результат','Что увидит посетитель?',2)}
           <div className="task-field">

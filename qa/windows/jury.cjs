@@ -3,11 +3,15 @@ const {chromium}=require('playwright-core')
 const {spawn}=require('node:child_process')
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os')
 const assert=require('node:assert/strict')
+const local=process.argv.includes('--local')
+const block=process.argv.includes('--block')
+const port=local?8784:8787
+const origin='http://127.0.0.1:'+port
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'open-city-'))
 const delay=ms=>new Promise(r=>setTimeout(r,ms))
 async function main(){
   const python=process.platform==='win32'?'backend/.venv/Scripts/python.exe':'backend/.venv/bin/python'
-  const proc=spawn(python,['-B','backend/start_mvp.py','test','--picker'],
+  const proc=spawn(python,['-B','backend/start_mvp.py',...(local?['local','--picker','--running-ollama']:['test','--picker'])],
     {env:{...process.env,PYTHONUTF8:'1',HOME:temp,USERPROFILE:temp}})
   let buffer='',browser,page,startError
   proc.on('error',e=>{startError=e})
@@ -18,16 +22,16 @@ async function main(){
     let url
     for(let i=0;i<120;i++){
       if(startError)throw startError
-      url=buffer.match(/http:\/\/127\.0\.0\.1:8787\/#[\w-]+/)?.[0]
+      url=buffer.split(/\s+/).find(s=>s.startsWith(origin+'/#'))
       if(url && await fetch(url).then(r=>r.ok).catch(()=>false))break
       if(proc.exitCode!==null)throw Error('MVP not running')
       await delay(150)
     }
-    assert.ok(url,'Check backend/.venv, dist and port 8787')
+    assert.ok(url,'Check backend/.venv, dist and port '+port)
     browser=await chromium.launch({headless:true,channel:'msedge'})
     page=await browser.newPage({viewport:{width:1380,height:910}})
     page.setDefaultTimeout(8500)
-    await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:8787'?r.continue():r.abort())
+    await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
     page.on('pageerror',e=>errors.push(e.name))
     page.on('response',r=>{if(r.status()>=400) errors.push('HTTP '+r.status())})
     const click=name=>page.getByRole('button',{name,exact:true}).click()
@@ -50,28 +54,59 @@ with zipfile.ZipFile(sys.argv[1],"w") as z:
     assert.equal(await page.locator('.chat-item').count(),0)
     console.log('OK ZIP')
     await click('Свободный')
-    await page.getByLabel('Исходное сообщение').fill('Хочу, чтобы всё было классно')
+    const request=block?'Добавьте расписание под заголовком. Выделите выходные.':'Хочу, чтобы всё было классно'
+    await page.getByLabel('Исходное сообщение').fill(request)
     await click('Создать карточку')
     await page.locator('.questions input').first().waitFor()
-    assert.equal(await page.locator('.questions input').count(),3)
-    const answers=['Страница парка','Заголовок','Заголовок Парк на берегу']
-    for(let i=0;i<3;i++)await page.locator('.questions input').nth(i).fill(answers[i])
+    const answers=block?['Под заголовком парка','Пн–Пт 09:00–18:00. Сб и Вс — выходные.']:
+      ['Страница парка','Заголовок','Заголовок Парк на берегу']
+    assert.equal(await page.locator('.questions input').count(),answers.length)
+    for(let i=0;i<answers.length;i++)await page.locator('.questions input').nth(i).fill(answers[i])
     await click('Учесть ответы в карточке')
     await page.getByText(/Ответы учтены/).waitFor()
-    assert.equal(await page.locator('#page').inputValue(),'Страница парка')
-    assert.equal(await page.locator('#expected_result').inputValue(),answers[2])
+    if(!block)assert.equal(await page.locator('#page').inputValue(),'Страница парка')
+    assert.equal(await page.locator('#expected_result').inputValue(),answers.at(-1))
     await page.locator('.pick-launch').click()
     await page.getByLabel('Страница сайта').selectOption('pages/наш парк.html')
-    await click('Текст страницы')
+    await click(block?'Новый блок':'Текст страницы')
     await frame.locator('h1[data-pick]').click()
-    await page.getByLabel('Новый текст').fill('Парк на берегу')
-    await frame.getByText('Парк на берегу',{exact:true}).waitFor()
+    if(block){
+      const input=page.getByLabel('Текст блока')
+      await input.fill('Расписание\n<script>')
+      await page.locator('.block-editor [role="alert"]').waitFor()
+      if(local){
+        await click('Предложить текст с Qwen')
+        const hint=page.locator('.block-editor [role="status"]')
+        await hint.waitFor({timeout:180000})
+        console.log('Qwen',await hint.innerText())
+        assert.equal(await input.inputValue(),'Расписание\n<script>')
+        await click('Заменить текст подсказкой')
+        assert.match(await input.inputValue(),/\nПн–Пт 09:00–18:00\.\n\* Сб и Вс — выходные\.$/)
+      }else await input.fill('Часы работы\nПн–Пт 09:00–18:00.\n* Сб и Вс — выходные.')
+      await frame.locator('h1 + section strong').waitFor()
+      await click('Показать оригинал')
+      await frame.locator('section').waitFor({state:'detached'})
+      await click('Вернуть примерку')
+    }else{
+      await page.getByLabel('Новый текст').fill('Парк на берегу')
+      await frame.getByText('Парк на берегу',{exact:true}).waitFor()
+    }
     await page.locator('.pick-agree input').check()
+    const heading=block?(await page.getByLabel('Текст блока').inputValue()).split('\n')[0]:''
     await transfer()
     await click('Подтвердить карточку')
-    await click('Выполнить тест')
-    const check=async(title,value)=>page.frameLocator('iframe[title="'+title+'"]').getByText(value,{exact:true}).waitFor()
-    const old='Городской парк',updated='Парк на берегу'
+    await click(local?'Передать агенту':'Выполнить тест')
+    if(local)await page.locator('dialog').waitFor({timeout:180000})
+    const old='Городской парк',updated=block?heading:'Парк на берегу'
+    async function check(title,value){
+      const site=page.frameLocator('iframe[title="'+title+'"]')
+      await site.getByText(value,{exact:true}).waitFor()
+      if(block){
+        await site.getByText(old,{exact:true}).waitFor()
+        if(value===old)await site.locator('section').waitFor({state:'detached'})
+        else assert.equal(await site.locator('h1 + section strong').innerText(),'Сб и Вс — выходные.')
+      }
+    }
     async function compare(a,b){
       await check('Сайт до изменений',a)
       await check('Сайт после изменений',b)
@@ -110,7 +145,7 @@ with zipfile.ZipFile(sys.argv[1],"w") as z:
     const [download]=await Promise.all([page.waitForEvent('download'),click('Скачать отчёт (.txt)')])
     const report=fs.readFileSync(await download.path(),'utf8')
     assert.match(report,/Как проверить/)
-    assert.match(report,/Хочу, чтобы всё было классно/)
+    assert.ok(report.includes(request))
     assert.ok(report.includes(updated))
     assert.equal(download.suggestedFilename(),'Отчёт по правкам.txt')
     console.log('OK TXT')

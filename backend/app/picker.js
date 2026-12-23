@@ -39,6 +39,25 @@
   const nodes = new Map()
   let restore = () => {}
   function illustrate(matches, {operation,before,after}) {
+    if (operation === 'block') {
+      const section = document.createElement('section')
+      section.style.overflowWrap = 'anywhere'
+      const [title, ...lines] = after.split('\n')
+      const heading = document.createElement('h2')
+      heading.textContent = title
+      section.append(heading)
+      for (const line of lines) {
+        const row = document.createElement('p')
+        if (line.startsWith('* ')) {
+          const strong = document.createElement('strong')
+          strong.textContent = line.slice(2)
+          row.append(strong)
+        } else row.textContent = line
+        section.append(row)
+      }
+      matches[0].after(section)
+      return () => section.remove()
+    }
     if (operation === 'image') {
       const photo=document.createElement('img')
       photo.src=after

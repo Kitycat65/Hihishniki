@@ -1,4 +1,4 @@
-export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'
+export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'|'block'
 export type Visual = {target:string; revision:string; effect:Effect}
 export type Edit = {
   scope_change?: boolean

@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type } from 'lucide-react'
+import { BlockEditor } from './BlockEditor'
+import { blockError } from './blockText'
+import { SquarePlus, FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type } from 'lucide-react'
 import { api, pagePath, previewBase, uploadAsset, type Edit, type Effect, type Task } from './api'
 import { Window } from './Result'
 import { createPortal } from 'react-dom'
@@ -10,12 +12,12 @@ type Movement = Position & {menu:boolean; peers:string[]; choices:Position[]}
 type Target = {canInsert?:boolean; move?:Movement; id:string; selector:string; label:string; kind:string; group?:string; count?:number; text?:string; content?:string}
 type Page = {name:string; title:string; targets:Target[]; lessonId?:number}
 type Focus = 'label'|'filter'|'year'|'typo'
-type Mode = Focus|'image'|'style'|'content'|'move'
+type Mode = Focus|'block'|'image'|'style'|'content'|'move'
 type Values = Pick<Edit,'page'|'before'|'after'|'title'|'operation'|'change'|'expected_result'|'acceptance_checks'>
-type Options = {images:string[]; revision:string; pages:Page[]; focus?:Focus; suggestion?:Focus; values?:Values}
+type Options = {blockDraft?:boolean; images:string[]; revision:string; pages:Page[]; focus?:Focus; suggestion?:Focus; values?:Values}
 type Catalog = Options & {movement?:string; tools:Record<Focus, {pages:Page[]; values:Values; error?:string}>}
 const modes = [
-  ['style','Оформление',Palette],['move','Перемещение',Move],['content','Текст страницы',Type],['image','Картинка',FileImage],
+  ['style','Оформление',Palette],['move','Перемещение',Move],['content','Текст страницы',Type],['image','Картинка',FileImage],['block','Новый блок',SquarePlus],
   ['label','Подписи кнопок',CaseSensitive],
   ['filter','Фильтр',ListFilter],['year','Год в подвале',CalendarDays],['typo','Опечатка',SpellCheck],
 ] as const
@@ -37,7 +39,7 @@ const colors = [
   ['#0F766E','Бирюзовый'],['#15803D','Зелёный'],['#FBBF24','Жёлтый'],
   ['#FFFFFF','Белый'],['#64748B','Серый'],['#111827','Графитовый'],
 ]
-const labels = {image:'Картинка',move:'Перемещение',content:'Текст страницы',background:'Цвет фона',text:'Цвет текста',frame:'Рамка толщиной 3 пикселя'}
+const labels = {block:'Новый блок',image:'Картинка',move:'Перемещение',content:'Текст страницы',background:'Цвет фона',text:'Цвет текста',frame:'Рамка толщиной 3 пикселя'}
 
 export default function VisualPicker(props:Props) {
   const [data,setData] = useState<Catalog>()
@@ -72,7 +74,7 @@ export default function VisualPicker(props:Props) {
 type Library = {addPicture:(file:File)=>void; uploading:boolean}
 function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const {form} = props
-  const initial:Mode = form.visual ? (form.visual.effect==='image'?'image':form.visual.effect==='move'?'move':form.visual.effect==='content'?'content':'style') :
+  const initial:Mode = form.visual ? (form.visual.effect==='block'?'block':form.visual.effect==='image'?'image':form.visual.effect==='move'?'move':form.visual.effect==='content'?'content':'style') :
     form.anchor && (form.scope_change || data.suggestion) ? form.operation as Focus : data.suggestion || 'style'
   const [mode,setMode]=useState<Mode>(initial)
   const toolbar=useRef<HTMLDivElement>(null)
@@ -80,12 +82,12 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
     toolbar.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({inline:'nearest',block:'nearest'})
   },[mode])
   const [carry,setCarry]=useState<{page:string; selector:string}>()
-  const focus=mode==='image' || mode==='content' || mode==='style' || mode==='move' ? undefined : mode
+  const focus=mode==='block' || mode==='image' || mode==='content' || mode==='style' || mode==='move' ? undefined : mode
   const tool=focus && data.tools[focus]
-  const options={images:data.images,revision:data.revision,suggestion:data.suggestion,focus,values:tool?.values,pages:tool?.pages || data.pages}
+  const options={blockDraft:data.blockDraft,images:data.images,revision:data.revision,suggestion:data.suggestion,focus,values:tool?.values,pages:tool?.pages || data.pages}
   return <>
     <div ref={toolbar} className="editor-tools" role="group" aria-label="Инструменты редактора">
-      {modes.filter(([key])=>props.task.training || ['style','move','content','image'].includes(key)).map(([key,title,Icon])=><button key={key} disabled={props.uploading} aria-pressed={mode===key}
+      {modes.filter(([key])=>props.task.training || ['style','move','content','image','block'].includes(key)).map(([key,title,Icon])=><button key={key} disabled={props.uploading} aria-pressed={mode===key}
         onClick={()=>setMode(key)}><Icon size={16}/>{title}</button>)}
     </div>
     {mode==='move' && data.movement!=='free' ? <p className="pick-wait">Для перемещения нужен новый запуск сервера. Сохраните черновик, нажмите Control + C в Терминале и запустите кабинет заново.</p> : tool?.error ? <p className="pick-wait">{tool.error} Выберите другой инструмент.</p> :
@@ -98,6 +100,7 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
   options:Options;mode:Mode;carry?:Carry;remember:(item:Carry)=>void
 }) {
   const {revision,pages,focus,values,suggestion} = options
+  const block=mode==='block'
   const picture=mode==='image'
   const content=mode==='content'
   const moving=mode==='move'
@@ -109,17 +112,17 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
   const candidate = carried || page.targets.find(t=>t.id===selected?.target)
   const initialTarget = moving && !candidate?.move ? undefined : candidate
   const [id,setId] = useState(initialTarget?.id)
-  const [caption,setCaption] = useState(picture ? (saved?.effect==='image'?form.after:'') : content ?
+  const [caption,setCaption] = useState(block ? (saved?.effect==='block'?form.after:'') : picture ? (saved?.effect==='image'?form.after:'') : content ?
     (saved?.effect==='content' && saved.target===id ? form.after : initialTarget?.content || '') :
     focus && focus===form.operation && (form.anchor || suggestion===focus) ? form.after : values?.after || '')
   const [position,setPosition] = useState(moving && saved?.effect==='move' && saved.target===id ? form.after : '')
   const [free,setFree] = useState(!position || coordinates.test(position))
-  const [effect,setEffect] = useState<Effect>(saved && saved.effect!=='image' && saved.effect!=='content' && saved.effect!=='move' ? saved.effect : 'background')
-  const [color,setColor] = useState(saved && saved.effect!=='image' && saved.effect!=='content' && saved.effect!=='move' ? form.after : '')
+  const [effect,setEffect] = useState<Effect>(saved && saved.effect!=='block' && saved.effect!=='image' && saved.effect!=='content' && saved.effect!=='move' ? saved.effect : 'background')
+  const [color,setColor] = useState(saved && saved.effect!=='block' && saved.effect!=='image' && saved.effect!=='content' && saved.effect!=='move' ? form.after : '')
   const [agreed,setAgreed] = useState(false)
   const changedScope=focus ? focus!==suggestion || (focus==='year' && caption!==values?.after) : !!suggestion
   const replacing=!!form.change && (form.operation!==(focus || 'visual') ||
-    (focus==='year' && caption!==form.after) || (form.visual && (picture!==(form.visual.effect==='image') || moving!==(form.visual.effect==='move') || content!==(form.visual.effect==='content'))))
+    (focus==='year' && caption!==form.after) || (form.visual && (block!==(form.visual.effect==='block') || picture!==(form.visual.effect==='image') || moving!==(form.visual.effect==='move') || content!==(form.visual.effect==='content'))))
   const [lowContrast,setLowContrast] = useState(false)
   const [original,setOriginal] = useState(false)
   const [ready,setReady] = useState<string[]>()
@@ -133,11 +136,11 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
   const available = !!target && ready?.includes(target.id)
   const destination = free && moving && coordinates.test(position) && position!==target?.move?.value ?
     {slot:0,align:0,value:position} : target?.move?.choices.find(c=>c.value===position)
-  const valid = picture ? !!target?.canInsert && options.images.includes(caption) : moving ? !!destination : content ? !!target?.content && !!caption.trim() && !/[<>]/.test(caption) && caption.trim()!==target.content.trim() :
+  const valid = block ? !!target?.canInsert && !blockError(caption) : picture ? !!target?.canInsert && options.images.includes(caption) : moving ? !!destination : content ? !!target?.content && !!caption.trim() && !/[<>]/.test(caption) && caption.trim()!==target.content.trim() :
     focus==='year' ? /^[0-9]{4}$/.test(caption) && caption!==target?.text :
     focus==='label' ? caption.trim()!==target?.text && !!caption.trim() :
     focus ? !!caption : !!color || (task.training && !form.visual && !suggestion && !form.scope_change)
-  const marking = task.training && !picture && !moving && !focus && !content && !color && !form.visual && !suggestion && !form.scope_change
+  const marking = task.training && !block && !picture && !moving && !focus && !content && !color && !form.visual && !suggestion && !form.scope_change
   const name = colors.find(([hex])=>hex===color)?.[1] || 'Свой цвет'
   const shade=name==='Свой цвет'?color:name.toLowerCase()
   const description = effect==='frame'?'Рамка 3 пикселя, цвет — '+shade:labels[effect]+' — '+shade
@@ -173,13 +176,13 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
   useEffect(()=>{
     if(!ready)return
     frame.current?.contentWindow?.postMessage({channel:'visual',id,effect,
-      free,position,original,color:original || picture || content || moving?'':color,scroll:scroll.current,
-      preview:original ? null : picture && valid ?
+      free,position,original,color:original || block || picture || content || moving?'':color,scroll:scroll.current,
+      preview:original ? null : block && valid ? {operation:'block',after:caption} : picture && valid ?
         {operation:'image',after:base+pagePath(caption)} : content && target?.content ?
         {operation:'content',before:target.content,after:caption.trim()} :
         focus ? {operation:focus,before:target?.text,after:caption.trim()} : null},'*')
     scroll.current=false
-  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,picture,valid])
+  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,valid])
 
   function changePage(next:Page) {
     remember({page:next.name,selector:""})
@@ -197,7 +200,7 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
     const answers={...form.answers}
     if(form.visual || (form.anchor && !form.scope_change)){
       const previous=form.visual?.target || form.anchor?.target
-      if(previous!==target.id || form.visual?.effect!==(picture?'image':moving?'move':content?'content':effect) || form.after!==(moving?position:picture?caption:content?caption.trim():color)){
+      if(previous!==target.id || form.visual?.effect!==(block?'block':picture?'image':moving?'move':content?'content':effect) || form.after!==(moving?position:block || picture?caption:content?caption.trim():color)){
         for(const q of Object.keys(answers)){
           if([form.before,form.anchor?.label,form.expected_result,form.page+'. '+form.change].includes(answers[q]) ||
             (answers[q]===form.page && form.page!==page.title))delete answers[q]
@@ -235,6 +238,15 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
         acceptance_checks:['Новое место — '+position+'.','Текст и ссылки сохранены. Элементы не перекрывают друг друга.']})
       return
     }
+    if(block){
+      const heading=caption.split('\n')[0]
+      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
+        visual:{revision,target:target.id,effect:'block'},title:'Добавить блок · '+heading,
+        change:'Разместить блок «'+heading+'» после «'+target.label+'».',
+        expected_result:'Под выбранным элементом виден блок «'+heading+'».',
+        acceptance_checks:['Проверьте текст и порядок строк блока.','Строки с пометкой * выделены жирным. Остальной текст сохранён.']})
+      return
+    }
     if(picture){
       apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
         visual:{revision,target:target.id,effect:'image'},title:'Добавить картинку · '+target.label,
@@ -269,7 +281,7 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
             {pages.map(p=><option key={p.name} value={p.name}>{p.title}</option>)}
           </select>
         </label>
-        <button disabled={!target || !valid || (!picture && !moving && !focus && !content && !color)} aria-pressed={original} onClick={()=>setOriginal(!original)}>
+        <button disabled={!target || !valid || (!block && !picture && !moving && !focus && !content && !color)} aria-pressed={original} onClick={()=>setOriginal(!original)}>
           <Eye size={16}/>{original?'Вернуть примерку':'Показать оригинал'}
         </button>
       </div>
@@ -300,6 +312,7 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
           </label>
           <p>До 4 МБ. Файл сразу сохранится в библиотеке сайта. Страница изменится только после приёмки.</p>
         </div>}
+        {block && !target && <p>Нажмите на заголовок или абзац. Сразу под ним появится новый блок.</p>}
         {content && !target && <p>Выберите заголовок, ссылку или абзац. {task.training && 'Для кнопок каталога используйте «Подписи кнопок».'}</p>}
         {moving && !target && <div className="move-intro">
           <Move size={26}/><strong>Перетащите элемент</strong>
@@ -307,12 +320,15 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
           <p>{free?'Проверьте, чтобы элемент не перекрывал текст и кнопки.':'Можно также нажать на элемент и выбрать место здесь.'}</p>
         </div>}
         {moving && task.training && page.name==='lesson.html' && <p className="pick-warning">Общий шаблон. Изменение увидят во всех занятиях.</p>}
-        {!picture && !moving && !focus && !content && !target && <p>Нажмите на кнопку, заголовок, ссылку или текст прямо на странице. В этом режиме ссылки не открываются.</p>}
+        {!block && !picture && !moving && !focus && !content && !target && <p>Нажмите на кнопку, заголовок, ссылку или текст прямо на странице. В этом режиме ссылки не открываются.</p>}
         {(form.visual || form.anchor) && !selected && <p className="pick-warning">Сайт изменился. Укажите элемент заново.</p>}
         {ready && (!ready.length || (target && !available)) && <p className="pick-warning">Не удалось найти элемент. Обновите страницу или выберите другой.</p>}
         {target && <>
           <div className="pick-name"><small>{target.kind}</small>{target.label}</div>
-          {picture ? target.canInsert ? options.images.length ? <>
+          {block ? target.canInsert ? <BlockEditor taskId={task.id} local={!!options.blockDraft} value={caption}
+            change={value=>{setCaption(value);setOriginal(false)}}/> :
+            <p className="pick-warning">Для вставки выберите простой заголовок или абзац без вложенных элементов.</p> :
+          picture ? target.canInsert ? options.images.length ? <>
             <h3>Выберите картинку</h3>
             <div className="photos">
               {options.images.map(file=><button key={file} aria-pressed={file===caption}

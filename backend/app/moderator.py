@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent.blocks import suggest_block
 from agent.questions import known_details, suggest_questions
 from agent.cards import Blocked, draft, forbidden, normalize_page
 from app.config import REPO_DIR, BACKEND_DIR
@@ -45,7 +46,7 @@ class Selection(BaseModel):
 
 
 class Visual(Selection):
-    effect: Literal["text", "background", "frame", "content", "move", "image"]
+    effect: Literal["text", "background", "frame", "content", "move", "image", "block"]
 
 
 class Anchor(Selection):
@@ -190,7 +191,7 @@ def prepare(t, body, db, *, confirming=False):
         site = live(t.project.slug)
         name, _ = resolve(card, site)
         card["files"] = [name]
-        if body.visual.effect in ("move","image"):
+        if body.visual.effect in ("move","image","block"):
             visual_html(card, site)
     if body.operation == "label":
         card.pop("operation")
@@ -367,8 +368,25 @@ def create_app(editor, access, port=8765, *, defense=False):
             original = draft(t.source_message)
             original["questions"] = t.questions if original["questions"] else []
             if unified or not training:
-                return editor_options(site, original, training)
+                return dict(editor_options(site, original, training), blockDraft=editor.mode=="local-qwen3:8b")
             return task_options(site, original)
+
+    @app.post("/api/tasks/{tid}/block-draft")
+    def block_draft(tid: int):
+        # Advisory only. No site access, writes or automatic confirmation.
+        require(editor.mode == "local-qwen3:8b", "Для подсказки нужна локальная Qwen.")
+        with SessionLocal() as db:
+            task = tasks._get_task_or_404(db, tid)
+            require(task.status == "draft" and not forbidden(task.source_message))
+            current = status(task)
+            message = task.source_message
+            answers = {q: current["answers"][q] for q in task.questions if current["answers"].get(q)}
+        try:
+            return suggest_block(editor.generate, message, answers)
+        except Blocked:
+            raise
+        except Exception:
+            raise HTTPException(502, "Не удалось получить подсказку. Введите текст вручную.") from None
 
     @app.get("/api/tasks/{tid}")
     def get(tid: int):

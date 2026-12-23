@@ -76,7 +76,7 @@ def materialize(card, files, answer, snapshot=None):
         raise invalid
     if card.get("operation") == "visual":
         expected = dict(target=card["visual"]["target"], effect=card["visual"]["effect"], color=card["after"])
-        if card["visual"]["effect"] in ("content", "move", "image"):
+        if card["visual"]["effect"] in ("content", "move", "image", "block"):
             expected["value"] = expected.pop("color")
         if answer != expected:
             raise invalid

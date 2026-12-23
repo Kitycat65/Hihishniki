@@ -17,6 +17,11 @@ def automatic_checks(card, changes, catalog):
     op = card.get("operation", "label")
     text = changes[0]["after"]
     value = card["after"]
+    if op == "visual" and card["visual"]["effect"] == "block":
+        from agent.blocks import block_html
+        block = block_html(value)
+        add("Добавлен один блок с согласованным текстом и выделением",
+            text.count(block) == changes[0]["before"].count(block) + 1)
     if op in ("label", "color"):
         count = len(re.findall(r"^\s*id:\s*\d+,", catalog, re.M))
         marker = ">" + value + "</a>" if op == "label" else "background-color: " + value

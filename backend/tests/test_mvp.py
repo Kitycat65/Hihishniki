@@ -425,6 +425,72 @@ class Flow(unittest.TestCase):
             self.assertEqual(set(result['attempts'][0]['changed_files']),set(reference['files']))
             self.assertTrue(result['versions'][-1]['card']['scope_change'])
 
+    def test_new_request_uses_only_source_rows(self):
+        from unittest.mock import Mock
+        from agent.blocks import suggest_block
+        from agent.cards import Blocked
+        generate = Mock()
+        missing = suggest_block(generate, "Добавьте расписание. Выделите выходные.", {})
+        self.assertIn("дни и часы", missing["question"])
+        generate.assert_not_called()
+        answers = {"Что написать?":"Вход по билету. Дети до 7 лет бесплатно."}
+        generate.return_value = dict(title="Посещение", rows="1, 2", bold="2", question="")
+        self.assertEqual(suggest_block(generate, "Добавьте правила", answers),
+                         {"value":"Посещение\nВход по билету.\n* Дети до 7 лет бесплатно."})
+        for invalid in [dict(rows="1,1"), dict(bold="3"), dict(rows="0"), dict(title="Цена 500")]:
+            generate.return_value = dict(dict(title="Вход", rows="1", bold="", question=""), **invalid)
+            with self.assertRaises(Blocked):
+                suggest_block(generate, "Добавьте правила", answers)
+
+    def test_block_draft_is_advisory_and_grounded(self):
+        message = "Добавить условия прохода. Вход по билету."
+        t = self.send("", dict(text=message, request_mode="free"))
+        path = "/" + str(t["id"])
+        self.send(path+"/block-draft", {}, 409)
+        with patch.object(self.editor, "mode", "local-qwen3:8b"), patch.object(
+                self.editor, "generate", create=True) as generate:
+            generate.return_value = dict(title="Вход", rows="1", bold="", question="")
+            self.assertEqual(self.send(path+"/block-draft", {}), {"value":"Вход\nВход по билету."})
+            self.assertEqual(generate.call_args.args[1], dict(request=message, facts={1:"Вход по билету."}))
+            generate.return_value["rows"] = "2"
+            self.send(path+"/block-draft", {}, 422)
+            generate.return_value["question"] = "Сколько стоит вход?"
+            self.assertEqual(self.send(path+"/block-draft", {}), {"question":"Сколько стоит вход?"})
+            self.assertEqual(t, self.client.get('/api/tasks'+path).json())
+
+    def test_block_requires_confirmed_target_and_exact_copy(self):
+        from app.services.checked import materialize
+        from app.services.git_sandbox import SandboxError
+        from agent.blocks import parse_block
+        from agent.cards import Blocked
+        for bad in ["Пусто", "Заголовок\n* ", "А\n<script>", "А\n" + "я"*181, "А\nб"*10]:
+            with self.assertRaises(Blocked):
+                parse_block(bad)
+        card = self.create("Добавьте условия посещения.")
+        p = self.path
+        opts = self.client.get('/api/tasks'+p+'/elements?unified=true').json()
+        page = next(x for x in opts['pages'] if x['name']=='about.html')
+        target = next(t for t in page['targets'] if t.get('canInsert'))
+        choice = dict(target=target['id'], revision=opts['revision'], effect='block')
+        card.update(visual=choice, operation='visual', title='Условия', page=page['title'],
+                    before=target['kind']+' · '+target['label'], after='Вход\nПарк & музей\n* По билету',
+                    change='Добавить условия', expected_result='Блок условий', acceptance_checks=['Проверить билет'])
+        saved = self.send(p+'/save',card)
+        self.send(p+'/confirm',card,409)
+        card['answers']={q:'Согласовано' for q in saved['questions']}
+        self.send(p+'/confirm',dict(card,visual=dict(choice,revision='f'*64)),422)
+        self.send(p+'/confirm',dict(card,after='Вход\n<img>'),422)
+        with self.assertRaises(SandboxError):
+            materialize(card,{},dict(target=target["id"],effect="block",value="Чужой текст"))
+        self.send(p+'/confirm',card)
+        result = self.send(p+'/run')
+        self.assertEqual(result['status'],'review')
+        f, = result['attempts'][0]['file_diffs']
+        self.assertEqual(f['path'],'about.html')
+        fragment = '<section style="overflow-wrap:anywhere"><h2>Вход</h2><p>Парк &amp; музей</p><p><strong>По билету</strong></p></section>'
+        self.assertEqual(f['after'].count(fragment),1)
+        self.assertEqual(f['after'].replace(fragment,''),f['before'])
+
     def test_content_only_replaces_selected_literal(self):
         from agent.examples import EXAMPLES
         card=self.create(EXAMPLES[3])

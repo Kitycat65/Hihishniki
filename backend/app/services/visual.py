@@ -7,6 +7,7 @@ from html import escape, unescape
 from collections import Counter
 from html.parser import HTMLParser
 
+from agent.blocks import block_html
 from agent.cards import Blocked, corrected_description, filter_fields, year_fields, typo_fields
 from app.services.git_sandbox import snapshot_hash
 from app.services.placement import add_placements, move_html
@@ -160,6 +161,17 @@ def visual_html(card, files):
     name, target = resolve(card, files)
     color = card["after"]
     effect = card["visual"]["effect"]
+    if effect == "block":
+        if card["files"] != [name] or not target.get("canInsert"):
+            raise Blocked("Выберите простой заголовок или абзац на одной странице.")
+        source = files[name]
+        parser = Elements(source)
+        parser.feed(source)
+        index = next(x["insert"] for x in parser.items if x["selector"] == target["selector"])
+        html = block_html(card["after"])
+        if source[index:].lstrip().startswith(html):
+            raise Blocked("Такой блок уже стоит под выбранным элементом.")
+        return {name: source[:index] + html + source[index:]}
     if effect == "image":
         path = card["after"]
         if card["files"] != [name] or path not in images(files):
