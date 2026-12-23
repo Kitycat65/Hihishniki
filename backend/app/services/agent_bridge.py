@@ -414,8 +414,8 @@ def run_agent(
     )
 
 
-def apply_attempt(*, project_slug: str, stage_id: str) -> str:
-    res = sandbox.apply_staging(project_slug, stage_id)
+def apply_attempt(*, project_slug: str, stage_id: str, task_id: int) -> str:
+    res = sandbox.apply_staging(project_slug, stage_id, task_id=f"t{task_id}")
     return res["commit_hash"]
 
 
@@ -425,12 +425,14 @@ def preview_rollback(
     task_id: int,
     commit_hash: str,
     page: str = "index.html",
+    undo: bool = False,
 ) -> RollbackPreviewResult:
     res = sandbox.preview_rollback(
         project_id=project_slug,
         task_id=f"t{task_id}",
         commit_hash=commit_hash,
         page=page,
+        undo=undo,
     )
     changes = res.get("changes") or []
     changed_files = [ch["path"] for ch in changes]
@@ -460,6 +462,10 @@ def preview_rollback(
     )
 
 
-def confirm_rollback(*, project_slug: str, stage_id: str) -> str:
-    res = sandbox.confirm_rollback(project_slug, stage_id)
+def confirm_rollback(
+    *, project_slug: str, stage_id: str, task_id: int, target: str, undo: bool = False,
+) -> str:
+    res = sandbox.confirm_rollback(
+        project_slug, stage_id, task_id=f"t{task_id}", target=target, undo=undo,
+    )
     return res["commit_hash"]

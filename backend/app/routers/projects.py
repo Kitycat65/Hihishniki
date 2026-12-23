@@ -113,6 +113,15 @@ def read_project_file(
     }
 
 
+@router.get("/{project_key}/journal")
+def get_change_journal(project_key: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    project = resolve_project(db, project_key)
+    try:
+        return sandbox.journal(project.slug)
+    except SandboxError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
 @router.get("/{project_key}/git-log")
 def get_project_git_history(
     project_key: str,

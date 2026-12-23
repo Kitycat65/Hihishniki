@@ -251,7 +251,41 @@ class GitSandbox:
         shutil.copytree(repo, clone, symlinks=True)
         return clone
 
-    def preview_rollback(self, project_id, task_id, commit_hash, page="index.html"):
+    @staticmethod
+    def _history(repo):
+        # Read both the original rollback format and new commits in chronological order.
+        raw = git(repo, "log", "--reverse", "-z", "--format=%H%x00%aI%x00%B").stdout
+        fields = raw.decode("utf-8").split("\0")
+        for commit, created_at, message in zip(fields[::3], fields[1::3], fields[2::3]):
+            subject = message.split("\n", 1)[0]
+            accepted = re.match(r"Task #([a-z0-9_-]+): ", subject)
+            reversal = re.fullmatch(r"(Revert|Restore) Task #([a-z0-9_-]+)", subject)
+            if accepted:
+                task_id = accepted[1]
+                event, label, target = "accepted", "Принято", None
+            elif reversal:
+                link = re.search(r"^Reverts-Commit: ([0-9a-f]{40})$", message, re.MULTILINE)
+                if not link:
+                    continue
+                task_id, target = reversal[2], link[1]
+                if reversal[1] == "Revert":
+                    event, label = "rolled_back", "Откачено"
+                else:
+                    event, label = "rollback_undone", "Откат отменён"
+            else:
+                continue
+            yield {
+                "task_id": task_id, "event": event, "label": label,
+                "commit_hash": commit, "reverted_commit": target, "created_at": created_at,
+            }
+
+    def journal(self, project_id):
+        with self._locked():
+            repo = self._project(project_id)
+            self._head(repo)
+            return list(self._history(repo))
+
+    def preview_rollback(self, project_id, task_id, commit_hash, page="index.html", *, undo=False):
         identifier(task_id)
         if not isinstance(commit_hash, str) or not re.fullmatch(r"[a-f0-9]{40}", commit_hash):
             raise SandboxError("Передайте полный хеш коммита задачи.")
@@ -260,14 +294,17 @@ class GitSandbox:
         with self._locked():
             repo = self._project(project_id)
             base = self._head(repo)
-            if git(repo, "merge-base", "--is-ancestor", commit_hash, base, check=False).returncode:
-                raise SandboxError("Коммит отсутствует в истории проекта.", 404)
-            subject = git(repo, "show", "-s", "--format=%s", commit_hash).stdout.decode("utf-8")
-            if not subject.startswith(f"Task #{task_id}: "):
-                raise SandboxError("Коммит не принадлежит указанной задаче.")
-            history = git(repo, "log", "--format=%B", base).stdout.decode("utf-8")
-            if f"Reverts-Commit: {commit_hash}" in history.splitlines():
-                raise SandboxError("Этот коммит уже откачен.", 409)
+            history = list(self._history(repo))
+            target = next((e for e in history if e["commit_hash"] == commit_hash), None)
+            if not target:
+                raise SandboxError("Коммит задачи отсутствует в истории проекта.", 404)
+            if target["task_id"] != task_id:
+                raise SandboxError("Коммит не принадлежит указанной задаче.", 409)
+            if undo != (target["event"] == "rolled_back"):
+                raise SandboxError("Тип коммита не соответствует выбранной операции.", 409)
+            if any(e["reverted_commit"] == commit_hash for e in history):
+                raise SandboxError("Откат уже отменён." if undo else "Этот коммит уже откачен.", 409)
+            kind = "undo_rollback" if undo else "rollback"
             before = site_contents(repo)
             with tempfile.TemporaryDirectory(dir=self.staging) as folder:
                 clone = self._clone(repo, folder)
@@ -281,14 +318,14 @@ class GitSandbox:
             if before == after and not conflicts:
                 raise SandboxError("Откат не меняет рабочую версию сайта.", 409)
             return self._publish_stage({
-                "stage_id": f"rollback_{uuid.uuid4().hex}",
-                "kind": "rollback", "project_id": project_id, "task_id": task_id,
+                "stage_id": f"{kind}_{uuid.uuid4().hex}",
+                "kind": kind, "project_id": project_id, "task_id": task_id,
                 "page": page, "base_commit": base, "target_commit": commit_hash,
                 "has_conflicts": bool(conflicts), "conflict_files": conflicts,
                 "conflict_details": details if conflicts else "",
             }, before, after)
 
-    def _apply(self, project_id, stage_id, kind):
+    def _apply(self, project_id, stage_id, kind, *, expected_task=None, expected_target=None):
         with self._locked():
             repo = self._project(project_id)
             stage = self._stage(stage_id)
@@ -298,10 +335,22 @@ class GitSandbox:
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
             if metadata["kind"] != kind or metadata["project_id"] != project_id:
                 raise SandboxError("Staging не относится к этой операции или проекту.", 404)
+            if expected_task is not None and metadata["task_id"] != expected_task:
+                raise SandboxError("Предпросмотр относится к другой задаче.", 409)
+            if expected_target is not None and metadata.get("target_commit") != expected_target:
+                raise SandboxError("Предпросмотр относится к другому коммиту.", 409)
             if metadata.get("has_conflicts"):
                 raise SandboxError("Откат с конфликтами нельзя подтвердить.", 409)
             base = self._head(repo)
             if metadata["base_commit"] != base:
+                # Git can succeed just before the task database transaction fails.
+                # Only the task API can retry the exact stage to finish its audit record.
+                if expected_task is not None:
+                    prior = git(
+                        repo, "log", "-1", "--format=%H", f"--grep=^Sandbox-Stage: {stage_id}$",
+                    ).stdout.decode("ascii").strip()
+                    if prior:
+                        return {"project_id": project_id, "task_id": expected_task, "commit_hash": prior}
                 raise SandboxError("Рабочая версия изменилась. Подготовьте новый предпросмотр.", 409)
             before = site_contents(repo)
             after = site_contents(safe_path(stage, "site"))
@@ -314,7 +363,8 @@ class GitSandbox:
             if kind == "attempt":
                 message = ["-m", f"Task #{task_id}: {metadata['title']}"]
             else:
-                message = ["-m", f"Revert Task #{task_id}",
+                verb = "Restore" if kind == "undo_rollback" else "Revert"
+                message = ["-m", f"{verb} Task #{task_id}",
                            "-m", f"Reverts-Commit: {metadata['target_commit']}"]
             # Commit in a private local clone so a failed commit leaves the live site untouched.
             with tempfile.TemporaryDirectory(dir=self.staging) as folder:
@@ -323,7 +373,7 @@ class GitSandbox:
                     if contents != before[name]:
                         safe_path(clone, name).write_bytes(contents.encode("utf-8"))
                 git(clone, "add", "--", *SITE_FILES)
-                git(clone, "commit", *message)
+                git(clone, "commit", *message, "-m", f"Sandbox-Stage: {stage_id}")
                 commit = self._head(clone)
                 bundle = str(Path(folder) / "commit.bundle")
                 git(clone, "bundle", "create", bundle, "HEAD", f"^{base}")
@@ -331,11 +381,12 @@ class GitSandbox:
                 git(repo, "merge", "--ff-only", commit)
             return {"project_id": project_id, "task_id": task_id, "commit_hash": commit}
 
-    def apply_staging(self, project_id, stage_id):
-        return self._apply(project_id, stage_id, "attempt")
+    def apply_staging(self, project_id, stage_id, *, task_id=None):
+        return self._apply(project_id, stage_id, "attempt", expected_task=task_id)
 
-    def confirm_rollback(self, project_id, stage_id):
-        return self._apply(project_id, stage_id, "rollback")
+    def confirm_rollback(self, project_id, stage_id, *, undo=False, task_id=None, target=None):
+        kind = "undo_rollback" if undo else "rollback"
+        return self._apply(project_id, stage_id, kind, expected_task=task_id, expected_target=target)
 
     def read_site_file(self, kind, owner_id, name):
         if name not in SITE_FILES:
