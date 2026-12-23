@@ -374,6 +374,13 @@ def run_agent(
     else:
         summary, changed_map = _generate_mock_patches(task_payload, site_snapshot, previous_attempt)
 
+    return stage_changes(project_slug, task_id, task_payload, effective_mode, changed_map,
+                         summary, prompt_used)
+
+
+def stage_changes(project_slug, task_id, task_payload, effective_mode, changed_map,
+                  summary, prompt_used):
+    """Shared staging and diff for the team bridge and a validated local editor."""
     page = resolve_sandbox_page(task_payload.get("page", ""), task_payload.get("files") or [])
     task_files = _normalize_task_files(task_payload.get("files") or [])
     safe_title = _normalize_title_for_sandbox(task_payload.get("title", ""), task_id)

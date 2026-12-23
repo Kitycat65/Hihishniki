@@ -153,7 +153,7 @@ def create_task(
     task = Task(
         project_id=project.id,
         source_message_id=payload.source_message_id.strip(),
-        source_message=payload.source_message.strip(),
+        source_message=payload.source_message,
         title=payload.title.strip(),
         page=payload.page.strip(),
         change=payload.change.strip(),
@@ -409,6 +409,10 @@ def run_agent_for_task(
     x_actor: str = Header(default="operator"),
     db: Session = Depends(get_db),
 ) -> TaskOut:
+    return execute_attempt(task_id, payload, x_actor, db, run_agent)
+
+
+def execute_attempt(task_id, payload, x_actor, db, generate) -> TaskOut:
     req = payload or RunAgentRequest()
     task = _get_task_or_404(db, task_id)
 
@@ -435,8 +439,8 @@ def run_agent_for_task(
 
     attempt_no = len(task.attempts) + 1
     previous_rejected: dict[str, Any] | None = None
-    if task.attempts and task.attempts[-1].decision == "rejected":
-        last = task.attempts[-1]
+    last = next((a for a in reversed(task.attempts) if a.decision == "rejected"), None)
+    if last:
         previous_rejected = {
             "number": last.number,
             "comment": last.comment,
@@ -468,7 +472,7 @@ def run_agent_for_task(
     }
 
     try:
-        result = run_agent(
+        result = generate(
             project_slug=task.project.slug,
             task_id=task.id,
             task_payload=task_payload,

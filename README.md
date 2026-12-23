@@ -1,75 +1,42 @@
-# React + TypeScript + Vite
+# Открытый город
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Кабинет модератора для проверки правок учебного сайта. Человек подтверждает карточку задачи, сравнивает предложенную версию с рабочей и отдельно решает, применять ли её. Журнал хранит исходное сообщение, версии карточки, попытки и решения.
 
-Currently, two official plugins are available:
+## Быстрый старт без ключа и модели
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Если нужно проверить агента из терминала, достаточно Python 3.10+ и Git. Из корня репозитория выполните
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```sh
+cd backend
+python3 -m agent
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+В Windows вместо `python3` можно использовать `py -3`. Демо работает во временной папке и показывает сценарий T1 с тестовым редактором.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Кабинет в браузере
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+Понадобятся Git, Python и Node.js с npm. Для локальной проверки использовались Python 3.14 и Node.js 24. Начните из корня репозитория.
 
+### macOS и Linux
+
+```sh
+npm ci
+npm run build
+python3 -m venv backend/.venv
+backend/.venv/bin/python -m pip install -r backend/requirements-mac.lock
+backend/.venv/bin/python -B backend/start_mvp.py test --open-browser
 ```
+
+### Windows PowerShell
+
+```powershell
+npm.cmd ci
+npm.cmd run build
+py -3 -m venv backend/.venv
+.\backend\.venv\Scripts\python.exe -m pip install -r backend\requirements-mac.lock
+.\backend\.venv\Scripts\python.exe -B backend\start_mvp.py test --open-browser
+```
+
+В первом запуске выберите T1, нажмите стрелку, проверьте карточку и нажмите «Подтвердить карточку» и «Выполнить тест». Сравните изменения кода и обе страницы. В тестовом режиме предложение формирует Python без обращения к модели. Кабинет работает на компьютере того, кто его запустил. Для остановки нажмите Ctrl+C в терминале.
+
+[Возможности кабинета и режимы Qwen](TEAM_MVP.md) · [Модуль агента](backend/agent/README.md) · [Бэкенд](backend/README.md)
