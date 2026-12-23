@@ -302,7 +302,9 @@ def _generate_mock_patches(
         r"«([^»]{1,80})»",
         task_payload.get("change", "") + " " + task_payload.get("source_message", ""),
     )
-    if len(quoted) >= 2 and quoted[0] != quoted[1]:
+    # Только если ни одно точное правило выше не сработало (иначе цитаты из описания
+    # вроде «Основы Python» / «м» ошибочно превращаются в замену текста).
+    if not patches and len(quoted) >= 2 and quoted[0] != quoted[1]:
         old_str, new_str = quoted[0], quoted[1]
         for path in list(dict.fromkeys(target_files + ["index.html", "catalog.js"])):
             if path not in site_snapshot:
