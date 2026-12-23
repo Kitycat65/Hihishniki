@@ -26,10 +26,13 @@ def history(task, attempts):
     starts = {}
     messages = {
         "task_created": "Создан черновик.",
+        "task_clarified": "Агент-уточнитель обновил карточку.",
         "task_confirmed": "Модератор подтвердил карточку.",
         "task_unconfirmed": "Карточка возвращена на редактирование.",
         "rollback_previewed": "Открыт предпросмотр отката.",
+        "rollback_undo_previewed": "Открыт предпросмотр отмены отката.",
         "task_rolled_back": "Модератор отменил принятую правку.",
+        "task_rollback_undone": "Модератор отменил откат и вернул правку.",
         "agent_run_failed": "Не удалось получить ответ редактора.",
         "sandbox_violation": "Проверка остановила попытку.",
     }
@@ -54,7 +57,20 @@ def history(task, attempts):
             text = f"Модератор принял попытку №{data['attempt_number']}."
         elif kind == "attempt_rejected":
             text = f"Модератор вернул попытку №{data['attempt_number']} на доработку."
-        events.append(dict(id=entry.id, at=at, kind=kind, text=text))
+        commit_hash = str(data.get("commit_hash") or data.get("revert_commit_hash") or "")
+        target_hash = str(data.get("reverted_commit") or "")
+        slug = task.project.slug if task.project else "open-city"
+        ev = dict(id=entry.id, at=at, kind=kind, text=text)
+        if commit_hash:
+            ev["commit_hash"] = commit_hash
+            ev["short_commit"] = commit_hash[:7]
+            ev["links"] = {
+                "commit_anchor": f"#commit-{commit_hash[:7]}",
+                "target_commit_anchor": f"#commit-{target_hash[:7]}" if target_hash else None,
+                "diff_vs_current_url": f"/api/projects/{slug}/diff/{commit_hash}",
+                "task_anchor": f"#task-{task.id}",
+            }
+        events.append(ev)
     for item in attempts:
         align(item["file_diffs"])
         start, version = starts.get(item["number"], (utc(item["created_at"]), None))

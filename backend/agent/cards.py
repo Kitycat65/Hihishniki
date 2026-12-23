@@ -88,6 +88,13 @@ def draft(message, source_id=""):
     return card
 
 
+def _norm_page(value):
+    cleaned = " ".join(str(value or "").strip().split()).casefold()
+    if cleaned in ("каталог", "index.html", "site/index.html", "главная", "главная страница"):
+        return "каталог"
+    return cleaned
+
+
 def validate(card):
     for key in ("source_message", "title", "page", "change", "expected_result"):
         if not filled(card.get(key)):
@@ -104,10 +111,12 @@ def validate(card):
         raise Blocked("Операция запрещена. Создайте новый запрос.")
     if card.get("operation") in ("typo","year","filter"):
         reference = draft(card["source_message"])
-        if any(card.get(k) != reference.get(k) for k in ("operation", "files", "lesson", "page", "before", "after")):
+        if _norm_page(card.get("page")) != _norm_page(reference.get("page")) or any(
+            card.get(k) != reference.get(k) for k in ("operation", "files", "lesson", "before", "after")
+        ):
             raise Blocked("Проверьте страницы и границы согласованной правки.")
         return
-    if card["page"] != "Каталог" or card.get("files") != ["index.html"]:
+    if _norm_page(card["page"]) != "каталог" or card.get("files") != ["index.html"]:
         raise Blocked("Доступна только кнопка в карточках каталога.")
     if card.get("operation", "label") not in ("label", "color"):
         raise Blocked("Недоступный вид правки.")

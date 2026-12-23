@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -15,7 +16,7 @@ from app.schemas import ProjectCreate, ProjectOut, ProjectStats, RejectionReason
 from app.seed import reset_project_site_to_original
 from app.services.agent_bridge import sandbox
 from app.services.fsm import log_audit
-from app.services.git_sandbox import SandboxError, tracked_files
+from app.services.git_sandbox import SandboxError, git as run_sandbox_git, tracked_files
 from app.services.git_utils import get_git_log, get_head_commit
 from app.services.site_archive import MAX_ARCHIVE_BYTES, read_site_archive
 from app.services.site_files import TEXT_TYPES, extension, site_entry
@@ -206,9 +207,85 @@ def get_project_stats(project_key: str, db: Session = Depends(get_db)) -> Projec
 def get_change_journal(project_key: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     project = resolve_project(db, project_key)
     try:
-        return sandbox.journal(project.slug)
+        entries = sandbox.journal(project.slug)
     except SandboxError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+    repo = Path(project.repo_path)
+    head_commit = get_head_commit(repo)
+    live_url = serialize_project(project).live_preview_url
+
+    # Map numeric task IDs to their titles and source_message_id so journal clearly shows origin
+    tasks_by_id = {
+        t.id: t for t in db.query(Task).filter(Task.project_id == project.id).all()
+    }
+
+    enriched: list[dict[str, Any]] = []
+    for entry in entries:
+        item = dict(entry)
+        commit_hash = str(item.get("commit_hash") or item.get("commit") or "")
+        target_hash = str(item.get("reverted_commit") or item.get("reverts") or item.get("target") or "")
+        raw_task_id = str(item.get("task_id") or "")
+        m = re.search(r"(\d+)", raw_task_id)
+        num_task_id = int(m.group(1)) if m else None
+        task_obj = tasks_by_id.get(num_task_id) if num_task_id is not None else None
+
+        if task_obj:
+            src_tag = f" ({task_obj.source_message_id})" if task_obj.source_message_id else ""
+            origin = f"Задача #{task_obj.id}{src_tag}: {task_obj.title or task_obj.source_message[:60]}"
+        elif commit_hash:
+            origin = f"Проект «{project.name}» (исходное состояние)"
+        else:
+            origin = f"Проект «{project.name}»"
+
+        item["is_current"] = bool(commit_hash and head_commit and commit_hash.startswith(head_commit[:7]))
+        item["short_commit"] = commit_hash[:7] if commit_hash else ""
+        item["short_target"] = target_hash[:7] if target_hash else ""
+        item["task_numeric_id"] = num_task_id
+        item["source_origin"] = origin
+        item["links"] = {
+            "task_url": f"/api/tasks/{num_task_id}" if num_task_id is not None else None,
+            "task_anchor": f"#task-{num_task_id}" if num_task_id is not None else None,
+            "commit_anchor": f"#commit-{commit_hash[:7]}" if commit_hash else None,
+            "target_commit_anchor": f"#commit-{target_hash[:7]}" if target_hash else None,
+            "diff_vs_current_url": f"/api/projects/{project.slug}/diff/{commit_hash}" if commit_hash else None,
+            "live_preview_url": live_url,
+        }
+        enriched.append(item)
+    return enriched
+
+
+@router.get("/{project_key}/diff/{commit_hash}")
+def diff_commit_against_current(
+    project_key: str,
+    commit_hash: str,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Сравнивает выбранную историческую версию (коммит) с текущей версией сайта (HEAD)."""
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit_hash):
+        raise HTTPException(status_code=400, detail="Некорректный хеш коммита.")
+    project = resolve_project(db, project_key)
+    repo = Path(project.repo_path)
+    head_commit = get_head_commit(repo)
+    try:
+        full_commit = run_sandbox_git(repo, "rev-parse", "--verify", f"{commit_hash}^{{commit}}").stdout.decode("utf-8").strip()
+        diff_text = run_sandbox_git(repo, "diff", f"{full_commit}..HEAD").stdout.decode("utf-8", errors="replace")
+        names_raw = run_sandbox_git(repo, "diff", "--name-only", f"{full_commit}..HEAD").stdout.decode("utf-8", errors="replace")
+    except SandboxError as exc:
+        raise HTTPException(status_code=404, detail=f"Коммит {commit_hash} не найден в истории проекта.") from exc
+
+    changed_files = [line.strip() for line in names_raw.splitlines() if line.strip()]
+    return {
+        "project_slug": project.slug,
+        "commit_hash": full_commit,
+        "short_commit": full_commit[:7],
+        "head_commit": head_commit,
+        "short_head": head_commit[:7] if head_commit else "",
+        "is_identical": not bool(changed_files),
+        "changed_files": changed_files,
+        "diff": diff_text,
+        "live_preview_url": serialize_project(project).live_preview_url,
+    }
 
 
 @router.get("/{project_key}/git-log")
