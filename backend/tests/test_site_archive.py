@@ -1,0 +1,49 @@
+import io
+import stat
+import unittest
+import zipfile
+
+from app.services.site_archive import read_site_archive
+from app.services.site_files import MAX_FILE_BYTES, SandboxError
+
+
+def build_zip(entries):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, content in entries:
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+class SiteArchiveTests(unittest.TestCase):
+    def test_import_nested_files_and_read_only_assets(self):
+        data = build_zip([
+            ("site/index.html", "<h1>Привет</h1>"),
+            ("site/pages/about.htm", "<p>Новости</p>"),
+            ("site/assets/logo.svg", b'<svg xmlns="http://www.w3.org/2000/svg"/>'),
+        ])
+        files = read_site_archive(data)
+        self.assertEqual(list(files), ["index.html", "pages/about.htm", "assets/logo.svg"])
+        self.assertIn("Привет", files["index.html"])
+        self.assertIsInstance(files["assets/logo.svg"], bytes)
+
+    def test_reject_paths_and_unsupported_content(self):
+        symlink = zipfile.ZipInfo("link.html")
+        symlink.create_system = 3
+        symlink.external_attr = (stat.S_IFLNK | 0o777) << 16
+        for name, content in [
+            ("../escape.html", b"x"), ("site/../escape.html", b"x"),
+            ("page\\..\\escape.html", b"x"), ("/escape.html", b"x"),
+            ("C:/escape.html", b"x"), ("index.html:secret", b"x"),
+            (".git/config", b"x"), ("NUL.html", b"x"), ("drop.exe", b"x"),
+            ("index.HTML", b"duplicate"), ("page.htm", b"\xff"), (symlink, b"index.html"),
+        ]:
+            with self.subTest(name=name), self.assertRaises(SandboxError):
+                read_site_archive(build_zip([("index.html", b"example"), (name, content)]))
+        with self.assertRaises(SandboxError):
+            read_site_archive(b"invalid archive")
+
+    def test_reject_oversized_compressed_file(self):
+        with self.assertRaises(SandboxError) as failure:
+            read_site_archive(build_zip([("index.html", b"x" * (MAX_FILE_BYTES + 1))]))
+        self.assertEqual(failure.exception.status, 413)

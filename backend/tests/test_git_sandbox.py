@@ -36,6 +36,11 @@ class GitSandboxTests(unittest.TestCase):
         self.assertIn("Открыть карточку", self.text("index.html"))
         with self.assertRaisesRegex(SandboxError, "Рабочая версия изменилась"):
             self.engine.apply_staging("demo", attempt["stage_id"])
+        with self.assertRaisesRegex(SandboxError, "во время подготовки правки"):
+            self.engine.create_staging(
+                "demo", "t1", "Устаревший ответ", "index.html", ["index.html"],
+                {"index.html": original}, expected_base=self.initial,
+            )
 
         styles = self.text("styles.css") + "\n/* Независимая правка */\n"
         later = self.engine.create_staging(

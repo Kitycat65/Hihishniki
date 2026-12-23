@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
 from app.config import AGENT_MODE, LLM_BASE_URL, LLM_MODEL
@@ -14,17 +14,12 @@ from app.models import Project
 from app.routers import case, projects, tasks
 from app.seed import seed_initial_data
 from app.services.agent_bridge import sandbox
-from app.services.git_sandbox import SandboxError
-
-PREVIEW_CONTENT_TYPES = {
-    ".html": "text/html; charset=utf-8",
-    ".js": "text/javascript; charset=utf-8",
-    ".css": "text/css; charset=utf-8",
-}
+from app.services.git_sandbox import SandboxError, tracked_files
+from app.services.site_files import SITE_TYPES, extension, site_entry
 
 PREVIEW_CSP = (
     "sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline'; "
-    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; "
     "form-action 'none'; base-uri 'none'"
 )
 
@@ -83,21 +78,23 @@ def healthcheck() -> dict[str, str | bool]:
 @app.get("/preview/live/{project_slug}/{file_path:path}", tags=["Live & Staging Previews"])
 def serve_live_project_preview(
     project_slug: str,
-    file_path: str = "index.html",
+    file_path: str = "",
     db: Session = Depends(get_db),
 ) -> Response:
     proj = db.query(Project).filter(Project.slug == project_slug).first()
     if not proj:
         raise HTTPException(status_code=404, detail=f"Проект {project_slug!r} не найден")
 
-    name = (file_path or "index.html").strip("/")
+    if not file_path:
+        entry = site_entry(tracked_files(sandbox._project(proj.slug)))
+        return RedirectResponse(f"/preview/live/{proj.slug}/{quote(entry or 'index.html')}")
+    name = file_path
     try:
         raw = sandbox.read_site_file("live", proj.slug, name)
     except SandboxError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
-    media_type = PREVIEW_CONTENT_TYPES.get(Path(name).suffix.lower(), "application/octet-stream")
-    return Response(content=raw, media_type=media_type, headers=PREVIEW_HEADERS)
+    return _preview_response(name, raw)
 
 
 @app.get("/preview/staging/{stage_id}", include_in_schema=False)
@@ -106,14 +103,24 @@ def serve_staging_preview(
     stage_id: str,
     file_path: str = "index.html",
 ) -> Response:
-    name = (file_path or "index.html").strip("/")
+    name = file_path or "index.html"
     try:
         raw = sandbox.read_site_file("preview", stage_id, name)
     except SandboxError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
-    media_type = PREVIEW_CONTENT_TYPES.get(Path(name).suffix.lower(), "application/octet-stream")
-    return Response(content=raw, media_type=media_type, headers=PREVIEW_HEADERS)
+    return _preview_response(name, raw)
+
+
+def _preview_response(name: str, raw: bytes) -> Response:
+    suffix = extension(name)
+    media_type = SITE_TYPES[suffix]
+    if suffix in {".js", ".mjs", ".json"}:
+        media_type += "; charset=utf-8"
+    headers = PREVIEW_HEADERS
+    if suffix == ".svg":
+        headers = {**PREVIEW_HEADERS, "Content-Security-Policy": "sandbox; default-src 'none'"}
+    return Response(content=raw, media_type=media_type, headers=headers)
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)

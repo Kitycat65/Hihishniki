@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import text
@@ -40,7 +42,7 @@ from app.services.fsm import (
     evaluate_handover,
     log_audit,
 )
-from app.services.git_sandbox import SandboxError
+from app.services.git_sandbox import SandboxError, tracked_files
 
 router = APIRouter(prefix="/api/tasks", tags=["Tasks & Human-in-the-Loop Workflow"])
 
@@ -63,9 +65,8 @@ def _get_task_or_404(db: Session, task_id: int) -> Task:
 
 
 def serialize_attempt(attempt: Attempt, default_entry: str = "index.html") -> AttemptOut:
-    entry = resolve_sandbox_page("", attempt.changed_files) if attempt.changed_files else default_entry
-    preview_url = (
-        f"/preview/staging/{attempt.staging_name}/{entry}" if attempt.staging_name else None
+    preview_url = attempt.staging_path or (
+        f"/preview/staging/{attempt.staging_name}/{quote(default_entry)}" if attempt.staging_name else None
     )
     return AttemptOut(
         id=attempt.id,
@@ -86,11 +87,13 @@ def serialize_attempt(attempt: Attempt, default_entry: str = "index.html") -> At
     )
 
 
-def serialize_task(task: Task) -> TaskOut:
+def serialize_task(task: Task, files: list[str] | None = None) -> TaskOut:
     can_run, missing, reasons = evaluate_handover(task)
-    entry_html = resolve_sandbox_page(task.page, task.files)
+    if files is None:
+        files = tracked_files(Path(task.project.repo_path))
+    entry_html = resolve_sandbox_page(task.page, task.files, files)
     slug = task.project.slug if task.project else DEFAULT_PROJECT_SLUG
-    live_url = f"/preview/live/{slug}/{entry_html}"
+    live_url = f"/preview/live/{slug}/{quote(entry_html)}"
 
     attempts_out = [serialize_attempt(a, default_entry=entry_html) for a in task.attempts]
     latest_staging_url = attempts_out[-1].staging_preview_url if attempts_out else None
@@ -140,7 +143,13 @@ def list_tasks(
     if status is not None:
         query = query.filter(Task.status == status)
     tasks = query.order_by(Task.id.desc()).all()
-    return [serialize_task(t) for t in tasks]
+    project_files = {}
+    results = []
+    for task in tasks:
+        if task.project_id not in project_files:
+            project_files[task.project_id] = tracked_files(Path(task.project.repo_path))
+        results.append(serialize_task(task, project_files[task.project_id]))
+    return results
 
 
 @router.post("", response_model=TaskOut, status_code=201)
@@ -692,7 +701,7 @@ def _preview_reversal(db: Session, task_id: int, actor: str, *, undo: bool) -> R
     task = _get_task_or_404(db, task_id)
     target = _reversal_target(task, undo)
 
-    entry_html = resolve_sandbox_page(task.page, task.files)
+    entry_html = resolve_sandbox_page(task.page, task.files, tracked_files(Path(task.project.repo_path)))
     try:
         preview = preview_rollback(
             project_slug=task.project.slug,
@@ -741,7 +750,7 @@ def _preview_reversal(db: Session, task_id: int, actor: str, *, undo: bool) -> R
         diff=preview.diff,
         file_diffs=[FileDiffItem(**fd) for fd in preview.file_diffs],
         rollback_preview_url=preview.preview_url,
-        live_preview_url=f"/preview/live/{task.project.slug}/{entry_html}",
+        live_preview_url=f"/preview/live/{task.project.slug}/{quote(entry_html)}",
     )
 
 
