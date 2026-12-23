@@ -19,7 +19,7 @@ from app.services.site_files import SITE_TYPES, extension, site_entry
 
 PREVIEW_CSP = (
     "sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline'; "
-    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; font-src 'self' data:; connect-src 'none'; "
     "form-action 'none'; base-uri 'none'"
 )
 

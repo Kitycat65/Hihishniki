@@ -298,6 +298,62 @@ def get_project_git_history(
     return get_git_log(Path(proj.repo_path), limit=limit)
 
 
+@router.post("/{project_key}/assets", status_code=201)
+def upload_project_asset(
+    project_key: str,
+    file: UploadFile,
+    x_actor: str = Header(default="operator"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Загружает картинку (.png/.jpg/.jpeg/.webp/.gif/.svg) в папку assets/ проекта, чтобы агент мог вставить её на сайт."""
+    allowed_img = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
+    orig_name = Path(file.filename or "image.png").name
+    ext = extension(orig_name)
+    if ext not in allowed_img:
+        raise HTTPException(
+            status_code=415,
+            detail=f"Поддерживаются только изображения: {', '.join(sorted(allowed_img))}",
+        )
+    raw = file.file.read(4 * 1024 * 1024 + 1)
+    if not raw:
+        raise HTTPException(status_code=400, detail="Файл изображения пуст.")
+    if len(raw) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Размер изображения не должен превышать 4 МБ.")
+
+    safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(orig_name).stem).strip("_") or "image"
+    rel_path = f"assets/{safe_stem[:60]}{ext}"
+
+    proj = resolve_project(db, project_key)
+    repo = Path(proj.repo_path)
+    target = repo / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(raw)
+
+    try:
+        run_sandbox_git(repo, "add", "--", rel_path)
+        run_sandbox_git(repo, "commit", "-m", f"Upload asset {rel_path}")
+    except SandboxError as exc:
+        raise HTTPException(status_code=500, detail=f"Не удалось сохранить изображение в Git: {exc}") from exc
+
+    head_commit = get_head_commit(repo)
+    log_audit(
+        db,
+        event_type="asset_uploaded",
+        actor=x_actor,
+        project_id=proj.id,
+        summary=f"Загружено изображение {rel_path} в проект «{proj.name}»",
+        details={"path": rel_path, "size_bytes": len(raw), "commit_hash": head_commit},
+    )
+    db.commit()
+    return {
+        "project_slug": proj.slug,
+        "path": rel_path,
+        "size_bytes": len(raw),
+        "commit_hash": head_commit,
+        "preview_url": f"/preview/live/{proj.slug}/{rel_path}",
+    }
+
+
 @router.post("/{project_key}/reset")
 def reset_project(
     project_key: str,

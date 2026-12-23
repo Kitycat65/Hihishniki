@@ -16,6 +16,7 @@ Backend Dev 2 only needs to tune `_call_qwen_llm(...)` once Qwen API credentials
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -139,6 +140,7 @@ def _build_agent_prompt(
     task_payload: dict[str, Any],
     site_snapshot: dict[str, str],
     previous_attempt: dict[str, Any] | None = None,
+    available_files: list[str] | None = None,
 ) -> str:
     parts = [
         "КАРТОЧКА ПОДТВЕРЖДЁННОЙ ЗАДАЧИ:",
@@ -153,6 +155,12 @@ def _build_agent_prompt(
             ]
         )
 
+    if available_files:
+        assets = [f for f in available_files if f not in site_snapshot]
+        if assets:
+            parts.append("\nДОСТУПНЫЕ КАРТИНКИ И РЕСУРСЫ ПРОЕКТА (можно вставлять в <img src=\"...\">):")
+            parts.append(", ".join(assets))
+
     parts.append("\nТЕКУЩИЕ ФАЙЛЫ САЙТА (папка site/):")
     for rel_path, content in site_snapshot.items():
         parts.append(f"\n--- FILE: {rel_path} ---\n{content}")
@@ -165,7 +173,8 @@ SYSTEM_PROMPT = """Ты — аккуратный ИИ-агент для внес
 1. Выполняй СТРОГО ТОЛЬКО то, что указано в карточке задачи (поля change, expected_result, acceptance_checks). Никакой самодеятельности и лишних улучшений!
 2. СТРОГО ЗАПРЕЩЕНО удалять файлы или вырезать существующие разделы сайта.
 3. Если передан комментарий ревьюера к отклонённой попытке — строго учти его.
-4. Верни ТОЛЬКО валидный JSON без markdown-обёртки следующего формата:
+4. Если просят добавить изображение: используй существующий файл из списка ДОСТУПНЫЕ КАРТИНКИ И РЕСУРСЫ ПРОЕКТА (например `assets/photo.png`), либо явно переданный пользователем HTTPS-URL, либо аккуратный встроенный `<svg>` — никогда не придумывай несуществующие локальные файлы или битые ссылки.
+5. Верни ТОЛЬКО валидный JSON без markdown-обёртки следующего формата:
 {
   "summary": "Краткое описание внесённых изменений на русском",
   "files": [
@@ -192,6 +201,28 @@ def _extract_json_object(raw_text: str) -> dict[str, Any]:
         raise
 
 
+def _post_llm_with_retry(endpoint: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            with httpx.Client(timeout=LLM_TIMEOUT_SECONDS) as client:
+                response = client.post(endpoint, headers=headers, json=payload)
+                if response.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                    time.sleep(1.2 * (attempt + 1))
+                    continue
+                response.raise_for_status()
+                return response.json()
+        except (httpx.TimeoutException, httpx.HTTPStatusError) as exc:
+            last_exc = exc
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (429, 500, 502, 503, 504):
+                raise
+            if attempt < 2:
+                time.sleep(1.2 * (attempt + 1))
+                continue
+            raise
+    raise last_exc or RuntimeError("LLM request failed")
+
+
 def _call_qwen_llm(user_prompt: str) -> tuple[str, dict[str, str]]:
     if not LLM_BASE_URL:
         raise RuntimeError("LLM_BASE_URL не задан в .env — укажите адрес локального Qwen API")
@@ -213,10 +244,7 @@ def _call_qwen_llm(user_prompt: str) -> tuple[str, dict[str, str]]:
         ],
     }
 
-    with httpx.Client(timeout=LLM_TIMEOUT_SECONDS) as client:
-        response = client.post(endpoint, headers=headers, json=payload)
-        response.raise_for_status()
-        data = response.json()
+    data = _post_llm_with_retry(endpoint, headers, payload)
 
     content = data["choices"][0]["message"]["content"]
     parsed = _extract_json_object(content)
@@ -295,10 +323,7 @@ def _call_clarifier_llm(prompt: str, available_files: list[str]) -> ClarifierRes
         ],
     }
 
-    with httpx.Client(timeout=LLM_TIMEOUT_SECONDS) as client:
-        response = client.post(endpoint, headers=headers, json=payload)
-        response.raise_for_status()
-        data = response.json()
+    data = _post_llm_with_retry(endpoint, headers, payload)
 
     content = data["choices"][0]["message"]["content"]
     parsed = _extract_json_object(content)
@@ -554,7 +579,7 @@ def run_agent(
     manual_summary: str = "",
 ) -> AgentRunResult:
     base, names, site_snapshot = sandbox.edit_snapshot(project_slug)
-    prompt_used = _build_agent_prompt(task_payload, site_snapshot, previous_attempt)
+    prompt_used = _build_agent_prompt(task_payload, site_snapshot, previous_attempt, available_files=names)
 
     effective_mode = requested_mode
     if effective_mode == "auto":
