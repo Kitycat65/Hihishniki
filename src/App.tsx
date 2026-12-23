@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
-import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X } from 'lucide-react'
+import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, MicOff } from 'lucide-react'
 import logo from './assets/logo_01.png'
 import { api, names, type Home, type Task, type Review, type Undo } from './api'
 import Journal from './Journal'
@@ -12,6 +12,28 @@ import './Integration.css'
 function Landing({home,busy,create}:{home:Home; busy:boolean; create:(text:string)=>void}) {
   const [input,setInput]=useState('')
   const [chosen,setChosen]=useState('')
+  const [listening,setListening]=useState(false)
+  const SpeechApi = typeof window !== 'undefined'
+    ? ((window as unknown as Record<string, unknown>).SpeechRecognition || (window as unknown as Record<string, unknown>).webkitSpeechRecognition)
+    : undefined
+
+  function toggleVoice() {
+    if (!SpeechApi || listening) return
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const rec = new (SpeechApi as any)()
+    rec.lang = 'ru-RU'
+    rec.interimResults = false
+    rec.onstart = () => setListening(true)
+    rec.onend = () => setListening(false)
+    rec.onerror = () => setListening(false)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    rec.onresult = (e: any) => {
+      const text = e.results?.[0]?.[0]?.transcript || ''
+      if (text) { setInput(prev => (prev ? prev + ' ' + text : text)); setChosen('') }
+    }
+    rec.start()
+  }
+
   return <div className="workspace">
     <section className="chat-panel welcome">
       <motion.div initial={{opacity:0,scale:.97}} animate={{opacity:1,scale:1}} className="welcome-logo">
@@ -20,7 +42,7 @@ function Landing({home,busy,create}:{home:Home; busy:boolean; create:(text:strin
       <div className="compose">
         <h2>Что нужно изменить на сайте?</h2>
         <div className="chat-input">
-          <textarea className="chat-textarea" placeholder="Напишите пожелание заказчика" aria-label="Исходное сообщение"
+          <textarea className="chat-textarea" placeholder="Напишите пожелание заказчика или надиктуйте голосом" aria-label="Исходное сообщение"
             rows={3} maxLength={4000} value={input} disabled={busy}
             onChange={e=>{setInput(e.target.value);setChosen('')}}
             onKeyDown={e=>{
@@ -34,6 +56,9 @@ function Landing({home,busy,create}:{home:Home; busy:boolean; create:(text:strin
             <div className="examples">{home.messages.map(m=><button key={m.id}
               className={'tool-button '+(chosen===m.id?'selected':'')} disabled={busy} title={m.text}
               onClick={()=>{setInput(m.text);setChosen(m.id)}}>{m.id}</button>)}</div>
+            {Boolean(SpeechApi) && <button type="button" className={'tool-button '+(listening?'selected':'')}
+              aria-label="Голосовой ввод" title={listening?'Слушаю…':'Надиктовать задачу голосом'}
+              disabled={busy} onClick={toggleVoice}>{listening?<MicOff size={16}/>:<Mic size={16}/>}</button>}
             <button className="send-button" aria-label="Создать карточку" title="Создать карточку"
               disabled={busy || !input.trim()} onClick={()=>create(input)}><SendHorizontal size={18}/></button>
           </div>
@@ -143,7 +168,7 @@ export default function App() {
         <div><h1>ХИХИ<span>ШНИКИ</span></h1><p>Открытый город</p></div>
       </div>
       <button className="new-chat-button" disabled={locked || !home} onClick={()=>{show();setReset(x=>x+1)}}>
-        <Plus size={18}/>Новый чат
+        <Plus size={18}/>Новая задача
       </button>
       <div className="chat-list">
         {home?.tasks.map(t=><button key={t.id} title={t.title} disabled={locked}
