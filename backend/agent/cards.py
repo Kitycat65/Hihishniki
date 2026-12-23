@@ -146,6 +146,12 @@ def validate(card, *, reference=None):
         return
     if card.get("operation") in ("typo","year","filter"):
         reference = reference or draft(card["source_message"])
+        if card["operation"] == "year" and re.fullmatch(r"[0-9]{4}", card["after"]):
+            reference = dict(reference, after=card["after"])
+        if card["operation"] == "filter" and re.fullmatch(r"[\w -]{1,60}", card["after"]):
+            reference = dict(reference, after=card["after"])
+        if card["operation"] == "typo" and re.fullmatch(r"[а-яёА-ЯЁ-]{1,60}", card["after"]):
+            reference = dict(reference, after=card["after"])
         if normalize_page(card.get("page")) != normalize_page(reference.get("page")) or any(
             card.get(k) != reference.get(k) for k in ("operation", "files", "lesson", "before", "after")
         ):

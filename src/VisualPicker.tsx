@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type } from 'lucide-react'
 import { api, pagePath, previewBase, uploadAsset, type Edit, type Effect, type Task } from './api'
 import { Window } from './Result'
@@ -142,7 +142,7 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
   const shade=name==='Свой цвет'?color:name.toLowerCase()
   const description = effect==='frame'?'Рамка 3 пикселя, цвет — '+shade:labels[effect]+' — '+shade
 
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     function receive(e:MessageEvent) {
       if(e.source!==frame.current?.contentWindow || e.origin!=='null' || e.data?.channel!=='visual')return
       if(typeof e.data.lowContrast==='boolean'){setLowContrast(e.data.lowContrast);return}
@@ -273,7 +273,8 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
           <Eye size={16}/>{original?'Вернуть примерку':'Показать оригинал'}
         </button>
       </div>
-      <iframe ref={frame} key={page.name} title="Выбор элемента" sandbox="allow-scripts" src={src}
+      {!ready && <span className="pick-wait pick-loading" role="status">Готовим страницу для выбора…</span>}
+      <iframe style={{visibility:ready?'visible':'hidden'}} ref={frame} key={page.name} title="Выбор элемента" sandbox="allow-scripts" src={src}
         onLoad={()=>frame.current?.contentWindow?.postMessage({channel:'visual',targets:page.targets,focus,moving},'*')}/>
     </div>
     <aside className="pick-panel">

@@ -25,10 +25,19 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
   const canRun=['confirmed','rejected'].includes(t.status)
   const last=t.attempts.at(-1)
   const checks=form.acceptance_checks.map(s=>s.trim()).filter(Boolean)
-  const card={...form,acceptance_checks:checks}
+  const [edits,setEdits]=useState<Record<string,string>>({})
+  const [extra,setExtra]=useState<string[]>([])
+  const editingQuestions=!!Object.keys(edits).length || !!extra.length
+  const card={...form,acceptance_checks:checks,question_edits:edits,extra_questions:extra}
   const missing=t.questions.filter(q=>!form.answers[q]?.trim())
+  const aiQuestions=t.has_suggestions
+  const [allQuestions,setAllQuestions]=useState(false)
+  const dialogue=aiQuestions && t.request_mode==='free' && !form.anchor && !form.visual && home.mode!=='test'
+  const nextQuestion=t.questions.find(q=>!t.answers[q]?.trim())
+  const visibleQuestions=dialogue && !allQuestions && nextQuestion
+    ? t.questions.filter(q=>q===nextQuestion || t.answers[q]?.trim()) : t.questions
   const visual=form.operation==='visual'
-  const structured=!t.questions.length
+  const structured=t.structured ?? !t.questions.length
   const marked=!structured && !!form.anchor && !form.scope_change
   const fixed=!['label','color','visual'].includes(form.operation), color=form.operation==='color'
   function suggestion(q:string) {
@@ -42,10 +51,10 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
     if(/где и что/i.test(q))return form.page+'. '+form.change
     return ''
   }
-  const canConfirm=editable && (t.training || visual) && !marked && !missing.length && checks.length>0 &&
+  const canConfirm=editable && !editingQuestions && (t.training || visual) && !marked && !missing.length && checks.length>0 &&
     [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim()) &&
     (!color || /^#[0-9a-f]{6}$/i.test(form.after))
-  const dirty=JSON.stringify(form)!==JSON.stringify(fields(t))
+  const dirty=editingQuestions || JSON.stringify(form)!==JSON.stringify(fields(t))
   const locked=Boolean(busy)
   const statusText:Record<string,string>={
     draft: t.forbidden?'Запрос запрещён. Удаление, публикация и команды недоступны.':
@@ -64,7 +73,7 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
       onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>setForm({...form,[key]:e.target.value})}
     return <div className="task-field">
       <label htmlFor={key}>{label}<span>*</span></label>
-      {lines?<textarea id={key} rows={lines} {...props}/>:<input id={key} {...props} readOnly={(fixed || visual || !!form.anchor) && ['before','after','page'].includes(key)}/>}
+      {lines?<textarea id={key} rows={lines} {...props}/>:<input id={key} {...props}/>}
     </div>
   }
   return <div className="workspace workspace-active">
@@ -77,21 +86,36 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
         <div className="assistant-message">
           <div className="message-author"><Bot size={16}/>ХИХИШНИКИ · Задача №{t.id}</div>
           <p>{statusText[t.status]}</p>
-          {t.request_mode==='free' && editable && !visual && !form.anchor && <small>
-            Уточнения без ИИ · {t.helper_reply || 'Проверьте заполненные поля.'}
-          </small>}
-          {t.questions.length>0 && editable && <div className="questions">{t.questions.map(q=>
-            <div key={q}><label>{q}<input value={form.answers[q]||''} placeholder="Ответ модератора"
+          {editable && !visual && !form.anchor && t.questions.length>0 && <>
+            <small>{aiQuestions ? 'Вопросы уточнителя Qwen' : 'Уточнения к заявке'}
+              {t.page==='Каталог' && ' · Главная страница — каталог'}
+              {t.before && ' · Кнопка «'+t.before+'»'}
+            </small>
+            {home.mode!=='test' && missing.length>0 && <>
+              <button className="header-button" disabled={locked || dirty}
+                onClick={()=>submit('questions',{})}><Bot/>{aiQuestions?'Обновить вопросы':'Уточнить с Qwen'}</button>
+              {dialogue && !allQuestions && <small>Ответьте на текущий вопрос. Кнопка «Ответить и продолжить» сохранит ответ и запросит следующий вопрос у Qwen.</small>}
+              <small>{dirty?'Сначала сохраните черновик или учтите ответы.':
+                'Уточнитель получит сообщение, темы вопросов и сохранённые ответы. Файлы сайта останутся в кабинете.'}</small>
+            </>}
+            {t.helper_reply?.startsWith('Ответы учтены') && <small>{t.helper_reply}</small>}
+          </>}
+          {editable && dialogue && nextQuestion && t.questions.length>1 &&
+            <button className="quiet" onClick={()=>setAllQuestions(!allQuestions)} disabled={locked}>
+              {allQuestions?'По одному вопросу':'Все вопросы · '+t.questions.length}</button>}
+          {t.questions.length>0 && editable && <div className="questions">{visibleQuestions.map(q=>
+            <div key={q}><label>{t.question_labels?.[q] || q}<input value={form.answers[q]||''} placeholder="Ответ модератора"
               disabled={locked} onChange={e=>setForm({...form,answers:{...form.answers,[q]:e.target.value}})}/></label>
               {suggestion(q) && !form.answers[q]?.trim() && <button className="pick-answer" disabled={locked}
                 onClick={()=>setForm({...form,answers:{...form.answers,[q]:suggestion(q)}})}>
                 Вставить из карточки · {suggestion(q)}</button>}
             </div>
           )}</div>}
-          {editable && t.request_mode==='free' && !form.anchor && !visual && t.questions.length>0 &&
-            <button className="header-button" disabled={locked || !dirty || !Object.values(form.answers).some(a=>a.trim()) ||
+          {editable && (t.request_mode==='free' || aiQuestions) && !form.anchor && !visual && t.questions.length>0 &&
+            <button className="header-button" disabled={locked || editingQuestions || !dirty || !Object.values(form.answers).some(a=>a.trim()) ||
               JSON.stringify({...form,answers:t.answers})!==JSON.stringify(fields(t))}
-              onClick={()=>submit('clarify',{answers:form.answers})}>Учесть ответы в карточке</button>}
+              onClick={()=>submit(dialogue && !allQuestions && missing.length?'continue':'clarify',{answers:form.answers})}>
+              {dialogue && !allQuestions && missing.length?'Ответить и продолжить':'Учесть ответы в карточке'}</button>}
         </div>
         {last && <div className="assistant-message">
           <div className="message-author">Попытка №{last.number} · {names[last.mode]} · {time(last.created_at)}</div>
@@ -137,6 +161,21 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
               fixed?'Проверьте место и результат выбранной правки.':
               'Доступны подпись или фон кнопок на всех карточках каталога · index.html'}
           </div>
+          <details className="edit-questions">
+            <summary>Редактировать вопросы · {t.questions.length+extra.length}</summary>
+            <small>При смене вопроса нужен новый ответ. Сначала сохраните черновик.</small>
+            {t.questions.map((q,i)=><div className="task-field" key={q}>
+              <label>Вопрос {i+1}<textarea disabled={locked} maxLength={240} rows={2}
+                value={edits[q]??t.question_labels?.[q]??q}
+                onChange={e=>setEdits({...edits,[q]:e.target.value})}/></label>
+            </div>)}
+            {extra.map((q,i)=><div className="task-field" key={i}>
+              <label>Новый вопрос {i+1}<textarea disabled={locked} maxLength={240} rows={2} value={q}
+                onChange={e=>setExtra(extra.map((s,j)=>j===i?e.target.value:s))}/></label>
+            </div>)}
+            <button className="quiet" disabled={locked || extra.length>=12} onClick={()=>setExtra([...extra,''])}>Добавить вопрос</button>
+            {editingQuestions && <button className="quiet" disabled={locked} onClick={()=>{setExtra([]);setEdits({})}}>Отменить изменения вопросов</button>}
+          </details>
           <div className="task-row">
             {field('title','Название задачи','Как назвать задачу?')}
             {field('page','Целевая страница',t.training?'Каталог':'Выберите на сайте')}
@@ -149,9 +188,10 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
               <option value="label">Подпись кнопки</option><option value="color">Цвет фона кнопки</option>
             </select>
           </div>}
-          {t.training && !marked && !visual && <div className="task-row">
-            {field('before',fixed?'Было':'Текущая подпись')}
-            {field('after',fixed?'Стало':color?'Цвет фона':'Новая подпись',color?'#FF9D24':'')}
+          {(fixed || visual || form.anchor) && <small>Страница и исходное значение должны совпадать с сайтом. Для другой цели выберите элемент заново.</small>}
+          {!marked && <div className="task-row">
+            {field('before',visual?'Выбранный элемент':fixed?'Было':'Текущая подпись')}
+            {field('after',visual?'Новое значение':fixed?'Стало':color?'Цвет фона':'Новая подпись',color?'#FF9D24':'')}
           </div>}
           {field('expected_result','Ожидаемый результат','Что увидит посетитель?',2)}
           <div className="task-field">

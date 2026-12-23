@@ -7,7 +7,8 @@
 .pick-answer:hover { text-decoration:underline }
 .pick-layout { display:grid; grid-template-columns:minmax(0,1fr) 315px; min-height:0; flex:1; font-size:14px; line-height:1.45 }
 .pick-canvas,.pick-panel { min-height:0; display:flex; flex-direction:column; min-width:0 }
-.pick-canvas { background:#211b14; padding:0 12px 12px }
+.pick-loading { position:absolute; top:50%; align-self:center }
+.pick-canvas { position:relative; background:#211b14; padding:0 12px 12px }
 .pick-bar,.pick-bar label,.pick-bar button,.pick-panel h3,.pick-custom { display:flex; align-items:center; gap:8px }
 .pick-bar { padding:10px 2px; justify-content:space-between; color:#d5c6b5; font-size:13px; flex-wrap:wrap }
 .pick-bar select { border:1px solid #57412d; background:#17120e; border-radius:8px; padding:7px 10px; color:#fff1df }

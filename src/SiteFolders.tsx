@@ -71,7 +71,7 @@ export default function SiteFolders({
       }}
     >
       {recentSites.map(site => (
-        <button
+        <button disabled={disabled}
           key={site.id}
           className={`site-folder ${active === site.id ? 'active' : ''}`}
           onClick={() => selectSite(site.id)}
@@ -88,7 +88,7 @@ export default function SiteFolders({
       ))}
 
       <div className="folder-dropdown">
-        <button
+        <button disabled={disabled}
           className={`site-folder ${open || !isRecent ? 'active' : ''}`}
           aria-expanded={open}
           onClick={() => {
@@ -124,7 +124,7 @@ export default function SiteFolders({
 
             <div className="folder-list" key={search}>
               {filteredSites.map(site => (
-                <button
+                <button disabled={disabled}
                   key={site.id}
                   className={`folder-option ${
                     active === site.id ? 'active' : ''

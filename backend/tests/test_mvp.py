@@ -47,6 +47,102 @@ class Flow(unittest.TestCase):
         fields=('title','page','change','expected_result','acceptance_checks','answers','before','after','operation')
         return {key:task[key] for key in fields}
 
+    def test_manual_question_edits_keep_confirmation_gate(self):
+        card = self.create('На главной сделайте кнопку „Далее“ заметнее')
+        saved = self.client.get('/api/tasks'+self.path).json()
+        self.assertEqual((card['before'],card['page']),('Далее','Каталог'))
+        question, = saved['questions']
+        card.update(answers={question:'Синий'}, question_edits={question:'Какой фон нужен?'},
+                    extra_questions=['Как проверить контраст?'])
+        self.send(self.path+'/confirm',card,409)
+        saved = self.send(self.path+'/save',card)
+        self.assertEqual(saved['answers'],{})
+        self.assertEqual(saved['question_labels'][question],'Какой фон нужен?')
+        self.assertEqual(saved['unresolved_critical_questions'],saved['questions'])
+        self.send(self.path+'/run',{},409)
+        card = self.create("В подвале всех страниц поменять год с 2019 на 2026.")
+        saved = self.send(self.path+'/save',dict(card, extra_questions=['Новый год?']))
+        self.send(self.path+'/confirm',card,409)
+        card.update(answers={'Новый год?':'2030'},after='2030', change='Указать 2030 год',
+                    expected_result='2030',acceptance_checks=['Показан 2030 год'])
+        self.send(self.path+'/confirm',card)
+        proposal=self.send(self.path+'/run')
+        self.assertEqual(len(proposal['attempts'][0]['file_diffs']),4)
+
+    def test_checker_bound_to_review(self):
+        with patch.object(self.editor,'mode','local-qwen3:8b'), patch.object(
+                self.editor,'generate',create=True,return_value={'verdict':'concern','note':'Проверьте подпись.'}) as generate:
+            card=self.create()
+            self.send(self.path+'/confirm',card)
+            t=self.send(self.path+'/run')
+            path=self.path+'/'+str(t['attempts'][0]['id'])
+            review=self.send(path+'/review')
+            self.assertTrue(all(c['passed'] for c in review['checks']))
+            self.send(path+'/examine',dict(token='stale'),409)
+            result=self.send(path+'/examine',dict(token=review['token']))
+            generate.assert_called_once()
+            self.assertIn('diff',generate.call_args.args[1])
+            self.assertEqual(result['verdict'],'concern')
+            restored=self.send(path+'/review')
+            self.assertEqual(restored['task']['status'],'review')
+            self.assertEqual(restored['opinion'],result)
+            self.send(path+'/accept',dict(token=restored['token'],marks=[80]),409)
+            self.send(path+'/reject',dict(comment='Уточните результат'))
+            self.send(path+'/examine',dict(token=restored['token']),409)
+
+    def test_defense_profile(self):
+        from app.moderator import create_app
+        from app.services.checked import filter_html
+        from agent.editors import Ollama
+        # The isolated suite may already contain an imported site. Use route inventory here.
+        app=create_app(Ollama(),'testing',defense=True)
+        self.assertNotIn('/api/projects/upload',{r.path for r in app.routes})
+        model=Ollama()
+        with patch.object(model,'generate') as generate:
+            from app.services.checked import full_proposal
+            old={'index.html':'    <div class="catalog" id="catalog">\n      container.appendChild(card);\n'}
+            expected={'index.html':filter_html(old['index.html'],dict(label='Бесплатно',field='price',equals='0'))}
+            generate.return_value=expected
+            self.assertEqual(full_proposal(model,{'operation':'filter'},old,'',expected),expected)
+            self.assertEqual(generate.call_args.args[2],['index.html'])
+
+    def test_qwen_questions_are_advisory(self):
+        source = 'На главной странице сделайте кнопку «Далее» заметнее'
+        t = self.send('', dict(text=source, request_mode='free'))
+        self.assertEqual((t['page'], t['before'], len(t['questions'])), ('Каталог', 'Далее', 1))
+        path = '/' + str(t['id'])
+        self.send(path+'/questions', {}, 409)
+        question = 'Что изменить во внешнем виде кнопки «Далее»?'
+        with patch.object(self.editor, 'mode', 'local-qwen3:8b'), patch.object(
+                self.editor, 'generate', create=True, return_value={'q0':question}) as generate, patch.object(
+                self.editor, 'propose') as edit:
+            result = self.send(path+'/questions', {})
+            self.assertEqual(generate.call_args.args[1].keys(), {'message','answers','topics'})
+            self.assertEqual(result['question_labels'], {t['questions'][0]:question})
+            for key in ('status','questions','answers','unresolved_critical_questions','attempts','source_message'):
+                self.assertEqual(result[key], t[key])
+            self.send(path+'/run', {}, 409)
+            generate.return_value = {'q0':'Уже всё сделал.', 'answers':{'a':'да'}}
+            self.send(path+'/questions', {}, 502)
+            self.assertEqual(self.client.get('/api/tasks'+path).json()['question_labels'],result['question_labels'])
+            self.send(path+'/clarify',dict(message='Синий фон'))
+            self.send(path+'/questions',{},409)
+            edit.assert_not_called()
+
+    def test_qwen_uses_only_saved_replies(self):
+        t = self.send('',dict(text='Можно сделать кнопку заметнее?'))
+        path = '/' + str(t['id'])
+        self.send(path+'/clarify',dict(message='Главная'))
+        with patch.object(self.editor,'mode','qwen-api'), patch.object(
+                self.editor,'generate',create=True,return_value={'q0':'Что написано на кнопке?', 'q1':'Какой вид нужен?'}) as generate:
+            result = self.send(path+'/questions',{})
+            self.assertEqual(generate.call_args.args[1]['answers'],{t['questions'][0]:'Главная'})
+            self.assertEqual(result['page'],'Каталог')
+            self.assertEqual(result['unresolved_critical_questions'],t['questions'][1:])
+            blocked = self.send('',dict(text='Удалите страницу'))
+            self.send('/'+str(blocked['id'])+'/questions',{},409)
+            generate.assert_called_once()
+
     def test_import_image_clarification_and_restore(self):
         import io, zipfile
         archive = io.BytesIO()

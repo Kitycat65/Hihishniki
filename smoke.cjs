@@ -47,6 +47,11 @@ async function main(){
       assert.match(await page.locator('.code-removed').textContent(),/Далее/)
       assert.match(await page.locator('.code-added').textContent(),/Открыть карточку/)
       await snap('team-code')
+      await click('Проверки')
+      await page.getByText('✓ Новые подписи и прежние ссылки · 6 из 6').waitFor()
+      await page.getByText(/при 375 px/).waitFor()
+      assert.equal(await page.locator('.review-checks .passed').count(),6)
+      await page.locator('.review-checks input').first().check()
       await click('Предпросмотр сайта')
       await check('Сайт до изменений','Далее')
       await check('Сайт после изменений','Открыть карточку')
@@ -55,13 +60,86 @@ async function main(){
     await page.locator('.examples button').first().waitFor()
     assert.equal(await page.locator('.examples button').count(),8)
     await snap('team-home')
+    // Synthetic recognition events only. Never open the operator's microphone.
+    await page.addInitScript(()=>{
+      if(window.top!==window)return
+      if(sessionStorage.voiceTest==='unsupported'){
+        window.SpeechRecognition=window.webkitSpeechRecognition=undefined
+        return
+      }
+      if(sessionStorage.voiceTest!=='mock')return
+      window.SpeechRecognition=class {
+        start(){window.testVoice=this;this.onstart()}
+        stop(){this.onend()}
+        abort(){this.aborted=true}
+        say(...words){this.onresult({results:words.map(transcript=>[{transcript}])})}
+      }
+    })
+    await page.evaluate(()=>{sessionStorage.voiceTest='mock'})
+    await page.reload()
+    const prompt=page.getByLabel('Исходное сообщение')
+    await prompt.fill('Каталог.')
+    await click('Голосовой ввод')
+    await click('Начать диктовку')
+    await page.evaluate(()=>window.testVoice.say('Поменять'))
+    await page.waitForFunction(()=>document.querySelector('.chat-textarea').value==='Каталог. Поменять')
+    await page.evaluate(()=>window.testVoice.say('Поменять цвет.', 'На синий.'))
+    assert.ok(await page.getByRole('button',{name:'Создать карточку'}).isDisabled())
+    await prompt.press('Enter')
+    await click('Остановить')
+    await page.locator('.chat-textarea:not([readonly])').waitFor()
+    assert.equal(await prompt.inputValue(),'Каталог. Поменять цвет. На синий.')
+    assert.ok(await prompt.isEditable())
+    await click('Начать диктовку')
+    await page.evaluate(()=>window.testVoice.say('Не нужно'))
+    await page.keyboard.press('Escape')
+    await page.evaluate(()=>window.testVoice.say('Поздний ответ'))
+    assert.ok(await page.evaluate(()=>window.testVoice.aborted))
+    assert.equal(await prompt.inputValue(),'Каталог. Поменять цвет. На синий.')
+    await click('Начать диктовку')
+    await page.evaluate(()=>window.testVoice.onerror({error:'not-allowed'}))
+    await page.getByText(/Разрешите доступ к микрофону/).waitFor()
+    await click('Начать диктовку')
+    await page.evaluate(()=>{window.testVoice.say('а'.repeat(4100));window.testVoice.onend()})
+    await page.getByText(/Текст обрезан/).waitFor()
+    assert.equal((await prompt.inputValue()).length,4000)
+    await page.evaluate(()=>{sessionStorage.voiceTest='unsupported'})
+    await page.reload()
+    await click('Голосовой ввод')
+    await page.getByText(/включите системную диктовку/).waitFor()
+    await page.evaluate(()=>sessionStorage.removeItem('voiceTest'))
+    await page.reload()
+    await page.locator('.examples button').first().waitFor()
+    console.log('OK · simulated dictation, interim updates, stop, cancel, permissions, length limit')
+    const button=page.locator('.examples button').first()
+    const neighbour=page.locator('.examples button').nth(1)
+    const box=await neighbour.boundingBox()
+    const scale=()=>button.evaluate(el=>Number.parseFloat(getComputedStyle(el).scale)||1)
+    await button.hover()
+    await delay(500)
+    assert.ok(await scale()>1)
+    assert.deepEqual(await neighbour.boundingBox(),box)
+    await page.mouse.down()
+    await delay(150)
+    assert.ok(await scale()<1)
+    await page.mouse.move(1,1)
+    await page.mouse.up()
+    await delay(500)
+    assert.equal(await scale(),1)
+    await page.emulateMedia({reducedMotion:'reduce'})
+    await button.hover()
+    await delay(150)
+    assert.equal(await scale(),1)
+    await page.mouse.move(1,1)
+    await page.emulateMedia({reducedMotion:'no-preference'})
+
     const openPicker=async()=>{
       await page.locator('.pick-launch').click()
       await page.locator('.editor-tools').waitFor()
       assert.deepEqual(await page.locator('.editor-tools button').allTextContents(),
         ['Оформление','Перемещение','Текст страницы','Картинка','Подписи кнопок','Фильтр','Год в подвале','Опечатка'])
     }
-    const frame=page.frameLocator('iframe[title="Выбор элемента"]')
+    const frame=page.frameLocator('iframe[title="Выбор элемента"]:visible')
     const transfer=async()=>{
       await click('Перенести в карточку')
       await page.locator('dialog').waitFor({state:'detached'})
@@ -164,7 +242,7 @@ async function main(){
       await openPicker()
       if(id==='T3'){
         await page.getByLabel('Страница сайта').selectOption('signup.html')
-        await frame.locator('#code').click()
+        await frame.locator('#code[data-pick]').click()
         await page.getByText('Поле формы',{exact:true}).waitFor()
         await click('Отметить в карточке')
         assert.equal(await page.locator('#page').inputValue(),'Запись')
@@ -224,7 +302,7 @@ async function main(){
     await openPicker()
     for(const name of ['index.html','signup.html','lesson.html','about.html']){
       if(name!=='index.html')await page.getByLabel('Страница сайта').selectOption(name)
-      await frame.locator('footer').click()
+      await frame.locator('footer[data-pick]').click()
       await frame.locator('footer').filter({hasText:'2026'}).waitFor()
     }
     await snap('picker-footer')
@@ -561,8 +639,10 @@ async function main(){
     const fixture=path.join(temp,'Парк.zip')
     require('node:child_process').execFileSync(python,['-c',`import sys,zipfile
 with zipfile.ZipFile(sys.argv[1],"w") as z:
- z.writestr("pages/наш парк.html",'<html><head><meta charset="UTF-8"></head><body style="font:22px system-ui;color:#123e34;margin:5%"><h1>Городской парк</h1><p>Открыт каждый день</p><button>Прогулки</button></body></html>')
- z.writestr("info.html",'<html><head></head><body><p>Контакты</p></body></html>')`,fixture])
+ z.writestr("Парк/.DS_Store",b"metadata")
+ z.writestr("__MACOSX/Парк/._info.html",b"metadata")
+ z.writestr("Парк/pages/наш парк.html",'<html><head><meta charset="UTF-8"></head><body style="font:22px system-ui;color:#123e34;margin:5%"><h1>Городской парк</h1><p>Открыт каждый день</p><button>Прогулки</button></body></html>')
+ z.writestr("Парк/info.html",'<html><head></head><body><p>Контакты</p></body></html>')`,fixture])
     await page.locator('input[accept=".zip"]').setInputFiles(fixture)
     await page.locator('.sidebar-logo p').filter({hasText:'Парк'}).waitFor()
     assert.equal(await page.locator('.examples button').count(),0)
@@ -614,6 +694,14 @@ with zipfile.ZipFile(sys.argv[1],"w") as z:
     await working.locator('h1 + img').waitFor()
     await page.reload()
     await working.locator('h1 + img').waitFor()
+    await click('Обзор сайта')
+    await page.locator('.project-panel dd').first().waitFor()
+    assert.deepEqual(await page.locator('.project-panel dd').allTextContents(),['1','1','0','0','1','1','0'])
+    await page.locator('.customer-report summary').click()
+    assert.match(await page.locator('.report-text').innerText(),/Хочу, чтобы всё было классно/)
+    const [download]=await Promise.all([page.waitForEvent('download'),click('Скачать отчёт (.txt)')])
+    assert.match(fs.readFileSync(await download.path(),'utf8'), /Как проверить/)
+    await click('Закрыть окно')
     await click('Все сайты')
     await page.getByLabel('Поиск сайта').fill('ОТКРЫТЫЙ')
     await page.locator('.folder-option').click()

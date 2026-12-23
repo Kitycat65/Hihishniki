@@ -22,6 +22,7 @@ export type Item = {
 }
 
 export type Home = {
+  defense:boolean
   mode: string
   tasks: Item[]
   messages: { id: string; text: string }[]
@@ -38,16 +39,18 @@ export type Attempt = {
   mode:string; summary:string; staging_preview_url:string|null; file_diffs:FileDiff[]
   started_at:string; created_at:string; decided_at:string|null
 }
-export type Card = Edit & {files:string[]; questions:string[]}
+export type Card = Edit & {files:string[]; questions:string[]; question_labels?:Record<string,string>}
 export type Task = Item & Card & {
-  training:boolean; request_mode:'strict'|'free'; helper_reply:string
+  structured:boolean; has_suggestions:boolean; training:boolean; request_mode:'strict'|'free'; helper_reply:string; question_labels:Record<string,string>
   source_message:string; source_message_id:string; forbidden:boolean; live_preview_url:string
   created_at:string; updated_at:string; decline_reason:string; lesson_id:number|null
   attempts:Attempt[]
   versions:{at:string; confirmed:boolean; card:Card}[]
   journal:{id:number; at:string; text:string; kind:string}[]
 }
-export type Review = {token:string; task:Task}
+export type Opinion = {verdict:'ok'|'concern'|'uncertain'; note:string}
+export type Verification = {checks:{title:string;passed:boolean}[]; opinion:Opinion|null}
+export type Review = Verification & {token:string; task:Task}
 export type Undo = {
   stage_id:string; rollback_preview_url:string|null; file_diffs:FileDiff[]; can_rollback_cleanly:boolean
 }
@@ -95,7 +98,7 @@ export const names:Record<string,string> = {
   draft:'Черновик',confirmed:'Подтверждена',in_progress:'Генерация',review:'На проверке',
   rejected:'На доработке',accepted:'Принята', rolled_back:'Отменена',declined:'Отказ',
   pending:'Ожидает решения', blocked:'Заблокирована',
-  'local-qwen3:8b':'Qwen3 8B · на Mac','qwen-api':'Qwen · ТУСУР',test:'Тест · без ИИ',
+  'local-qwen3:8b':navigator.platform.startsWith('Mac')?'Qwen3 8B · на Mac':'Qwen3 8B · локально','qwen-api':'Qwen · ТУСУР',test:'Тест · без ИИ',
 }
 
 export async function loadHome(

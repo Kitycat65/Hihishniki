@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent.questions import known_details, suggest_questions
 from agent.cards import Blocked, draft, forbidden, normalize_page
 from app.config import REPO_DIR, BACKEND_DIR
 from app.services.visual import task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
@@ -22,6 +23,7 @@ from app.routers import projects as project_api
 from app.routers import tasks
 from app.schemas import AttemptRejectRequest, RollbackConfirmRequest, TaskCreate, TaskDeclineRequest
 from app.seed import seed_initial_data, load_case_messages
+from app.services.review import automatic_checks, examine
 from app.services.checked import check_card, checked_generator, live
 from app.services.fsm import log_audit
 from app.services.journal import align, history, utc
@@ -64,6 +66,8 @@ class Fields(BaseModel):
     visual: Visual | None = None
     anchor: Anchor | None = None
     scope_change: bool = False
+    question_edits: dict[str, str] = Field(default_factory=dict)
+    extra_questions: list[str] = Field(default_factory=list, max_length=12)
 
 
 class Clarification(BaseModel):
@@ -75,6 +79,7 @@ class Clarification(BaseModel):
 
 class Decision(BaseModel):
     token: str
+    marks: list[int] = Field(default_factory=list)
 
 
 def event(db, task, name, summary, **details):
@@ -95,6 +100,7 @@ def initial_card(project, message, source_id=""):
                     acceptance_checks=[], before="", after="")
         for field in ("lesson", "lesson_id", "operation"):
             card.pop(field, None)
+    known_details(card, training)
     return card
 
 
@@ -105,7 +111,13 @@ def status(task):
     out = tasks.serialize_task(task).model_dump()
     request = next((e.details for e in task.audit_logs if e.event_type=="request_mode"), {})
     reply = next((e.details.get("reply") for e in reversed(task.audit_logs) if e.event_type=="task_clarified"), request.get("reply",""))
-    out.update(request_mode=request.get("mode","strict"), helper_reply=reply,
+    labels = {}
+    for entry in task.audit_logs:
+        if entry.event_type in ("questions_suggested", "questions_edited"):
+            labels.update(entry.details["labels"])
+    out.update(structured=not initial_card(task.project, task.source_message, task.source_message_id)["questions"],
+               has_suggestions=any(e.event_type=="questions_suggested" for e in task.audit_logs),
+               question_labels=labels, request_mode=request.get("mode","strict"), helper_reply=reply,
                training=task.project.slug=="open-city")
     out.update(scope_change=card.get("scope_change", False), anchor=card.get("anchor"), visual=card.get("visual"), before=card["before"], after=card["after"], operation=card.get("operation", "label"),
                answers=card["answers"], lesson_id=card.get("lesson_id"), forbidden=forbidden(task.source_message),
@@ -114,12 +126,28 @@ def status(task):
     return out
 
 
-def prepare(t, body, *, confirming=False):
+def prepare(t, body, db, *, confirming=False):
     require(t.status == "draft")
-    require(set(body.answers) <= set(t.questions), "Проверьте список вопросов.")
+    labels = status(t)["question_labels"].copy()
+    require(set(body.answers) <= set(t.questions) and set(body.question_edits) <= set(t.questions),
+            "Проверьте список вопросов.")
+    if body.question_edits or body.extra_questions:
+        require(not confirming, "Сначала сохраните изменённые вопросы и проверьте ответы.")
+        for key, text in body.question_edits.items():
+            if labels.get(key, key) != text.strip():
+                body.answers.pop(key, None)
+                labels[key] = text.strip()
+        questions = t.questions + [q.strip() for q in body.extra_questions]
+        displayed = [labels.get(q,q) for q in questions]
+        require(len(questions) <= 24 and len(set(questions)) == len(questions)
+                and len(set(displayed)) == len(questions)
+                and all(3 <= len(q) <= 240 for q in displayed), "Нужны разные вопросы длиной от 3 до 240 символов.")
+        t.questions = questions
+        event(db, t, "questions_edited", "Модератор изменил вопросы.", labels=labels)
     original = initial_card(t.project, t.source_message, t.source_message_id)
     if t.project.slug != "open-city":
         require(not body.anchor and (body.visual or not confirming), "Для загруженного сайта выберите правку в редакторе.")
+    structured = not original["questions"]
     original["questions"] = list(t.questions)
     card = original.copy()
     require(not forbidden(t.source_message), "Запрос запрещён.")
@@ -131,12 +159,12 @@ def prepare(t, body, *, confirming=False):
             card.update(reference)
             original = dict(reference, questions=[])
     else:
-        require(t.project.slug != "open-city" or not body.visual or original["questions"], "Подтвердите смену правки.")
+        require(t.project.slug != "open-city" or not body.visual or not structured, "Подтвердите смену правки.")
         require(body.operation == card.get("operation") if card.get("operation")
                 else body.operation in ("label", "color", "visual"),
                 "Вид правки не соответствует запросу.")
     require((body.operation == "visual") == bool(body.visual), "Проверьте выбранный элемент.")
-    card.update(body.model_dump(exclude_none=True), unresolved_critical_questions=[
+    card.update(body.model_dump(exclude_none=True, exclude={"question_edits","extra_questions"}), structured=structured, question_labels=labels, unresolved_critical_questions=[
         q for q in t.questions if not body.answers.get(q, "").strip()
     ], files=(card["files"] or ["index.html"]) if t.project.slug == "open-city" else [])
     # Resolve human-entered names against the site, preserving requested new copy.
@@ -155,7 +183,7 @@ def prepare(t, body, *, confirming=False):
         if len(labels) == 1 and labels[0].casefold() == body.before.strip().casefold():
             card["before"] = labels[0]
     if body.anchor:
-        marked_page = verify_anchor(card, live(t.project.slug), original)
+        marked_page = verify_anchor(card, live(t.project.slug), dict(original, questions=[]) if structured else original)
         if marked_page:
             card["files"] = [marked_page]
     if body.visual:
@@ -177,12 +205,14 @@ def require(ok, msg="Обновите карточку и проверьте с�
         raise HTTPException(409, msg)
 
 
-def create_app(editor, access, port=8765):
+def create_app(editor, access, port=8765, *, defense=False):
     @asynccontextmanager
     async def lifespan(_):
         Base.metadata.create_all(bind=engine)
         with SessionLocal() as db:
             seed_initial_data(db)
+            if defense and db.query(Project).filter(Project.slug != "open-city").first():
+                raise RuntimeError("В профиле защиты разрешён только учебный проект.")
             for item in db.query(Task).filter_by(status="in_progress").all():
                 item.status = "confirmed"
                 db.add(Attempt(task_id=item.id, number=len(item.attempts) + 1, mode=editor.mode,
@@ -230,12 +260,8 @@ def create_app(editor, access, port=8765):
     async def invalid_site(_, err):
         return JSONResponse({"detail": "Проверьте версию рабочей копии."}, status_code=err.status)
 
-    app.add_api_route(
-        "/api/projects/upload",
-        project_api.upload_project,
-        methods=["POST"],
-        status_code=201,
-    )
+    if not defense:
+        app.add_api_route("/api/projects/upload", project_api.upload_project, methods=["POST"], status_code=201)
 
     # Only route selected project operations through the authenticated cabinet.
     for path, handler in (("stats", project_api.get_project_stats),
@@ -251,6 +277,20 @@ def create_app(editor, access, port=8765):
             result = project_api.upload_project_asset(project_key, file, "operator", db)
             result["preview_url"] = f"/view/{preview}" + result["preview_url"]
             return result
+
+    @app.get("/api/projects/{project_key}/report")
+    def report(project_key: str):
+        with SessionLocal() as db:
+            project = project_api.resolve_project(db, project_key)
+            entries = []
+            for t in db.query(Task).filter_by(project_id=project.id, status="accepted").order_by(Task.id):
+                info = snapshot(t)
+                card = info["card"] if info else {}
+                entries.append(dict(id=t.id, title=t.title, request=t.source_message,
+                                    page=t.page, change=t.change, result=t.expected_result,
+                                    before=card.get("before",""), after=card.get("after",""),
+                                    checks=t.acceptance_checks))
+            return dict(site=project.name, items=entries)
 
     @app.get("/api/home")
     def home(project_id: int | None = None):
@@ -298,7 +338,7 @@ def create_app(editor, access, port=8765):
             return {
                 "mode": editor.mode,
                 "preview": f"/view/{preview}",
-                "sites": sites,
+                "sites": sites, "defense": defense,
                 "active_project_id": project_id,
 
                 "messages": [
@@ -325,7 +365,7 @@ def create_app(editor, access, port=8765):
             training = t.project.slug == "open-city"
             site = live(t.project.slug)
             original = draft(t.source_message)
-            original["questions"] = t.questions
+            original["questions"] = t.questions if original["questions"] else []
             if unified or not training:
                 return editor_options(site, original, training)
             return task_options(site, original)
@@ -367,6 +407,34 @@ def create_app(editor, access, port=8765):
             db.commit()
             return status(task)
 
+    @app.post("/api/tasks/{tid}/questions")
+    def questions(tid: int):
+        # Never pass the project, card, files or the editing prompt to this call.
+        require(editor.mode in ("local-qwen3:8b", "qwen-api"), "В тестовом режиме нет модели.")
+        with SessionLocal() as db:
+            task = tasks._get_task_or_404(db, tid)
+            current = status(task)
+            require(task.status == "draft" and not forbidden(task.source_message)
+                    and not current["visual"] and not current["anchor"])
+            answers = {current["question_labels"].get(q, q): current["answers"][q]
+                       for q in task.questions if current["answers"].get(q, "").strip()}
+            pending = [q for q in task.questions if not current["answers"].get(q, "").strip()]
+            require(pending, "Нет открытых вопросов.")
+            version = current["journal"][-1]["id"]
+            message = task.source_message
+        try:
+            labels = suggest_questions(editor.generate, message, answers, pending)
+        except Exception:
+            raise HTTPException(502, "Не удалось получить вопросы Qwen. Оставили прежние вопросы.") from None
+        # The moderator may have changed the draft while the model was running.
+        with write, SessionLocal() as db:
+            task = tasks._get_task_or_404(db, tid)
+            require(task.status == "draft" and status(task)["journal"][-1]["id"] == version)
+            event(db, task, "questions_suggested", "Qwen предложила вопросы. " + " ".join(labels.values()),
+                  mode=editor.mode, labels=labels)
+            db.commit()
+            return status(task)
+
     @app.post("/api/tasks/{tid}/clarify")
     def clarify(tid: int, body: Clarification):
         # Before confirmation, use the team's local clarifier without disclosing any files.
@@ -403,13 +471,17 @@ def create_app(editor, access, port=8765):
                     t.title = element[:160]
                 elif not t.title:
                     t.title = result.card.get("title", "")
-                t.change = answer_for("Где и что") or " · ".join(filter(None,[element, goal])) or result.card.get("change","")
+                t.change = answer_for("Где и что") or " · ".join(filter(None,[element, goal])) or t.change
+                if not current["before"] and t.project.slug == "open-city" and element:
+                    labels = [x["caption"] for x in targets(live(t.project.slug), "index.html")
+                              if x.get("count") and x["kind"] == "Кнопка"]
+                    current["before"] = next((x for x in labels if x.casefold() == element.strip(' «»"').casefold()), "")
                 if goal:
                     t.expected_result = goal
                     t.acceptance_checks = [goal]
             card.update({k:getattr(t,k) for k in ("title","page","files","change","expected_result","acceptance_checks")})
             t.unresolved_critical_questions=pending
-            card.update(answers=answers,questions=t.questions,unresolved_critical_questions=pending,
+            card.update(question_labels=current["question_labels"],answers=answers,questions=t.questions,unresolved_critical_questions=pending,
                         before=current["before"],after=current["after"],operation=current["operation"])
             message = pending[0] if pending else "Ответы учтены. Проверьте карточку и выберите точную правку."
             event(db,t,"task_clarified","Уточнения сохранены.",mode=result.mode,reply=message)
@@ -422,7 +494,7 @@ def create_app(editor, access, port=8765):
     def save(tid: int, body: Fields):
         with write, SessionLocal() as db:
             t = tasks._get_task_or_404(db, tid)
-            card = prepare(t, body)
+            card = prepare(t, body, db)
             event(db, t, "draft_saved", "Сохранён черновик.", card=card)
             db.commit()
             return status(t)
@@ -440,7 +512,7 @@ def create_app(editor, access, port=8765):
         with write, SessionLocal() as db:
             t = tasks._get_task_or_404(db, tid)
             require(set(body.answers) == set(t.questions), "Ответьте на все вопросы.")
-            card = prepare(t, body, confirming=True)
+            card = prepare(t, body, db, confirming=True)
             site = live(t.project.slug)
             check_card(card, site)
             card.update(human_confirmed=True, status="confirmed")
@@ -466,7 +538,7 @@ def create_app(editor, access, port=8765):
                     "Сначала подтвердите заполненную карточку.")
             require(info["mode"] == editor.mode, "Модель изменилась. Создайте новую карточку.")
             try:
-                tasks.execute_attempt(tid, None, "operator", db, checked_generator(editor, **info))
+                tasks.execute_attempt(tid, None, "operator", db, checked_generator(editor, full_files=defense, **info))
             except HTTPException as error:
                 if t.status in ("confirmed", "rejected"):
                     db.add(Attempt(task_id=tid, number=len(t.attempts) + 1, mode=editor.mode,
@@ -506,9 +578,32 @@ def create_app(editor, access, port=8765):
             digest = verify(t, a)
             token = secrets.token_urlsafe()
             reviews[tid] = (aid, digest, token)
-            event(db, t, "review", f"Открыт просмотр попытки №{a.number}.")
+            checks = automatic_checks(snapshot(t)["card"], a.file_diffs, live(t.project.slug).get("catalog.js",""))
+            previous = next((e.details["opinion"] for e in reversed(t.audit_logs)
+                             if e.event_type=="model_review" and e.details["attempt_id"]==aid), None)
+            event(db, t, "review", f"Открыт просмотр попытки №{a.number}.", checks=checks)
             db.commit()
-            return dict(token=token, task=status(t))
+            return dict(token=token, task=status(t), checks=checks, opinion=previous)
+
+    @app.post("/api/tasks/{tid}/{aid}/examine")
+    def examine_attempt(tid: int, aid: int, body: Decision):
+        require(editor.mode in ("local-qwen3:8b", "qwen-api"), "Тестовый режим не вызывает модель.")
+        with write, SessionLocal() as db:
+            t, a = current(db, tid, aid)
+            require(reviews.get(tid) == (aid, verify(t, a), body.token))
+            require(a.mode == editor.mode)
+            card, changes = snapshot(t)["card"], a.file_diffs
+        try:
+            opinion = examine(editor.generate, card, changes)
+        except Exception:
+            raise HTTPException(502, "Проверяющий не ответил. Сравните версии вручную или повторите.") from None
+        with write, SessionLocal() as db:
+            t, a = current(db, tid, aid)
+            require(reviews.get(tid) == (aid, verify(t, a), body.token), "Откройте актуальную попытку.")
+            event(db, t, "model_review", f"Проверка Qwen · попытка №{a.number}. " + opinion["note"],
+                  attempt_id=aid, opinion=opinion, mode=editor.mode)
+            db.commit()
+            return opinion
 
     @app.post("/api/tasks/{tid}/{aid}/accept")
     def accept(tid: int, aid: int, body: Decision):
@@ -516,6 +611,12 @@ def create_app(editor, access, port=8765):
             t, a = current(db, tid, aid)
             require(reviews.get(tid) == (aid, verify(t, a), body.token),
                     "Откройте актуальную попытку для просмотра.")
+            if body.marks:
+                criteria = snapshot(t)["card"]["acceptance_checks"]
+                require(all(0 <= i < len(criteria) for i in body.marks))
+                checked = [criteria[i] for i in sorted(set(body.marks))]
+                event(db, t, "manual_checks", f"Проверено человеком · попытка №{a.number}. " + " · ".join(checked),
+                      attempt_id=aid, marks=checked)
             tasks.accept_attempt(tid, aid, None, "operator", db)
             reviews.pop(tid, None)
             return status(t)
@@ -550,7 +651,7 @@ def create_app(editor, access, port=8765):
             return status(tasks._get_task_or_404(db, tid))
 
     @app.get("/view/{key}/preview/{kind}/{owner}/{name:path}")
-    def view(key: str, kind: Literal["live","staging"], owner: str, name: str, pick: bool = False):
+    def view(key: str, kind: Literal["live","staging"], owner: str, name: str, pick: bool = False, measure: bool = False):
         if key != preview:
             raise HTTPException(404)
         if kind == "live":
@@ -560,8 +661,13 @@ def create_app(editor, access, port=8765):
                     bridge = (BACKEND_DIR / "app" / "picker.js").read_bytes()
                     html = response.body + b"<script>" + bridge + b"</script>"
                     return Response(html, media_type="text/html", headers=PREVIEW_HEADERS)
-                return response
-        return serve_staging_preview(owner, name)
+        else:
+            response = serve_staging_preview(owner, name)
+        if measure and name.lower().endswith((".html", ".htm")):
+            bridge = (BACKEND_DIR / "app" / "measure.js").read_bytes()
+            return Response(response.body + b"<script>" + bridge + b"</script>",
+                            media_type="text/html", headers=PREVIEW_HEADERS)
+        return response
 
     dist = REPO_DIR / "dist"
     @app.get("/")

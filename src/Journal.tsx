@@ -9,7 +9,7 @@ export function CardSummary({card}:{card:Card}) {
     ['Задание',card.change], [card.visual?.effect==='image'?'Место и изображение':card.visual?.effect==='move'?'Элемент и новое место':card.visual?.effect==='content'?'Элемент и новый текст':card.visual?'Элемент и цвет':card.operation==='color'?'Кнопка и фон':'Было → Стало',
       card.before || card.after ? (card.before || '…')+' → '+(card.after || '…') : ''],
     ['Результат',card.expected_result], ['Проверка',card.acceptance_checks.join('\n')],
-    ...card.questions.map(q=>[q,card.answers[q] || 'Ожидает ответа'])
+    ...card.questions.map(q=>[card.question_labels?.[q] || q,card.answers[q] || 'Ожидает ответа'])
   ]
   return <dl className="card-summary">{values.map(([k,v])=>
     <div key={k}><dt>{k}</dt><dd>{v || 'Не заполнено'}</dd></div>)}</dl>

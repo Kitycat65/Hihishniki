@@ -180,8 +180,11 @@ class Qwen:
 
     def propose(self, card, files, comment):
         data = dict(card=card, files=files, moderator_comment=comment)
+        return self.generate(instruction(files, card), data)
+
+    def generate(self, system, data, fields=None):
         payload = dict(model=self.model, temperature=0, messages=[
-            dict(role="system", content=instruction(files, card)),
+            dict(role="system", content=system),
             dict(role="user", content=json.dumps(data, ensure_ascii=False))])
         conn = self._connection(self.host, self.port, context=self.context, timeout=90)
         try:

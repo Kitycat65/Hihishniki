@@ -1,10 +1,11 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { loadHome, uploadSite } from './api'
 import { motion } from 'framer-motion'
 import ProjectPanel from './ProjectPanel'
 import { ChartColumn } from 'lucide-react'
 import SiteFolders from './SiteFolders'
-import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, MicOff } from 'lucide-react'
+import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square } from 'lucide-react'
+import { useDictation } from './useDictation'
 import logo from './assets/logo_01.png'
 import { api, names, type Home, type Task, type Review, type Undo } from './api'
 import Journal from './Journal'
@@ -21,7 +22,9 @@ function Landing({home,busy,create}:{
 }) {
   const [input,setInput]=useState('')
   const [chosen,setChosen]=useState('')
-  const [listening,setListening]=useState(false)
+  const [voiceOpen,setVoiceOpen]=useState(false)
+  const voice=useDictation(busy,input,text=>{setInput(text);setChosen('')})
+  const blocked=busy || voice.active
   const [requestMode, setRequestMode] = useState<'free' | 'strict'>(
     () => localStorage.getItem('request-mode') === 'free'
       ? 'free'
@@ -32,31 +35,6 @@ function Landing({home,busy,create}:{
     setRequestMode(mode)
     localStorage.setItem('request-mode', mode)
   }
-  const SpeechApi = typeof window !== 'undefined'
-    ? ((window as unknown as Record<string, unknown>).SpeechRecognition || (window as unknown as Record<string, unknown>).webkitSpeechRecognition)
-    : undefined
-
-  const recognizer = useRef<{stop:()=>void;abort:()=>void} | null>(null)
-  useEffect(()=>()=>recognizer.current?.abort(),[])
-  function toggleVoice() {
-    if (!SpeechApi) return
-    if (recognizer.current) {recognizer.current.stop();return}
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const rec = new (SpeechApi as any)()
-    rec.lang = 'ru-RU'
-    rec.interimResults = false
-    rec.onstart = () => setListening(true)
-    rec.onend = () => {recognizer.current=null;setListening(false)}
-    rec.onerror = () => setListening(false)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    rec.onresult = (e: any) => {
-      const text = e.results?.[0]?.[0]?.transcript || ''
-      if (text) { setInput(prev => (prev ? prev + ' ' + text : text)); setChosen('') }
-    }
-    rec.start()
-    recognizer.current=rec
-  }
-
   return <div className="workspace">
     <section className="chat-panel welcome">
       <motion.div initial={{opacity:0,scale:.97}} animate={{opacity:1,scale:1}} className="welcome-logo">
@@ -101,25 +79,39 @@ function Landing({home,busy,create}:{
         </div>
         <div className="chat-input">
           <textarea className="chat-textarea" placeholder="Напишите пожелание заказчика или надиктуйте голосом" aria-label="Исходное сообщение"
-            rows={3} maxLength={4000} value={input} disabled={busy}
+            rows={3} maxLength={4000} value={voice.preview || input} disabled={busy} readOnly={voice.active}
             onChange={e=>{setInput(e.target.value);setChosen('')}}
             onKeyDown={e=>{
               if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){
                 e.preventDefault()
-                if(input.trim() && !busy)create(input, requestMode)
+                if(input.trim() && !blocked)create(input, requestMode)
               }
             }}/>
           <div className="chat-toolbar">
             {home.messages.length>0 && <span>Примеры</span>}
             <div className="examples">{home.messages.map(m=><button key={m.id}
-              className={'tool-button '+(chosen===m.id?'selected':'')} disabled={busy} title={m.text}
+              className={'tool-button '+(chosen===m.id?'selected':'')} disabled={blocked} title={m.text}
               onClick={()=>{setInput(m.text);setChosen(m.id)}}>{m.id}</button>)}</div>
-            {Boolean(SpeechApi) && <button type="button" className={'tool-button '+(listening?'selected':'')}
-              aria-label="Голосовой ввод" title={listening?'Слушаю…':'Надиктовать задачу голосом'}
-              disabled={busy} onClick={toggleVoice}>{listening?<MicOff size={16}/>:<Mic size={16}/>}</button>}
+            <button type="button" className={'tool-button '+(voiceOpen?'selected':'')}
+              aria-label={voice.active?'Отменить диктовку':'Голосовой ввод'} aria-expanded={voiceOpen}
+              title={voice.active?'Отменить диктовку':'Голосовой ввод'} disabled={busy}
+              onClick={()=>{voice.cancel();setVoiceOpen(!voiceOpen)}}>{voice.active?<X size={16}/>:<Mic size={16}/>}</button>
             <button className="send-button" aria-label="Создать карточку" title="Создать карточку"
-              disabled={busy || !input.trim()} onClick={()=>create(input, requestMode)}><SendHorizontal size={18}/></button>
+              disabled={blocked || !input.trim()} onClick={()=>create(input, requestMode)}><SendHorizontal size={18}/></button>
           </div>
+          {voiceOpen && <div className="voice-panel">
+            <span role="status">{!voice.supported
+              ? 'Браузер не поддерживает голосовой ввод. Поставьте курсор в поле и включите системную диктовку.'
+              : voice.phase==='starting' ? 'Ждём доступа к микрофону…'
+              : voice.phase==='listening' ? 'Слушаю по-русски… Esc — отменить'
+              : voice.phase==='stopping' ? 'Завершаем диктовку…'
+              : voice.message || 'Речь распознаёт браузер. Он может отправлять звук на свой сервер.'}</span>
+            {voice.supported && (voice.active
+              ? <button className="tool-button selected" disabled={voice.phase!=='listening'} onClick={voice.stop}>
+                  <Square size={13} fill="currentColor"/>Остановить</button>
+              : <button className="tool-button" disabled={busy} onClick={voice.start}>
+                  <Mic size={15}/>Начать диктовку</button>)}
+          </div>}
         </div>
         <small>Сначала вы проверите карточку. Агент получит задание только после подтверждения.</small>
       </div>
@@ -239,7 +231,7 @@ export default function App() {
     const attempt=t.attempts.at(-1)!
     const data=await api<Review>('tasks/'+t.id+'/'+attempt.id+'/review',{})
     setTask(data.task)
-    setModal({kind:'review',attempt:data.task.attempts.at(-1)!,token:data.token})
+    setModal({kind:'review',attempt:data.task.attempts.at(-1)!,token:data.token,checks:data.checks,opinion:data.opinion})
   }
   const review=()=>{
     if(!task || !last)return
@@ -255,11 +247,17 @@ export default function App() {
   },restoring?'Готовим возврат правки…':'Готовим откат…')
   function submit(action:string,body:object={}){
     void act(async()=>{
+      if(action==='continue'){
+        const {task:saved}=await api<{task:Task}>(path+'/clarify',body)
+        show(saved)
+        if(saved.questions.some(q=>!saved.answers[q]?.trim()))show(await api<Task>(path+'/questions',{}))
+        return
+      }
       const next=action==='clarify' ? (await api<{task:Task}>(path+'/clarify',body)).task : await api<Task>(path+'/'+action,body)
       show(next)
       if(action==='save')setNote('Черновик сохранён в журнале.')
       if(action==='run' && next.status==='review')await openReview(next)
-    },action==='run'?(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…'):'Сохраняем…')
+    },action==='questions' || action==='continue'?'Qwen уточняет пожелание…':action==='run'?(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…'):'Сохраняем…')
   }
   const title=modal==='journal'?'Журнал задачи №'+task?.id:
     modal?.kind==='rollback'?(restoring?'Отмена отката':'Откат правки')+' · Задача №'+task?.id:
@@ -312,7 +310,7 @@ export default function App() {
           />
         )}
 
-        <label className="upload-site-button">
+        {home?.defense ? <span className="state">Защита · учебный сайт</span> : <label className="upload-site-button">
           <Plus size={16} />
           Загрузить ZIP
 
@@ -333,7 +331,7 @@ export default function App() {
               e.target.value = ''
             }}
           />
-        </label>
+        </label>}
 
         <button className="header-button" disabled={locked || !activeSite || task?.status==='in_progress'}
           onClick={()=>{setError('');setOverview(true)}}><ChartColumn/>Обзор сайта</button>
@@ -368,7 +366,7 @@ export default function App() {
           <Landing
             key={reset}
             home={home}
-            busy={locked}
+            busy={locked || overview}
             create={(text, mode) =>
               act(async () => {
                 const newTask = await api<Task>('tasks', {

@@ -192,7 +192,16 @@ def get_project_stats(project_key: str, db: Session = Depends(get_db)) -> Projec
             if details.get("attempt_id") is not None:
                 attempts_with_comments.add(details["attempt_id"])
 
+    attempts = (db.query(Task.status, func.count(Attempt.id))
+                .join(Attempt, Attempt.task_id == Task.id)
+                .filter(Task.project_id == project.id)
+                .group_by(Task.id, Task.status).all())
+    awaiting = sum(bool(t.unresolved_critical_questions) for t in
+                   db.query(Task).filter_by(project_id=project.id, status="draft"))
     return ProjectStats(
+        first_try=sum(status == "accepted" and n == 1 for status,n in attempts),
+        average_attempts=round(sum(n for _,n in attempts)/len(attempts), 2) if attempts else None,
+        awaiting_answers=awaiting,
         project_slug=project.slug, total_tasks=sum(statuses.values()),
         accepted=statuses.get("accepted", 0),
         rejected=statuses.get("rejected", 0) + statuses.get("declined", 0),

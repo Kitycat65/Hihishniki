@@ -159,6 +159,7 @@ class RollbackApiTests(unittest.TestCase):
         mutate(f"/api/tasks/{decline['id']}/decline", {"reason": "уточнить   заголовки"})
         self.assertEqual(client.get(project_path + "/stats").json(), {
             "project_slug": slug, "total_tasks": 2, "accepted": 1, "rejected": 1, "rolled_back": 0,
+            "first_try": 0, "average_attempts": 2.0, "awaiting_answers": 0,
             "top_rejection_reasons": [{"reason": "Уточнить заголовки", "count": 2}],
         })
         self.assertEqual(client.get("/api/projects/open-city/stats").json()["top_rejection_reasons"], [])

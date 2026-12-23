@@ -623,3 +623,65 @@ blockquote { border-left:2px solid #ffa239; color:#ffe2bf; background:#2d2216; m
   .welcome .tool-button { padding:5px }
   .welcome .examples { gap:3px }
 }
+
+/* Пружина только для кнопок кабинета. Масштаб не меняет размеры соседей. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :is(.new-chat-button, .header-button, .tool-button, .send-button,
+      .site-folder, .upload-site-button, .request-mode-switch button,
+      .task-submit, .result-accept, .result-reject, .result-tabs button,
+      .editor-tools button, .pick-toggle button, .pick-effects button):not(:disabled, :has(input:disabled)) {
+    --spring: cubic-bezier(.22, 1.65, .35, 1);
+    scale: 1;
+    transition: scale 360ms var(--spring), box-shadow 180ms ease,
+      background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+
+    @supports (transition-timing-function: linear(0, 1)) {
+      --spring: linear(0, .17 7%, .61 16%, .96 25%, 1.14 36%, 1.15 41%, 1.08 53%, .99 70%, .98 78%, 1);
+    }
+
+    &:hover {
+      scale: 1.035;
+      box-shadow: inset 0 1px 1px #ffffff30, 0 4px 12px #0005, 0 0 12px #ff9d241a;
+    }
+
+    &:is(.tool-button, .send-button):hover {
+      scale: 1.09;
+    }
+
+    &:hover:active {
+      scale: .96;
+      transition: scale 85ms ease-out, box-shadow 85ms ease-out;
+      box-shadow: inset 0 2px 4px #0004;
+    }
+  }
+}
+
+.voice-panel {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-wrap:wrap;
+  margin-top:8px;
+  padding-top:12px;
+  border-top:1px solid #493726;
+  color:#e7ceb1;
+  font-size:13px;
+  line-height:1.45;
+}
+.voice-panel span { flex:1 1 240px }
+.voice-panel button { margin-left:auto }
+.voice-panel:has(.selected) span { color:#ffb561 }
+
+.edit-questions, .customer-report { color:#ffbd75; font-size:14px; margin:14px 0 }
+.edit-questions summary,.customer-report summary { padding:9px 0 }
+.edit-questions button { margin:8px 12px 0 0 }
+.review-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr)); gap:14px; padding:20px; overflow:auto; flex:1; align-content:start }
+.review-checks section,.report-text { padding:18px; border:1px solid #493726; background:#1b1712; border-radius:14px; font-size:14px; line-height:1.55; color:#f1ddc2; overflow-wrap:anywhere }
+.review-checks h3 { font-size:16px; color:#ffd196; margin-bottom:16px }
+.review-checks p,.review-checks label { margin:10px 0; display:block }
+.review-checks input { margin-right:8px; accent-color:#ffab4a }
+.review-checks .passed { color:#9ddaaf }
+.review-checks small,.project-panel small { color:#c2b19d }
+.report-text { margin-top:14px; white-space:pre-wrap; max-height:42vh; overflow:auto }
+.measure-frame { position:absolute; width:0; height:0; overflow:hidden; visibility:hidden; pointer-events:none }
+.measure-frame iframe { width:375px; height:812px; max-width:none; border:none }

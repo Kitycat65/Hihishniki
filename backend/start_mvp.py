@@ -184,7 +184,10 @@ def main():
     parser.add_argument("--picker", action="store_true", help="Отдельный профиль визуального редактора")
     parser.add_argument("--cable", action="store_true", help="Только через проводной адаптер ТУСУРа")
     parser.add_argument("--keychain", choices=["auto", "manage"], help="Ключ запуска 08 в связке macOS")
+    parser.add_argument("--defense", action="store_true", help="Отдельный профиль учебного сайта без ZIP")
     args = parser.parse_args()
+    if args.defense and args.picker_demo:
+        parser.error("--defense нельзя сочетать с --picker-demo")
     if args.keychain:
         if not (sys.platform == "darwin" and args.mode == "tusur" and args.cable and args.picker):
             parser.error("--keychain доступен только на Mac с tusur --picker --cable")
@@ -207,6 +210,9 @@ def main():
     elif args.picker:
         port = {"local": 8784, "tusur": 8785, "test": 8787}[args.mode]
         storage = Path.home() / data / ("unified-" + args.mode)
+    if args.defense:
+        port = {"local": 8794, "tusur": 8795, "test": 8797}[args.mode]
+        storage = Path.home() / data / ("defense-" + args.mode)
     storage.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not (ROOT / "dist/index.html").is_file():
         raise SystemExit("Сначала соберите фронтенд из корня репозитория командой npm run build.")
@@ -244,7 +250,7 @@ def main():
             if args.mode != "test":
                 editor.attempt_limit = 3
             access = secrets.token_urlsafe(32)
-            app = create_app(editor, access, port)
+            app = create_app(editor, access, port, defense=args.defense)
             url = f"http://{HOST}:{port}/#{access}"
             print("Редактор —", editor.mode, flush=True)
             print("Личная ссылка на кабинет. Не пересылайте её и не показывайте на записи.", flush=True)

@@ -42,6 +42,9 @@ class RejectionReason(BaseModel):
 class ProjectStats(BaseModel):
     project_slug: str
     total_tasks: int
+    first_try: int
+    average_attempts: float | None
+    awaiting_answers: int
     accepted: int
     rejected: int
     rolled_back: int
