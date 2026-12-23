@@ -41,6 +41,21 @@ Copy-Item .env.example .env
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p test_rollback_api.py -v
 ```
 
+## Импорт статического сайта и статистика
+
+Откройте `/docs`, выберите **POST /api/projects/upload** и нажмите **Try it out**. Укажите уникальный `slug` латиницей, выберите ZIP в поле `file` и нажмите **Execute**. Поля `name` и `description` необязательны. Ответ содержит `id`, `files`, `head_commit` и `live_preview_url`. Для новой задачи передайте `id` проекта в поле `project_id`.
+
+Из PowerShell можно использовать тот же маршрут.
+
+```powershell
+curl.exe --fail-with-body -F "slug=my-demo" -F "name=Мой сайт" -F "file=@C:/path/to/site.zip" http://127.0.0.1:8000/api/projects/upload
+Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/projects/my-demo/stats'
+```
+
+Проект хранится в `storage/projects/<slug>/site/`. Если весь архив лежит в одной внешней папке, сервер убирает этот уровень и сохраняет вложенную структуру. ZIP должен содержать хотя бы одну HTML-страницу. Лимиты составляют 16 МБ для архива, 24 МБ после распаковки и 300 записей. HTML, CSS, JS, JSON и TXT в UTF-8 доступны для правок. Изображения и веб-шрифты доступны в предпросмотре. Сервер отклоняет скрытые пути, ссылки, конфликтующие имена и расширения вне списка статических файлов.
+
+`GET /api/projects/{slug}/stats` возвращает `total_tasks` и числа задач в текущих состояниях `accepted`, `rejected` и `rolled_back`. В `rejected` включены отклонённые попытки, которые ждут доработки, и задачи, отклонённые целиком. `top_rejection_reasons` содержит до пяти самых частых причин из истории отказов. Повторяющиеся причины группируются без учёта регистра и повторных пробелов.
+
 ## Архитектура и разделение ролей (Бэкендер 1 / Бэкендер 2)
 
 - **Бэкендер 1 (`app/models.py`, `app/schemas.py`, `app/services/fsm.py`, `app/routers/*`, `app/main.py`)**:

@@ -30,11 +30,10 @@ from app.config import (
     STORAGE_DIR,
 )
 from app.services.git_sandbox import (
-    SITE_FILES,
     GitSandbox,
     SandboxError,
-    site_contents,
 )
+from app.services.site_files import extension, site_entry
 
 # Shared singleton sandbox instance used by all routers & preview routes
 sandbox = GitSandbox(STORAGE_DIR, preview_base="/preview/staging")
@@ -66,23 +65,25 @@ class RollbackPreviewResult:
     file_diffs: list[dict[str, Any]]
 
 
-def resolve_sandbox_page(page_text: str, files: list[str]) -> str:
-    """Extracts a valid HTML filename in SITE_FILES from human-readable task.page or task.files."""
-    candidates = [page_text or ""] + list(files or [])
-    for item in candidates:
-        for html_name in ("index.html", "lesson.html", "signup.html", "about.html"):
-            if html_name in (item or "").lower():
-                return html_name
-    return "index.html"
+def resolve_sandbox_page(page_text: str, files: list[str], available: list[str]) -> str:
+    """Resolve the card's page against this project's tracked HTML files."""
+    pages = sorted((name for name in available if extension(name) in {".html", ".htm"}),
+                   key=len, reverse=True)
+    if page_text in pages:
+        return page_text
+    for name in pages:
+        if name.casefold() in (page_text or "").casefold():
+            return name
+    return next((name for name in _normalize_task_files(files, pages)), site_entry(pages) or "index.html")
 
 
-def _normalize_task_files(files: list[str]) -> list[str]:
+def _normalize_task_files(files, available) -> list[str]:
     result: list[str] = []
     for raw in files or []:
         cleaned = (raw or "").strip().replace("\\", "/").lstrip("/")
-        if cleaned.startswith("site/"):
+        if cleaned not in available and cleaned.startswith("site/"):
             cleaned = cleaned[len("site/") :]
-        if cleaned in SITE_FILES and cleaned not in result:
+        if cleaned in available and cleaned not in result:
             result.append(cleaned)
     return result
 
@@ -234,7 +235,7 @@ def _generate_mock_patches(
             (previous_attempt or {}).get("comment", ""),
         ]
     )
-    target_files = _normalize_task_files(task_payload.get("files") or []) or list(site_snapshot.keys())
+    target_files = _normalize_task_files(task_payload.get("files") or [], site_snapshot) or list(site_snapshot)
 
     patches: dict[str, str] = {}
     notes: list[str] = []
@@ -348,8 +349,7 @@ def run_agent(
     manual_files: list[dict[str, str]] | None = None,
     manual_summary: str = "",
 ) -> AgentRunResult:
-    repo = sandbox._project(project_slug)
-    site_snapshot = site_contents(repo)
+    base, names, site_snapshot = sandbox.edit_snapshot(project_slug)
     prompt_used = _build_agent_prompt(task_payload, site_snapshot, previous_attempt)
 
     effective_mode = requested_mode
@@ -372,8 +372,8 @@ def run_agent(
     else:
         summary, changed_map = _generate_mock_patches(task_payload, site_snapshot, previous_attempt)
 
-    page = resolve_sandbox_page(task_payload.get("page", ""), task_payload.get("files") or [])
-    task_files = _normalize_task_files(task_payload.get("files") or [])
+    page = resolve_sandbox_page(task_payload.get("page", ""), task_payload.get("files") or [], names)
+    task_files = _normalize_task_files(task_payload.get("files") or [], names)
     safe_title = _normalize_title_for_sandbox(task_payload.get("title", ""), task_id)
 
     stage_res = sandbox.create_staging(
@@ -383,6 +383,7 @@ def run_agent(
         page=page,
         task_files=task_files,
         changed_files=changed_map,
+        expected_base=base,
     )
 
     changes = stage_res.get("changes") or []

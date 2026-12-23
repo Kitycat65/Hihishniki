@@ -34,6 +34,20 @@ class ProjectOut(BaseModel):
     created_at: datetime
 
 
+class RejectionReason(BaseModel):
+    reason: str
+    count: int
+
+
+class ProjectStats(BaseModel):
+    project_slug: str
+    total_tasks: int
+    accepted: int
+    rejected: int
+    rolled_back: int
+    top_rejection_reasons: list[RejectionReason]
+
+
 class FileDiffItem(BaseModel):
     path: str
     before: str
