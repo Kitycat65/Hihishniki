@@ -36,6 +36,11 @@ class GitSandboxTests(unittest.TestCase):
         self.assertIn("Открыть карточку", self.text("index.html"))
         with self.assertRaisesRegex(SandboxError, "Рабочая версия изменилась"):
             self.engine.apply_staging("demo", attempt["stage_id"])
+        with self.assertRaisesRegex(SandboxError, "во время подготовки правки"):
+            self.engine.create_staging(
+                "demo", "t1", "Устаревший ответ", "index.html", ["index.html"],
+                {"index.html": original}, expected_base=self.initial,
+            )
 
         styles = self.text("styles.css") + "\n/* Независимая правка */\n"
         later = self.engine.create_staging(
@@ -51,6 +56,45 @@ class GitSandboxTests(unittest.TestCase):
         self.assertEqual(git(self.repo, "log", "-1", "--format=%s").stdout.strip(), b"Revert Task #t1")
         with self.assertRaisesRegex(SandboxError, "уже откачен"):
             self.engine.preview_rollback("demo", "t1", commit)
+
+    def test_undo_rollback_keeps_later_changes_and_can_be_repeated(self):
+        accepted = self.engine.apply_staging("demo", self.attempt()["stage_id"])
+        preview = self.engine.preview_rollback("demo", "t1", accepted["commit_hash"])
+        reverted = self.engine.confirm_rollback("demo", preview["stage_id"])
+        target = reverted["commit_hash"]
+        with self.assertRaises(SandboxError):
+            self.engine.preview_rollback("demo", "t2", target, undo=True)
+        with self.assertRaises(SandboxError):
+            self.engine.preview_rollback("demo", "t1", accepted["commit_hash"], undo=True)
+        stale = self.engine.preview_rollback("demo", "t1", target, undo=True)
+        css = self.text("styles.css") + "\n/* Независимое изменение */\n"
+        later = self.engine.create_staging(
+            "demo", "t2", "Стили", "index.html", ["styles.css"], {"styles.css": css},
+        )
+        self.engine.apply_staging("demo", later["stage_id"])
+        with self.assertRaisesRegex(SandboxError, "Рабочая версия изменилась"):
+            self.engine.confirm_rollback("demo", stale["stage_id"], undo=True)
+        undo = self.engine.preview_rollback("demo", "t1", target, undo=True)
+        self.assertIn("Далее", self.text("index.html"))
+        with self.assertRaises(SandboxError):
+            self.engine.confirm_rollback("demo", undo["stage_id"])
+        restored = self.engine.confirm_rollback("demo", undo["stage_id"], undo=True)
+        self.assertIn("Открыть карточку", self.text("index.html"))
+        self.assertEqual(self.text("styles.css"), css)
+        with self.assertRaisesRegex(SandboxError, "уже отменён"):
+            self.engine.preview_rollback("demo", "t1", target, undo=True)
+        again = self.engine.preview_rollback("demo", "t1", restored["commit_hash"])
+        second_rollback = self.engine.confirm_rollback("demo", again["stage_id"])
+        self.assertIn("Далее", self.text("index.html"))
+        change = self.attempt("t3", "Далее", "Подробнее")
+        self.engine.apply_staging("demo", change["stage_id"])
+        conflict = self.engine.preview_rollback(
+            "demo", "t1", second_rollback["commit_hash"], undo=True,
+        )
+        self.assertTrue(conflict["has_conflicts"])
+        with self.assertRaisesRegex(SandboxError, "с конфликтами"):
+            self.engine.confirm_rollback("demo", conflict["stage_id"], undo=True)
+        self.assertIn("Подробнее", self.text("index.html"))
 
     def test_conflicting_rollback_and_stale_preview(self):
         accepted = self.engine.apply_staging("demo", self.attempt()["stage_id"])

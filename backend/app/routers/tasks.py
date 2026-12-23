@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -19,6 +22,8 @@ from app.schemas import (
     RollbackConfirmRequest,
     RollbackPreviewOut,
     RunAgentRequest,
+    TaskClarifyOut,
+    TaskClarifyRequest,
     TaskCreate,
     TaskDeclineRequest,
     TaskFromCaseMessage,
@@ -32,6 +37,7 @@ from app.services.agent_bridge import (
     preview_rollback,
     resolve_sandbox_page,
     run_agent,
+    run_clarifier_agent,
 )
 from app.services.fsm import (
     build_draft_preset_for_case_message,
@@ -39,13 +45,13 @@ from app.services.fsm import (
     evaluate_handover,
     log_audit,
 )
-from app.services.git_sandbox import SandboxError
+from app.services.git_sandbox import SandboxError, tracked_files
 
 router = APIRouter(prefix="/api/tasks", tags=["Tasks & Human-in-the-Loop Workflow"])
 
 
 def _get_project_or_default(db: Session, project_id: int | None) -> Project:
-    if project_id is not None:
+    if project_id is not None and project_id > 0:
         proj = db.query(Project).filter(Project.id == project_id).first()
     else:
         proj = db.query(Project).filter(Project.slug == DEFAULT_PROJECT_SLUG).first()
@@ -62,9 +68,8 @@ def _get_task_or_404(db: Session, task_id: int) -> Task:
 
 
 def serialize_attempt(attempt: Attempt, default_entry: str = "index.html") -> AttemptOut:
-    entry = resolve_sandbox_page("", attempt.changed_files) if attempt.changed_files else default_entry
-    preview_url = (
-        f"/preview/staging/{attempt.staging_name}/{entry}" if attempt.staging_name else None
+    preview_url = attempt.staging_path or (
+        f"/preview/staging/{attempt.staging_name}/{quote(default_entry)}" if attempt.staging_name else None
     )
     return AttemptOut(
         id=attempt.id,
@@ -85,11 +90,13 @@ def serialize_attempt(attempt: Attempt, default_entry: str = "index.html") -> At
     )
 
 
-def serialize_task(task: Task) -> TaskOut:
+def serialize_task(task: Task, files: list[str] | None = None) -> TaskOut:
     can_run, missing, reasons = evaluate_handover(task)
-    entry_html = resolve_sandbox_page(task.page, task.files)
+    if files is None:
+        files = tracked_files(Path(task.project.repo_path))
+    entry_html = resolve_sandbox_page(task.page, task.files, files)
     slug = task.project.slug if task.project else DEFAULT_PROJECT_SLUG
-    live_url = f"/preview/live/{slug}/{entry_html}"
+    live_url = f"/preview/live/{slug}/{quote(entry_html)}"
 
     attempts_out = [serialize_attempt(a, default_entry=entry_html) for a in task.attempts]
     latest_staging_url = attempts_out[-1].staging_preview_url if attempts_out else None
@@ -139,7 +146,13 @@ def list_tasks(
     if status is not None:
         query = query.filter(Task.status == status)
     tasks = query.order_by(Task.id.desc()).all()
-    return [serialize_task(t) for t in tasks]
+    project_files: dict[int, list[str]] = {}
+    results: list[TaskOut] = []
+    for task in tasks:
+        if task.project_id not in project_files:
+            project_files[task.project_id] = tracked_files(Path(task.project.repo_path))
+        results.append(serialize_task(task, project_files[task.project_id]))
+    return results
 
 
 @router.post("", response_model=TaskOut, status_code=201)
@@ -152,7 +165,7 @@ def create_task(
     task = Task(
         project_id=project.id,
         source_message_id=payload.source_message_id.strip(),
-        source_message=payload.source_message.strip(),
+        source_message=payload.source_message,
         title=payload.title.strip(),
         page=payload.page.strip(),
         change=payload.change.strip(),
@@ -272,6 +285,9 @@ def update_task(
 
     updated_fields: list[str] = []
     data = payload.model_dump(exclude_unset=True)
+    # По ТЗ исходный текст обращения заказчика сохраняется без изменений
+    if task.source_message:
+        data.pop("source_message", None)
     for field_name, value in data.items():
         if isinstance(value, str):
             value = value.strip()
@@ -294,6 +310,92 @@ def update_task(
     db.commit()
     db.refresh(task)
     return serialize_task(task)
+
+
+@router.post("/{task_id}/clarify", response_model=TaskClarifyOut)
+def clarify_task_with_agent(
+    task_id: int,
+    payload: TaskClarifyRequest | None = None,
+    x_actor: str = Header(default="operator"),
+    db: Session = Depends(get_db),
+) -> TaskClarifyOut:
+    """Агент-уточнитель: разбирает свободный/расплывчатый запрос, задаёт 2–4 вопроса или заполняет карточку задачи."""
+    req = payload or TaskClarifyRequest()
+    task = _get_task_or_404(db, task_id)
+    if task.status in ("in_progress", "accepted"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Нельзя уточнять карточку в статусе {task.status!r}",
+        )
+
+    available_files = tracked_files(Path(task.project.repo_path))
+    current_card = {
+        "title": task.title,
+        "page": task.page,
+        "files": task.files,
+        "change": task.change,
+        "expected_result": task.expected_result,
+        "acceptance_checks": task.acceptance_checks,
+        "questions": task.questions,
+        "unresolved_critical_questions": task.unresolved_critical_questions,
+    }
+    try:
+        res = run_clarifier_agent(
+            source_message=task.source_message,
+            current_card=current_card,
+            user_reply=req.message.strip(),
+            requested_mode=req.mode,
+            available_files=available_files,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Ошибка агента-уточнителя: {exc}") from exc
+
+    card = res.card
+    if card.get("title"):
+        task.title = card["title"]
+    if card.get("page"):
+        task.page = card["page"]
+    if card.get("files"):
+        task.files = card["files"]
+    if card.get("change"):
+        task.change = card["change"]
+    if card.get("expected_result"):
+        task.expected_result = card["expected_result"]
+    if card.get("acceptance_checks"):
+        task.acceptance_checks = card["acceptance_checks"]
+    task.questions = card.get("questions") or []
+    task.unresolved_critical_questions = card.get("unresolved_critical_questions") or []
+
+    if task.status in ("confirmed", "declined"):
+        task.human_confirmed = False
+        task.status = "draft"
+
+    log_audit(
+        db,
+        event_type="task_clarified",
+        actor=x_actor,
+        project_id=task.project_id,
+        task_id=task.id,
+        summary=(
+            f"Агент-уточнитель ({res.mode}) обработал задачу #{task.id}: "
+            f"{'требуются уточнения' if res.needs_clarification else 'карточка готова к проверке'}"
+        ),
+        details={
+            "mode": res.mode,
+            "user_reply": req.message.strip(),
+            "needs_clarification": res.needs_clarification,
+            "questions": task.unresolved_critical_questions,
+        },
+    )
+    db.commit()
+    db.refresh(task)
+    return TaskClarifyOut(
+        task=serialize_task(task, available_files),
+        assistant_reply=res.assistant_reply,
+        needs_clarification=res.needs_clarification,
+        questions=task.unresolved_critical_questions,
+        mode=res.mode,
+    )
 
 
 @router.post("/{task_id}/confirm", response_model=TaskOut)
@@ -408,6 +510,10 @@ def run_agent_for_task(
     x_actor: str = Header(default="operator"),
     db: Session = Depends(get_db),
 ) -> TaskOut:
+    return execute_attempt(task_id, payload, x_actor, db, run_agent)
+
+
+def execute_attempt(task_id, payload, x_actor, db, generate) -> TaskOut:
     req = payload or RunAgentRequest()
     task = _get_task_or_404(db, task_id)
 
@@ -434,8 +540,8 @@ def run_agent_for_task(
 
     attempt_no = len(task.attempts) + 1
     previous_rejected: dict[str, Any] | None = None
-    if task.attempts and task.attempts[-1].decision == "rejected":
-        last = task.attempts[-1]
+    last = next((a for a in reversed(task.attempts) if a.decision == "rejected"), None)
+    if last:
         previous_rejected = {
             "number": last.number,
             "comment": last.comment,
@@ -467,7 +573,7 @@ def run_agent_for_task(
     }
 
     try:
-        result = run_agent(
+        result = generate(
             project_slug=task.project.slug,
             task_id=task.id,
             task_payload=task_payload,
@@ -557,6 +663,7 @@ def accept_attempt(
     db: Session = Depends(get_db),
 ) -> TaskOut:
     req = payload or AttemptAcceptRequest()
+    db.execute(text("BEGIN IMMEDIATE"))
     task = _get_task_or_404(db, task_id)
     attempt = (
         db.query(Attempt)
@@ -575,6 +682,7 @@ def accept_attempt(
         commit_hash = apply_attempt(
             project_slug=task.project.slug,
             stage_id=attempt.staging_name,
+            task_id=task.id,
         )
     except SandboxError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
@@ -587,6 +695,8 @@ def accept_attempt(
 
     task.status = "accepted"
     task.active_commit_hash = commit_hash
+    task.rollback_commit_hash = ""
+    task.rollback_staging_name = ""
 
     log_audit(
         db,
@@ -654,45 +764,67 @@ def reject_attempt(
     return serialize_task(task)
 
 
+def _reversal_target(task: Task, undo: bool) -> str:
+    if undo:
+        if task.status != "rolled_back" or not task.rollback_commit_hash:
+            raise HTTPException(status_code=409, detail="Отменить можно только подтверждённый откат.")
+        return task.rollback_commit_hash
+    if task.status != "accepted" or not task.active_commit_hash:
+        raise HTTPException(status_code=409, detail="Откат доступен только для принятой правки.")
+    return task.active_commit_hash
+
+
+@router.post("/{task_id}/rollback/undo/preview", response_model=RollbackPreviewOut)
+def preview_undo_rollback(
+    task_id: int,
+    x_actor: str = Header(default="operator"),
+    db: Session = Depends(get_db),
+) -> RollbackPreviewOut:
+    return _preview_reversal(db, task_id, x_actor, undo=True)
+
+
 @router.post("/{task_id}/rollback/preview", response_model=RollbackPreviewOut)
 def preview_task_rollback(
     task_id: int,
     x_actor: str = Header(default="operator"),
     db: Session = Depends(get_db),
 ) -> RollbackPreviewOut:
-    task = _get_task_or_404(db, task_id)
-    if task.status != "accepted" or not task.active_commit_hash:
-        raise HTTPException(
-            status_code=409,
-            detail="Откат доступен только для принятых задач (status = accepted) с зафиксированным Git-коммитом",
-        )
+    return _preview_reversal(db, task_id, x_actor, undo=False)
 
-    entry_html = resolve_sandbox_page(task.page, task.files)
+
+def _preview_reversal(db: Session, task_id: int, actor: str, *, undo: bool) -> RollbackPreviewOut:
+    db.execute(text("BEGIN IMMEDIATE"))
+    task = _get_task_or_404(db, task_id)
+    target = _reversal_target(task, undo)
+
+    entry_html = resolve_sandbox_page(task.page, task.files, tracked_files(Path(task.project.repo_path)))
     try:
         preview = preview_rollback(
             project_slug=task.project.slug,
             task_id=task.id,
-            commit_hash=task.active_commit_hash,
+            commit_hash=target,
             page=entry_html,
+            undo=undo,
         )
     except SandboxError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
     task.rollback_staging_name = preview.stage_id
+    action = "отмены отката" if undo else "отката"
 
     log_audit(
         db,
-        event_type="rollback_previewed",
-        actor=x_actor,
+        event_type="rollback_undo_previewed" if undo else "rollback_previewed",
+        actor=actor,
         project_id=task.project_id,
         task_id=task.id,
         summary=(
-            f"Сформирован предпросмотр отката задачи #{task.id} "
+            f"Сформирован предпросмотр {action} задачи #{task.id} "
             f"(stage_id: {preview.stage_id}, конфликты: {'да' if preview.has_conflicts else 'нет'})"
         ),
         details={
             "stage_id": preview.stage_id,
-            "target_commit_hash": task.active_commit_hash,
+            "target_commit_hash": target,
             "can_rollback_cleanly": preview.can_rollback_cleanly,
             "has_conflicts": preview.has_conflicts,
             "conflict_files": preview.conflict_files,
@@ -705,7 +837,7 @@ def preview_task_rollback(
     return RollbackPreviewOut(
         task_id=task.id,
         stage_id=preview.stage_id,
-        target_commit_hash=task.active_commit_hash,
+        target_commit_hash=target,
         can_rollback_cleanly=preview.can_rollback_cleanly,
         has_conflicts=preview.has_conflicts,
         conflict_files=preview.conflict_files,
@@ -714,8 +846,20 @@ def preview_task_rollback(
         diff=preview.diff,
         file_diffs=[FileDiffItem(**fd) for fd in preview.file_diffs],
         rollback_preview_url=preview.preview_url,
-        live_preview_url=f"/preview/live/{task.project.slug}/{entry_html}",
+        live_preview_url=f"/preview/live/{task.project.slug}/{quote(entry_html)}",
     )
+
+
+@router.post("/{task_id}/rollback/undo/confirm", response_model=TaskOut)
+def confirm_undo_rollback(
+    task_id: int,
+    payload: RollbackConfirmRequest,
+    x_actor: str = Header(default="operator"),
+    db: Session = Depends(get_db),
+) -> TaskOut:
+    if not payload.stage_id:
+        raise HTTPException(status_code=400, detail="Укажите stage_id предпросмотра отмены отката.")
+    return _confirm_reversal(db, task_id, x_actor, payload, undo=True)
 
 
 @router.post("/{task_id}/rollback/confirm", response_model=TaskOut)
@@ -725,42 +869,60 @@ def confirm_task_rollback(
     x_actor: str = Header(default="operator"),
     db: Session = Depends(get_db),
 ) -> TaskOut:
-    req = payload or RollbackConfirmRequest()
-    task = _get_task_or_404(db, task_id)
-    if task.status != "accepted" or not task.active_commit_hash:
-        raise HTTPException(
-            status_code=409,
-            detail="Откат доступен только для принятых задач (status = accepted)",
-        )
+    return _confirm_reversal(db, task_id, x_actor, payload or RollbackConfirmRequest(), undo=False)
 
-    stage_id = (req.stage_id or task.rollback_staging_name or "").strip()
+
+def _confirm_reversal(
+    db: Session, task_id: int, actor: str, req: RollbackConfirmRequest, *, undo: bool,
+) -> TaskOut:
+    db.execute(text("BEGIN IMMEDIATE"))
+    task = _get_task_or_404(db, task_id)
+    target = _reversal_target(task, undo)
+    raw_stage_id = (req.stage_id or "").strip()
+    if not undo and raw_stage_id.lower() == "string":
+        raw_stage_id = ""
+    stage_id = raw_stage_id or task.rollback_staging_name or ""
     if not stage_id:
         raise HTTPException(
             status_code=400,
-            detail="Сначала сформируйте предпросмотр отката через POST /api/tasks/{id}/rollback/preview",
+            detail="Сначала сформируйте предпросмотр.",
         )
+    if stage_id != task.rollback_staging_name:
+        raise HTTPException(status_code=409, detail="Нужен последний предпросмотр этой задачи.")
 
     try:
         revert_hash = confirm_rollback(
             project_slug=task.project.slug,
             stage_id=stage_id,
+            task_id=task.id,
+            target=target,
+            undo=undo,
         )
     except SandboxError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
-    task.status = "rolled_back"
-    task.rollback_commit_hash = revert_hash
+    task.rollback_staging_name = ""
+    if undo:
+        task.status = "accepted"
+        task.active_commit_hash = revert_hash
+        task.rollback_commit_hash = ""
+        label = "Откат отменён"
+    else:
+        task.status = "rolled_back"
+        task.rollback_commit_hash = revert_hash
+        label = "Откачено"
 
     log_audit(
         db,
-        event_type="task_rolled_back",
-        actor=x_actor,
+        event_type="task_rollback_undone" if undo else "task_rolled_back",
+        actor=actor,
         project_id=task.project_id,
         task_id=task.id,
-        summary=f"Принятая правка по задаче #{task.id} ОТМЕНЕНА человеком (Git revert {revert_hash[:7]})",
+        summary=f"{label} по задаче #{task.id}. Коммит {revert_hash[:7]} отменяет {target[:7]}.",
         details={
             "stage_id": stage_id,
-            "reverted_commit": task.active_commit_hash,
+            "reverted_commit": target,
+            "commit_hash": revert_hash,
             "revert_commit_hash": revert_hash,
             "comment": req.comment.strip(),
         },

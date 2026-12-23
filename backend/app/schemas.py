@@ -34,6 +34,20 @@ class ProjectOut(BaseModel):
     created_at: datetime
 
 
+class RejectionReason(BaseModel):
+    reason: str
+    count: int
+
+
+class ProjectStats(BaseModel):
+    project_slug: str
+    total_tasks: int
+    accepted: int
+    rejected: int
+    rolled_back: int
+    top_rejection_reasons: list[RejectionReason]
+
+
 class FileDiffItem(BaseModel):
     path: str
     before: str
@@ -187,3 +201,19 @@ class TaskOut(BaseModel):
     attempts: list[AttemptOut]
     created_at: datetime
     updated_at: datetime
+
+
+class TaskClarifyRequest(BaseModel):
+    message: str = Field(
+        default="",
+        description="Ответ пользователя на уточняющие вопросы или дополнительное сообщение в свободном режиме (пусто — первичный разбор source_message)",
+    )
+    mode: Literal["auto", "llm", "mock"] = "auto"
+
+
+class TaskClarifyOut(BaseModel):
+    task: TaskOut
+    assistant_reply: str
+    needs_clarification: bool
+    questions: list[str]
+    mode: str
