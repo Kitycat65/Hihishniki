@@ -1,25 +1,24 @@
 import React, { useState, useRef, useEffect } from 'react';
+import logo from './assets/logo_01.png';
+import './App.css';
 import { motion, AnimatePresence } from 'framer-motion';
+import { createPortal } from 'react-dom';
 import {
-  Send,
   Plus,
+  Paperclip,
+  Code,
+  SendHorizontal,
   MessageSquare,
   Trash2,
-  Code2,
   Terminal,
   Cpu,
-  Database,
-  Globe,
-  Sparkles,
-  Menu,
-  X,
+  Bot,
+  Eye,
+  Clipboard,
+  Clock,
+  Undo2,
   Copy,
   Check,
-  Zap,
-  BookOpen,
-  GitBranch,
-  Bug,
-  Layers,
 } from 'lucide-react';
 
 interface Message {
@@ -200,15 +199,6 @@ function Particles() {
   );
 }
 
-const SUGGESTIONS = [
-  { icon: Code2, text: 'Объясни замыкания в JavaScript', color: 'text-yellow-400' },
-  { icon: GitBranch, text: 'Как работает Git rebase?', color: 'text-orange-400' },
-  { icon: Database, text: 'Оптимизация SQL запросов', color: 'text-blue-400' },
-  { icon: Bug, text: 'Дебаг алгоритмов', color: 'text-red-400' },
-  { icon: Layers, text: 'Архитектурные паттерны', color: 'text-green-400' },
-  { icon: Zap, text: 'React хуки и оптимизация', color: 'text-purple-400' },
-];
-
 export default function App() {
   const [chats, setChats] = useState<Chat[]>([
     {
@@ -221,10 +211,36 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState(chats[0].id);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const sidebarOpen = true;
   const [showLanding, setShowLanding] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [taskTitle, setTaskTitle] = useState('');
+  const [targetPage, setTargetPage] = useState('');
+  const [taskChanges, setTaskChanges] = useState('');
+  const [expectedResult, setExpectedResult] = useState('');
+  const [acceptanceCriteria, setAcceptanceCriteria] = useState('');
+  const [openQuestions, setOpenQuestions] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+
+  const [showResult, setShowResult] = useState(false);
+
+  const [resultTab, setResultTab] = useState<'code' | 'preview'>('code');
+
+  const [selectedFile, setSelectedFile] = useState<'html' | 'css'>('html');
+
+  const [rejectComment, setRejectComment] = useState('');
+
+  const [hasResult, setHasResult] = useState(false);
+
+  const isFormValid =
+    taskTitle.trim() !== '' &&
+    targetPage.trim() !== '' &&
+    taskChanges.trim() !== '' &&
+    expectedResult.trim() !== '' &&
+    acceptanceCriteria.trim() !== '' &&
+    openQuestions.trim() === '';
+
+  const canSubmit = isFormValid && confirmed;
 
   const activeChat = chats.find((c) => c.id === activeChatId) || chats[0];
 
@@ -321,8 +337,33 @@ export default function App() {
     }
   };
 
+  const beforeCode = [
+    '<article class="course-card">',
+    '  <h3>Основы веб-дизайна</h3>',
+    '  <p>Практический курс по интерфейсам.</p>',
+    '  <a href="form.html" class="btn-link">Записаться</a>',
+    '</article>'
+  ];
+
+  const afterCode = [
+    '<article class="course-card">',
+    '  <h3>Основы веб-дизайна</h3>',
+    '  <p>Практический курс по интерфейсам.</p>',
+    '  <a href="form.html" class="btn-cta-accent">Записаться онлайн</a>',
+    '</article>'
+  ];
+
+  const afterCss = [
+    '.btn-cta-accent {',
+    '  background: #ff9d24;',
+    '  color: #15110c;',
+    '  padding: 12px 20px;',
+    '  border-radius: 8px;',
+    '}'
+  ];
+
   return (
-    <div className="flex h-screen bg-devora-900 overflow-hidden">
+    <div className="flex h-screen overflow-hidden">
       <Particles />
 
       {/* Sidebar */}
@@ -333,68 +374,59 @@ export default function App() {
             animate={{ x: 0, opacity: 1 }}
             exit={{ x: -300, opacity: 0 }}
             transition={{ type: 'spring', damping: 25 }}
-            className="w-72 bg-devora-800 border-r border-devora-700 flex flex-col z-20 relative"
+            className="sidebar"
           >
             {/* Logo */}
-            <div className="p-4 border-b border-devora-700">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-devora-400 to-neon-blue flex items-center justify-center">
-                  <Cpu size={20} className="text-white" />
-                </div>
-                <div>
-                  <h1 className="text-xl font-bold gradient-text">Devora</h1>
-                  <p className="text-xs text-devora-200">AI для разработчиков</p>
-                </div>
+            <div className="sidebar-logo">
+              <div className="sidebar-logo-icon">
+                <Bot size={24} />
+              </div>
+
+              <div>
+                <h1>ХИХИ<span>ШНИКИ</span></h1>
+                <p>AI для разработчиков</p>
               </div>
             </div>
 
-            {/* New Chat Button */}
-            <div className="p-3">
-              <button
-                onClick={createNewChat}
-                className="w-full flex items-center gap-2 px-4 py-3 rounded-xl bg-devora-700 hover:bg-devora-600 border border-devora-600 hover:border-devora-400 transition-all duration-200 text-sm"
-              >
-                <Plus size={16} className="text-devora-300" />
-                <span>Новый чат</span>
-              </button>
-            </div>
+            {/* New Chat */}
+            <button
+              className="new-chat-button"
+              onClick={createNewChat}
+            >
+              <Plus size={18} />
+              Новый чат
+            </button>
 
             {/* Chat List */}
-            <div className="flex-1 overflow-y-auto px-3 space-y-1">
+            <div className="chat-list">
               {chats.map((chat) => (
                 <div
                   key={chat.id}
-                  className={`group flex items-center gap-2 px-3 py-2.5 rounded-lg cursor-pointer transition-all duration-200 ${
-                    chat.id === activeChatId
-                      ? 'bg-devora-600 border border-devora-500'
-                      : 'hover:bg-devora-700/50'
+                  className={`chat-item ${
+                    chat.id === activeChatId ? 'active' : ''
                   }`}
                   onClick={() => {
                     setActiveChatId(chat.id);
                     setShowLanding(chat.messages.length === 0);
                   }}
                 >
-                  <MessageSquare size={14} className="text-devora-300 shrink-0" />
-                  <span className="text-sm truncate flex-1">{chat.title}</span>
+                  <MessageSquare size={15} />
+
+                  <span className="chat-title">
+                    {chat.title}
+                  </span>
+
                   <button
+                    className="delete-chat-button"
                     onClick={(e) => {
                       e.stopPropagation();
                       deleteChat(chat.id);
                     }}
-                    className="opacity-0 group-hover:opacity-100 text-devora-300 hover:text-red-400 transition-all"
                   >
-                    <Trash2 size={14} />
+                    <Trash2 size={15} />
                   </button>
                 </div>
               ))}
-            </div>
-
-            {/* Footer */}
-            <div className="p-4 border-t border-devora-700">
-              <div className="flex items-center gap-2 text-xs text-devora-300">
-                <Sparkles size={12} className="text-devora-400" />
-                <span>Devora AI v2.0</span>
-              </div>
             </div>
           </motion.aside>
         )}
@@ -403,30 +435,50 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 flex flex-col relative z-10">
         {/* Header */}
-        <header className="flex items-center justify-between px-4 py-3 border-b border-devora-700 bg-devora-800/50 backdrop-blur-sm">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="p-2 rounded-lg hover:bg-devora-700 transition-colors"
-            >
-              {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
-            </button>
-            <div className="flex items-center gap-2">
-              <div className="w-2 h-2 rounded-full bg-neon-green animate-pulse"></div>
-              <span className="text-sm text-devora-200">Devora Online</span>
+        <header className="app-header">
+          <div className="header-left">
+
+            <div className="header-logo">
+              <Bot size={24} />
+              <span>ХИХИ<b>ШНИКИ</b></span>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs px-2 py-1 rounded-full bg-devora-700 text-devora-200 border border-devora-600">
-              GPT-Devora
-            </span>
+
+          <div className="header-right">
+
+            <button
+              className="header-button"
+              disabled={!hasResult}
+              onClick={() => setShowResult(true)}
+            >
+              <Eye size={14} />
+              Открыть последнюю правку
+            </button>
+
+            <button className="header-button">
+              <Clipboard size={14} />
+              Ручной агент
+            </button>
+
+            <button className="header-button">
+              <Clock size={14} />
+              Журнал
+            </button>
+
+            <button className="header-button" disabled>
+              <Undo2 size={14} />
+              Откатить
+            </button>
+
           </div>
         </header>
 
+        <div className={`workspace ${!showLanding ? 'workspace-active' : ''}`}>
+          <section className="chat-panel">
         {/* Messages / Landing */}
         <div className="flex-1 overflow-y-auto">
           {showLanding ? (
-            <LandingView onSuggestionClick={(text) => sendMessage(text)} />
+            <LandingView />
           ) : (
             <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
               {activeChat.messages.map((message) => (
@@ -447,10 +499,17 @@ export default function App() {
                   <div
                     className={`max-w-[80%] rounded-2xl px-4 py-3 ${
                       message.role === 'user'
-                        ? 'bg-devora-400 text-white rounded-br-sm'
-                        : 'bg-devora-700 border border-devora-600 rounded-bl-sm'
+                        ? 'user-message'
+                        : 'assistant-message'
                     }`}
                   >
+
+                    <div className="message-author">
+                      {message.role === 'user'
+                        ? 'Заказчик'
+                        : 'ХИХИШНИКИ AI'}
+                    </div>
+
                     {message.role === 'assistant' ? (
                       formatMessageContent(message.content)
                     ) : (
@@ -471,42 +530,457 @@ export default function App() {
         </div>
 
         {/* Input Area */}
-        <div className="border-t border-devora-700 bg-devora-800/50 backdrop-blur-sm p-4">
-          <div className="max-w-4xl mx-auto">
-            <div className="flex items-end gap-3 bg-devora-700 rounded-2xl border border-devora-600 focus-within:border-devora-400 transition-colors p-2">
-              <textarea
-                ref={inputRef}
-                value={input}
-                onChange={(e) => {
-                  setInput(e.target.value);
-                  e.target.style.height = '40px';
-                  e.target.style.height = Math.min(e.target.scrollHeight, 128) + 'px';
-                }}
-                onKeyDown={handleKeyDown}
-                placeholder="Спросите о программировании..."
-                rows={1}
-                className="flex-1 bg-transparent resize-none outline-none px-3 py-2 text-sm placeholder-devora-300 max-h-32"
-                style={{ minHeight: '40px' }}
-              />
-              <button
-                onClick={() => sendMessage()}
-                disabled={!input.trim() || isTyping}
-                className="p-2.5 rounded-xl bg-devora-400 hover:bg-devora-300 disabled:opacity-30 disabled:hover:bg-devora-400 transition-all duration-200"
-              >
-                <Send size={16} className="text-white" />
+          <div className="chat-input">
+            <textarea
+              className="chat-textarea"
+              placeholder="Скажите ХИХИШНИКУ что исправить"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+            />
+
+            <div className="chat-toolbar">
+              <button className="tool-button">
+                <Plus size={18} />
+              </button>
+
+              <button className="tool-button">
+                <Paperclip size={18} />
+              </button>
+
+              <button className="tool-button">
+                <Code size={18} />
+                Code Mode
+              </button>
+
+              <button className="send-button" onClick={() => sendMessage()} disabled={!input.trim() || isTyping}>
+                <SendHorizontal size={18} />
               </button>
             </div>
-            <p className="text-center text-xs text-devora-300 mt-2">
-              Devora может допускать ошибки. Проверяйте важную информацию.
-            </p>
           </div>
-        </div>
+          </section>
+
+            {!showLanding && (
+              <section className="task-panel">
+                <div className="task-header">
+                  Карточка задачи и уточнения
+                </div>
+
+                <div className="task-form">
+
+                  {/* Уведомление о состоянии карточки */}
+                  <div className={`task-notice ${
+                    canSubmit ? 'notice-success' : 'notice-warning'
+                  }`}>
+                    {canSubmit
+                      ? '✅ Карточка подтверждена человеком и готова к передаче ИИ-агенту.'
+                      : isFormValid
+                        ? 'ℹ️ Все поля заполнены. Поставьте галочку подтверждения ниже, чтобы разблокировать запуск.'
+                        : 'ℹ️ Заполните все обязательные поля и закройте открытые вопросы.'
+                    }
+                  </div>
+
+                  {/* Название задачи и целевая страница */}
+                  <div className="task-row">
+
+                    <div className="task-field">
+                      <label>
+                        Название задачи
+                        <span>*</span>
+                      </label>
+
+                      <input
+                        required
+                        placeholder="Введите название задачи"
+                        value={taskTitle}
+                        onChange={(e) => {
+                          setTaskTitle(e.target.value);
+                          setConfirmed(false);
+                        }}
+                      />
+                    </div>
+
+                    <div className="task-field">
+                      <label>
+                        Целевая страница
+                        <span>*</span>
+                      </label>
+
+                      <input
+                        required
+                        placeholder="site/index.html"
+                        value={targetPage}
+                        onChange={(e) => {
+                          setTargetPage(e.target.value);
+                          setConfirmed(false);
+                        }}
+                      />
+                    </div>
+
+                  </div>
+
+                  {/* Что изменить */}
+                  <div className="task-field">
+                    <label>
+                      Что изменить
+                      <span>*</span>
+                    </label>
+
+                    <textarea
+                      required
+                      placeholder="Опишите изменения"
+                      value={taskChanges}
+                      onChange={(e) => {
+                        setTaskChanges(e.target.value);
+                        setConfirmed(false);
+                      }}
+                    />
+                  </div>
+
+                  {/* Результат и критерий приёмки */}
+                  <div className="task-row">
+
+                    <div className="task-field">
+                      <label>
+                        Ожидаемый результат
+                        <span>*</span>
+                      </label>
+
+                      <textarea
+                        required
+                        placeholder="Опишите результат"
+                        value={expectedResult}
+                        onChange={(e) => {
+                          setExpectedResult(e.target.value);
+                          setConfirmed(false);
+                        }}
+                      />
+                    </div>
+
+                    <div className="task-field">
+                      <label>
+                        Критерий приёмки (хотя бы один)
+                        <span>*</span>
+                      </label>
+
+                      <textarea
+                        required
+                        placeholder="Условия выполнения задачи"
+                        value={acceptanceCriteria}
+                        onChange={(e) => {
+                          setAcceptanceCriteria(e.target.value);
+                          setConfirmed(false);
+                        }}
+                      />
+                    </div>
+
+                  </div>
+
+                  {/* Открытые вопросы */}
+                  <div className="task-field">
+                    <label>
+                      Открытые вопросы (должно быть пусто перед запуском)
+                    </label>
+
+                    <textarea
+                      placeholder="Оставьте пустым, если все вопросы уточнены..."
+                      value={openQuestions}
+                      onChange={(e) => {
+                        setOpenQuestions(e.target.value);
+                        setConfirmed(false);
+                      }}
+                    />
+                  </div>
+
+                  {/* Подтверждение и кнопка */}
+                  <div className="task-footer">
+
+                    <label className="task-confirm">
+                      <input
+                        type="checkbox"
+                        checked={confirmed}
+                        disabled={!isFormValid}
+                        onChange={(e) => setConfirmed(e.target.checked)}
+                      />
+
+                      <span>
+                        Я проверил(а) карточку задачи и подтверждаю
+                        передачу агенту
+                      </span>
+                    </label>
+
+                    <button
+                      className="task-submit"
+                      disabled={!canSubmit}
+                      onClick={() => {
+                        if (!canSubmit) return;
+
+                        setResultTab('code');
+                        setSelectedFile('html');
+                        setRejectComment('');
+                        setHasResult(true);
+                        setShowResult(true);
+                      }}
+                    >
+                    Передать агенту
+                    </button>
+
+                  </div>
+
+                </div>
+              </section>
+            )}
+          </div>
+
+          {/* Agent Result Modal */}
+          {showResult && createPortal(
+            <div
+              className="result-overlay"
+              onClick={() => setShowResult(false)}
+            >
+              <div
+                className="result-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Результат работы агента"
+                onClick={(e) => e.stopPropagation()}
+              >
+
+                {/* Заголовок окна */}
+                <div className="result-header">
+                  <span>
+                    🔍 Результат работы агента — Задача #T1 (Попытка #1)
+                  </span>
+
+                  <button
+                    className="result-close"
+                    aria-label="Закрыть окно"
+                    onClick={() => setShowResult(false)}
+                  >
+                    ×
+                  </button>
+                </div>
+
+                {/* Переключатели */}
+                <div className="result-toolbar">
+
+                  <div className="result-tabs">
+
+                    <button
+                      className={resultTab === 'code' ? 'active' : ''}
+                      onClick={() => setResultTab('code')}
+                    >
+                      {'</>'} Код: Было / Стало
+                    </button>
+
+                    <button
+                      className={resultTab === 'preview' ? 'active' : ''}
+                      onClick={() => setResultTab('preview')}
+                    >
+                      👁 Предпросмотр сайта
+                    </button>
+
+                  </div>
+
+                  <div className="result-files">
+
+                    <button
+                      className={selectedFile === 'html' ? 'active' : ''}
+                      onClick={() => setSelectedFile('html')}
+                    >
+                      catalog.html (+1 / -1)
+                    </button>
+
+                    <button
+                      className={selectedFile === 'css' ? 'active' : ''}
+                      onClick={() => setSelectedFile('css')}
+                    >
+                      style.css (+6 / -0)
+                    </button>
+
+                  </div>
+
+                </div>
+
+                {/* Содержимое окна */}
+                <div className="result-content">
+
+                  {resultTab === 'code' ? (
+
+                    <>
+                      {/* Старый код */}
+                      <div className="result-column">
+
+                        <div className="result-column-title">
+                          БЫЛО (Рабочая версия)
+                        </div>
+
+                        <div className="result-code">
+
+                          {selectedFile === 'html' ? (
+                            beforeCode.map((line, index) => (
+                              <div
+                                key={index}
+                                className={`code-line ${
+                                  index === 3 ? 'code-removed' : ''
+                                }`}
+                              >
+                                <span className="line-number">
+                                  {index + 38}
+                                </span>
+
+                                <code>
+                                  {index === 3 ? '- ' : '  '}
+                                  {line}
+                                </code>
+                              </div>
+                            ))
+                          ) : (
+                            <div className="empty-code">
+                              Новые стили отсутствуют
+                            </div>
+                          )}
+
+                        </div>
+                      </div>
+
+                      {/* Новый код */}
+                      <div className="result-column">
+
+                        <div className="result-column-title">
+                          СТАЛО (Предложение агента)
+                        </div>
+
+                        <div className="result-code">
+
+                          {(selectedFile === 'html'
+                            ? afterCode
+                            : afterCss
+                          ).map((line, index) => (
+
+                            <div
+                              key={index}
+                              className={`code-line ${
+                                selectedFile === 'css' || index === 3
+                                  ? 'code-added'
+                                  : ''
+                              }`}
+                            >
+                              <span className="line-number">
+                                {selectedFile === 'html'
+                                  ? index + 38
+                                  : index + 1}
+                              </span>
+
+                              <code>
+                                {selectedFile === 'css' || index === 3
+                                  ? '+ '
+                                  : '  '}
+                                {line}
+                              </code>
+                            </div>
+
+                          ))}
+
+                        </div>
+                      </div>
+                    </>
+
+                  ) : (
+
+                    <>
+                      {/* Предпросмотр старого сайта */}
+                      <div className="result-column preview-column">
+
+                        <div className="result-column-title">
+                          БЫЛО • Рабочая копия
+                        </div>
+
+                        <iframe
+                          title="Сайт до изменений"
+                          sandbox=""
+                          srcDoc={`
+                            <h3>Основы веб-дизайна</h3>
+                            <p>Практический курс по интерфейсам.</p>
+                            <a>Записаться</a>
+                          `}
+                        />
+
+                      </div>
+
+                      {/* Предпросмотр нового сайта */}
+                      <div className="result-column preview-column">
+
+                        <div className="result-column-title">
+                          СТАЛО • Предпросмотр правки
+                        </div>
+
+                        <iframe
+                          title="Сайт после изменений"
+                          sandbox=""
+                          srcDoc={`
+                            <h3>Основы веб-дизайна</h3>
+                            <p>Практический курс по интерфейсам.</p>
+                            <button style="
+                              background: orange;
+                              padding: 12px 20px;
+                              border: none;
+                              border-radius: 8px;
+                            ">
+                              Записаться онлайн
+                            </button>
+                          `}
+                        />
+
+                      </div>
+                    </>
+
+                  )}
+
+                </div>
+
+                {/* Нижняя панель */}
+                <div className="result-footer">
+
+                  <input
+                    placeholder="Комментарий при отклонении..."
+                    value={rejectComment}
+                    onChange={(e) => setRejectComment(e.target.value)}
+                  />
+
+                  <button
+                    className="result-reject"
+                    disabled={!rejectComment.trim()}
+                    onClick={() => {
+                      console.log('Правка отклонена:', rejectComment);
+                      setShowResult(false);
+                    }}
+                  >
+                    ✕ Отклонить с комментарием
+                  </button>
+
+                  <button
+                    className="result-accept"
+                    onClick={() => {
+                      console.log('Правка принята');
+                      setShowResult(false);
+                    }}
+                  >
+                    ✓ Принять правку
+                  </button>
+
+                </div>
+
+                  </div>
+                </div>,
+                document.body
+              )}
       </main>
     </div>
   );
 }
 
-function LandingView({ onSuggestionClick }: { onSuggestionClick: (text: string) => void }) {
+function LandingView() {
   return (
     <div className="flex flex-col items-center justify-center h-full px-4 py-12">
       <motion.div
@@ -515,58 +989,9 @@ function LandingView({ onSuggestionClick }: { onSuggestionClick: (text: string) 
         transition={{ duration: 0.5 }}
         className="text-center mb-10"
       >
-        <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-devora-400 via-neon-purple to-neon-blue flex items-center justify-center mx-auto mb-6 shadow-lg shadow-devora-400/20">
-          <Cpu size={36} className="text-white" />
-        </div>
-        <h2 className="text-4xl font-bold gradient-text mb-3">Devora</h2>
-        <p className="text-devora-200 text-lg">
-          Ваш AI-помощник в мире программирования
-        </p>
-        <p className="text-devora-300 text-sm mt-2">
-          Задайте вопрос о коде, алгоритмах, архитектурах и технологиях
-        </p>
-      </motion.div>
-
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.3, duration: 0.5 }}
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-w-3xl w-full"
-      >
-        {SUGGESTIONS.map((suggestion, index) => (
-          <motion.button
-            key={index}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.4 + index * 0.1 }}
-            onClick={() => onSuggestionClick(suggestion.text)}
-            className="flex items-center gap-3 p-4 rounded-xl bg-devora-700/50 border border-devora-600 hover:border-devora-400 hover:bg-devora-700 transition-all duration-200 text-left group"
-          >
-            <suggestion.icon size={18} className={`${suggestion.color} shrink-0 group-hover:scale-110 transition-transform`} />
-            <span className="text-sm text-devora-100">{suggestion.text}</span>
-          </motion.button>
-        ))}
-      </motion.div>
-
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ delay: 1 }}
-        className="mt-10 flex items-center gap-6 text-devora-300 text-xs"
-      >
-        <div className="flex items-center gap-2">
-          <BookOpen size={14} />
-          <span>Знание 50+ языков</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Globe size={14} />
-          <span>Актуальные технологии</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Zap size={14} />
-          <span>Мгновенные ответы</span>
-        </div>
+        <img src={logo} alt="Logo" className="w-150 h-150 flex items-center justify-center mx-auto mb-6" />
       </motion.div>
     </div>
   );
 }
+

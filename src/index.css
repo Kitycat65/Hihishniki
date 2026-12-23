@@ -1,19 +1,12 @@
 @import "tailwindcss";
 
 @theme {
-  --color-devora-900: #0a0a1a;
-  --color-devora-800: #12122a;
   --color-devora-700: #1a1a3e;
   --color-devora-600: #252552;
-  --color-devora-500: #3d3d7a;
   --color-devora-400: #6b5ce7;
-  --color-devora-300: #8b7cf7;
   --color-devora-200: #b8a9ff;
-  --color-devora-100: #e0d9ff;
   --color-neon-green: #00ff88;
   --color-neon-blue: #00d4ff;
-  --color-neon-purple: #b44aff;
-  --color-code-bg: #1e1e2e;
   --color-code-border: #313244;
 }
 
@@ -36,18 +29,11 @@
 }
 
 body {
-  background: #0a0a1a;
+  background-image: url('./assets/fon.png');
+  background-repeat: no-repeat;
+  background-size: cover;
   color: #e0e0e0;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-}
-
-@keyframes pulse-glow {
-  0%, 100% {
-    box-shadow: 0 0 5px rgba(107, 92, 231, 0.3), 0 0 10px rgba(107, 92, 231, 0.2);
-  }
-  50% {
-    box-shadow: 0 0 10px rgba(107, 92, 231, 0.5), 0 0 20px rgba(107, 92, 231, 0.3);
-  }
 }
 
 @keyframes typing {
@@ -68,40 +54,6 @@ body {
   animation-delay: 0.4s;
 }
 
-@keyframes gradient-shift {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
-}
-
-.gradient-text {
-  background: linear-gradient(135deg, #6b5ce7, #00d4ff, #b44aff);
-  background-size: 200% 200%;
-  animation: gradient-shift 4s ease infinite;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-.glow-border {
-  position: relative;
-}
-
-.glow-border::before {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  background: linear-gradient(135deg, #6b5ce7, #00d4ff, #b44aff);
-  opacity: 0;
-  transition: opacity 0.3s;
-  z-index: -1;
-}
-
-.glow-border:hover::before {
-  opacity: 1;
-}
-
 .code-block {
   background: #1e1e2e;
   border: 1px solid #313244;
@@ -111,21 +63,6 @@ body {
   font-size: 13px;
   line-height: 1.6;
   overflow-x: auto;
-}
-
-.message-enter {
-  animation: messageSlideIn 0.3s ease-out;
-}
-
-@keyframes messageSlideIn {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .particle {
