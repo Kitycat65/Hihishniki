@@ -36,6 +36,10 @@ def unique_keys(pairs):
     return result
 
 
+class IncompleteReply(ValueError):
+    """Retryable transport or JSON truncation, never a rejected edit."""
+
+
 class EditorHTTPError(ValueError):
     def __init__(self, status):
         self.status = status
@@ -79,11 +83,17 @@ class Ollama:
             raw = response.read(1024 * 1024 + 1)
             if len(raw) > 1024 * 1024:
                 raise ValueError("Слишком большой ответ Ollama.")
-            out = json.loads(raw, object_pairs_hook=unique_keys)
+            try:
+                out = json.loads(raw, object_pairs_hook=unique_keys)
+            except json.JSONDecodeError as error:
+                raise IncompleteReply("Неполный ответ Ollama.") from error
             if (out.get("model") != self.model or out.get("done") is not True
                     or out.get("done_reason") != "stop"):
                 raise ValueError("Модель не совпала или генерация прервалась.")
-            result = parse_proposal(out["message"]["content"])
+            try:
+                result = parse_proposal(out["message"]["content"])
+            except json.JSONDecodeError as error:
+                raise IncompleteReply("Неполный JSON правки.") from error
             if (set(result) != set(fields)
                     or not all(isinstance(s, str) for s in result.values())):
                 raise ValueError("Проверьте поля ответа Ollama.")
@@ -95,6 +105,9 @@ class Ollama:
         keys = ["label","field","equals"] if card.get("operation") == "filter" else list(files)
         if card.get("operation") == "visual":
             keys = ["target", "effect", "value" if card["visual"]["effect"] in ("content", "move", "image") else "color"]
+            # Target, effect and literal value are fully specified by the confirmed
+            # selection. A large page can overflow the context and obscure them.
+            return self.generate(instruction(files, card), dict(card=card, moderator_comment=comment), keys)
         return self.generate(instruction(files, card), dict(card=card, files=files, moderator_comment=comment),
                              keys)
 

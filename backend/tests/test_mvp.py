@@ -246,6 +246,28 @@ class Flow(unittest.TestCase):
                 propose_with_retry(editor,{},{},"")
             self.assertEqual(editor.propose.call_count,1)
 
+    @patch("app.services.checked.time.sleep")
+    def test_bounded_recovery(self, sleep):
+        from unittest.mock import Mock
+        from agent.editors import IncompleteReply, Ollama
+        from app.services.checked import propose_with_retry
+        editor = Mock(attempt_limit=9)
+        for error, calls in [(IncompleteReply(), 2), (ConnectionResetError(), 3),
+                             (EditorHTTPError(403), 1), (ValueError(), 1)]:
+            editor.propose.reset_mock()
+            editor.propose.side_effect = error
+            with self.assertRaises(type(error)):
+                propose_with_retry(editor, {}, {}, "")
+            self.assertEqual(editor.propose.call_count, calls)
+        model = Ollama()
+        model.attempt_limit = 3
+        card = dict(operation="visual", visual=dict(effect="content", target="about.html/1"), after="Текст")
+        with patch.object(model, "generate", side_effect=[IncompleteReply(), {"value":"wrong"}]) as call:
+            result = propose_with_retry(model, card, {"about.html":"x"*200000}, "")
+            self.assertNotIn("files", call.call_args.args[1])
+            self.assertEqual(result, {"value":"wrong"})  # semantic validation stays downstream
+            self.assertEqual(call.call_count, 2)
+
     def test_visual_scope_and_review(self):
         card = self.create("Можно сделать кнопку заметнее?")
         p = self.path

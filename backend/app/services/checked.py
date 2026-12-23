@@ -6,7 +6,7 @@ import ssl
 import time
 
 from agent.cards import Blocked, corrected_description, expected_html, validate, forbidden
-from agent.editors import EditorHTTPError, instruction
+from agent.editors import EditorHTTPError, IncompleteReply, instruction
 from app.services.visual import visual_html, preset, verify_anchor
 from app.services.agent_bridge import sandbox, stage_changes
 from app.services.git_sandbox import SandboxError, site_contents, snapshot_hash
@@ -116,15 +116,22 @@ def editor_failure(error):
 
 
 def propose_with_retry(editor, card, files, comment):
-    limit = getattr(editor, "attempt_limit", 1)
+    limit = min(3, max(1, getattr(editor, "attempt_limit", 1)))
+    retried_json = False
     for attempt in range(limit):
         try:
             return editor.propose(card, files, comment)
-        except (TimeoutError, EditorHTTPError) as error:
-            transient = isinstance(error, TimeoutError) or error.status in (429, 500, 502, 503, 504)
-            if not transient or attempt + 1 >= limit:
+        except (TimeoutError, ConnectionResetError, http.client.IncompleteRead,
+                IncompleteReply, EditorHTTPError) as error:
+            if attempt + 1 >= limit:
                 raise
-            time.sleep(2 ** attempt)
+            if isinstance(error, EditorHTTPError) and error.status not in (429, 500, 502, 503, 504):
+                raise
+            if isinstance(error, IncompleteReply):
+                if retried_json:
+                    raise
+                retried_json = True
+        time.sleep(2 ** attempt)
 
 
 def full_proposal(editor, card, files, comment, expected, prompts=None):
