@@ -21,6 +21,26 @@ Copy-Item .env.example .env
 
 ---
 
+## Откат и возврат правки
+
+Маршруты ниже идут после `/api/tasks/{id}`. Для каждого действия сначала покажите человеку `diff` и `rollback_preview_url`. При `has_conflicts: true` подтверждение блокируется. После просмотра отправьте `{"stage_id": "...", "comment": "..."}` с идентификатором последнего предпросмотра. Комментарий необязателен.
+
+| Статус задачи | Действие | Предпросмотр (POST) | Подтверждение (POST) | Новый статус |
+| --- | --- | --- | --- | --- |
+| `accepted` | Откатить правку | `/rollback/preview` | `/rollback/confirm` | `rolled_back` |
+| `rolled_back` | Отменить откат | `/rollback/undo/preview` | `/rollback/undo/confirm` | `accepted` |
+
+Каждое подтверждение создаёт новый коммит в локальном Git. При восстановлении сервер применяет обратные изменения к коммиту отката. Поздние независимые изменения сохраняются. Если сайт изменился после предпросмотра, нужен новый предпросмотр. Исходный хеш остаётся в `attempts[].commit_hash`, а для следующего отката сервер использует новый `active_commit_hash`.
+
+- `GET /api/projects/open-city/journal` показывает цепочку «Принято → Откачено → Откат отменён». Поле `commit_hash` указывает на новый коммит, `reverted_commit` — на отменённый.
+- `GET /api/tasks/{id}/audit` возвращает журнал задачи с датами, автором, предпросмотрами и комментариями. События решений — `attempt_accepted`, `task_rolled_back`, `task_rollback_undone`.
+
+Из каталога `backend` запустите проверку HTTP API с временным сайтом и базой данных.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_rollback_api.py -v
+```
+
 ## Архитектура и разделение ролей (Бэкендер 1 / Бэкендер 2)
 
 - **Бэкендер 1 (`app/models.py`, `app/schemas.py`, `app/services/fsm.py`, `app/routers/*`, `app/main.py`)**:

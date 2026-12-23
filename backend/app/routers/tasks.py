@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -557,6 +558,7 @@ def accept_attempt(
     db: Session = Depends(get_db),
 ) -> TaskOut:
     req = payload or AttemptAcceptRequest()
+    db.execute(text("BEGIN IMMEDIATE"))
     task = _get_task_or_404(db, task_id)
     attempt = (
         db.query(Attempt)
@@ -575,6 +577,7 @@ def accept_attempt(
         commit_hash = apply_attempt(
             project_slug=task.project.slug,
             stage_id=attempt.staging_name,
+            task_id=task.id,
         )
     except SandboxError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
@@ -587,6 +590,8 @@ def accept_attempt(
 
     task.status = "accepted"
     task.active_commit_hash = commit_hash
+    task.rollback_commit_hash = ""
+    task.rollback_staging_name = ""
 
     log_audit(
         db,
@@ -654,45 +659,67 @@ def reject_attempt(
     return serialize_task(task)
 
 
+def _reversal_target(task: Task, undo: bool) -> str:
+    if undo:
+        if task.status != "rolled_back" or not task.rollback_commit_hash:
+            raise HTTPException(status_code=409, detail="Отменить можно только подтверждённый откат.")
+        return task.rollback_commit_hash
+    if task.status != "accepted" or not task.active_commit_hash:
+        raise HTTPException(status_code=409, detail="Откат доступен только для принятой правки.")
+    return task.active_commit_hash
+
+
+@router.post("/{task_id}/rollback/undo/preview", response_model=RollbackPreviewOut)
+def preview_undo_rollback(
+    task_id: int,
+    x_actor: str = Header(default="operator"),
+    db: Session = Depends(get_db),
+) -> RollbackPreviewOut:
+    return _preview_reversal(db, task_id, x_actor, undo=True)
+
+
 @router.post("/{task_id}/rollback/preview", response_model=RollbackPreviewOut)
 def preview_task_rollback(
     task_id: int,
     x_actor: str = Header(default="operator"),
     db: Session = Depends(get_db),
 ) -> RollbackPreviewOut:
+    return _preview_reversal(db, task_id, x_actor, undo=False)
+
+
+def _preview_reversal(db: Session, task_id: int, actor: str, *, undo: bool) -> RollbackPreviewOut:
+    db.execute(text("BEGIN IMMEDIATE"))
     task = _get_task_or_404(db, task_id)
-    if task.status != "accepted" or not task.active_commit_hash:
-        raise HTTPException(
-            status_code=409,
-            detail="Откат доступен только для принятых задач (status = accepted) с зафиксированным Git-коммитом",
-        )
+    target = _reversal_target(task, undo)
 
     entry_html = resolve_sandbox_page(task.page, task.files)
     try:
         preview = preview_rollback(
             project_slug=task.project.slug,
             task_id=task.id,
-            commit_hash=task.active_commit_hash,
+            commit_hash=target,
             page=entry_html,
+            undo=undo,
         )
     except SandboxError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
     task.rollback_staging_name = preview.stage_id
+    action = "отмены отката" if undo else "отката"
 
     log_audit(
         db,
-        event_type="rollback_previewed",
-        actor=x_actor,
+        event_type="rollback_undo_previewed" if undo else "rollback_previewed",
+        actor=actor,
         project_id=task.project_id,
         task_id=task.id,
         summary=(
-            f"Сформирован предпросмотр отката задачи #{task.id} "
+            f"Сформирован предпросмотр {action} задачи #{task.id} "
             f"(stage_id: {preview.stage_id}, конфликты: {'да' if preview.has_conflicts else 'нет'})"
         ),
         details={
             "stage_id": preview.stage_id,
-            "target_commit_hash": task.active_commit_hash,
+            "target_commit_hash": target,
             "can_rollback_cleanly": preview.can_rollback_cleanly,
             "has_conflicts": preview.has_conflicts,
             "conflict_files": preview.conflict_files,
@@ -705,7 +732,7 @@ def preview_task_rollback(
     return RollbackPreviewOut(
         task_id=task.id,
         stage_id=preview.stage_id,
-        target_commit_hash=task.active_commit_hash,
+        target_commit_hash=target,
         can_rollback_cleanly=preview.can_rollback_cleanly,
         has_conflicts=preview.has_conflicts,
         conflict_files=preview.conflict_files,
@@ -718,6 +745,18 @@ def preview_task_rollback(
     )
 
 
+@router.post("/{task_id}/rollback/undo/confirm", response_model=TaskOut)
+def confirm_undo_rollback(
+    task_id: int,
+    payload: RollbackConfirmRequest,
+    x_actor: str = Header(default="operator"),
+    db: Session = Depends(get_db),
+) -> TaskOut:
+    if not payload.stage_id:
+        raise HTTPException(status_code=400, detail="Укажите stage_id предпросмотра отмены отката.")
+    return _confirm_reversal(db, task_id, x_actor, payload, undo=True)
+
+
 @router.post("/{task_id}/rollback/confirm", response_model=TaskOut)
 def confirm_task_rollback(
     task_id: int,
@@ -725,42 +764,57 @@ def confirm_task_rollback(
     x_actor: str = Header(default="operator"),
     db: Session = Depends(get_db),
 ) -> TaskOut:
-    req = payload or RollbackConfirmRequest()
-    task = _get_task_or_404(db, task_id)
-    if task.status != "accepted" or not task.active_commit_hash:
-        raise HTTPException(
-            status_code=409,
-            detail="Откат доступен только для принятых задач (status = accepted)",
-        )
+    return _confirm_reversal(db, task_id, x_actor, payload or RollbackConfirmRequest(), undo=False)
 
+
+def _confirm_reversal(
+    db: Session, task_id: int, actor: str, req: RollbackConfirmRequest, *, undo: bool,
+) -> TaskOut:
+    db.execute(text("BEGIN IMMEDIATE"))
+    task = _get_task_or_404(db, task_id)
+    target = _reversal_target(task, undo)
     stage_id = (req.stage_id or task.rollback_staging_name or "").strip()
     if not stage_id:
         raise HTTPException(
             status_code=400,
-            detail="Сначала сформируйте предпросмотр отката через POST /api/tasks/{id}/rollback/preview",
+            detail="Сначала сформируйте предпросмотр.",
         )
+    if stage_id != task.rollback_staging_name:
+        raise HTTPException(status_code=409, detail="Нужен последний предпросмотр этой задачи.")
 
     try:
         revert_hash = confirm_rollback(
             project_slug=task.project.slug,
             stage_id=stage_id,
+            task_id=task.id,
+            target=target,
+            undo=undo,
         )
     except SandboxError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
-    task.status = "rolled_back"
-    task.rollback_commit_hash = revert_hash
+    task.rollback_staging_name = ""
+    if undo:
+        task.status = "accepted"
+        task.active_commit_hash = revert_hash
+        task.rollback_commit_hash = ""
+        label = "Откат отменён"
+    else:
+        task.status = "rolled_back"
+        task.rollback_commit_hash = revert_hash
+        label = "Откачено"
 
     log_audit(
         db,
-        event_type="task_rolled_back",
-        actor=x_actor,
+        event_type="task_rollback_undone" if undo else "task_rolled_back",
+        actor=actor,
         project_id=task.project_id,
         task_id=task.id,
-        summary=f"Принятая правка по задаче #{task.id} ОТМЕНЕНА человеком (Git revert {revert_hash[:7]})",
+        summary=f"{label} по задаче #{task.id}. Коммит {revert_hash[:7]} отменяет {target[:7]}.",
         details={
             "stage_id": stage_id,
-            "reverted_commit": task.active_commit_hash,
+            "reverted_commit": target,
+            "commit_hash": revert_hash,
             "revert_commit_hash": revert_hash,
             "comment": req.comment.strip(),
         },
