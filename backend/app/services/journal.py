@@ -26,7 +26,7 @@ def history(task, attempts):
     starts = {}
     messages = {
         "task_created": "Создан черновик.",
-        "task_clarified": "Агент-уточнитель обновил карточку.",
+        "task_clarified": "В карточке учтены ответы на вопросы.",
         "task_confirmed": "Модератор подтвердил карточку.",
         "task_unconfirmed": "Карточка возвращена на редактирование.",
         "rollback_previewed": "Открыт предпросмотр отката.",
@@ -45,7 +45,7 @@ def history(task, attempts):
             versions.append(dict(at=at, confirmed=kind == "scope", card={
                 key: card[key] for key in ("title", "page", "change", "expected_result", "files",
                                            "before", "after", "acceptance_checks", "answers", "questions")
-            } | {"operation": card.get("operation", "label")}))
+            } | {"scope_change":card.get("scope_change",False), "anchor":card.get("anchor"), "visual": card.get("visual"), "operation": card.get("operation", "label")}))
             text = f"Сохранена версия карточки №{len(versions)}."
         elif kind == "agent_run_started":
             number = data["attempt_number"]

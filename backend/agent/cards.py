@@ -6,6 +6,10 @@ class Blocked(ValueError):
     """Действие остановлено до изменения сайта."""
 
 
+PERCENT = r"(?:100\.00|(?:0|[1-9][0-9]?)\.[0-9]{2})"
+FREE_POSITION = re.compile(rf"Слева ({PERCENT})%, сверху ({PERCENT})%")
+
+
 def filled(value):
     return isinstance(value, str) and bool(value.strip())
 
@@ -32,6 +36,36 @@ def clarify(message):
     return questions
 
 
+def year_fields(old, new):
+    return dict(title="Обновление года в подвале", page="Все страницы",
+                    files=["index.html","lesson.html","signup.html","about.html"],
+                    operation="year", before=old, after=new,
+                    change=f"В подвале четырёх страниц заменить год {old} на {new}.",
+                    expected_result=f"Внизу каждой страницы указан {new} год.",
+                    acceptance_checks=["Год изменился в каждом из четырёх подвалов.",
+                                       "Остальной текст и разметка сохранены."])
+
+
+def filter_fields(caption):
+    return dict(title="Фильтр бесплатных занятий", page="Каталог", files=["index.html"],
+                    operation="filter", before="Все занятия", after=caption,
+                    change=f"Добавить переключатель «{caption}» над каталогом.",
+                    expected_result="При включении видны только занятия с нулевой ценой.",
+                    acceptance_checks=["Фильтр оставляет только занятия с ценой 0.",
+                                       "При снятии отметки снова видны все занятия.",
+                                       "Ссылки на карточки сохранены."])
+
+
+def typo_fields(lesson):
+    return dict(title=f"Исправление опечатки · {lesson}", page=f"Занятие «{lesson}»",
+                    files=["catalog.js"], operation="typo", lesson=lesson,
+                    before="програмирования", after="программирования",
+                    change="Исправить опечатку в описании занятия с учётом падежа.",
+                    expected_result="В описании слово «программирования» написано с двумя «м».",
+                    acceptance_checks=["Исправлено одно слово в описании выбранного занятия.",
+                                       "Все остальные данные сохранены."])
+
+
 def draft(message, source_id=""):
     if not filled(message):
         raise Blocked("Нужно исходное сообщение.")
@@ -50,30 +84,12 @@ def draft(message, source_id=""):
     free = re.search(r'фильтр\s+«(Бесплатно)».*?нулевой ценой', message, re.I)
     if year and not questions:
         old, new = year.groups()
-        card.update(title="Обновление года в подвале", page="Все страницы",
-                    files=["index.html","lesson.html","signup.html","about.html"],
-                    operation="year", before=old, after=new,
-                    change=f"В подвале четырёх страниц заменить год {old} на {new}.",
-                    expected_result=f"Внизу каждой страницы указан {new} год.",
-                    acceptance_checks=["Год изменился в каждом из четырёх подвалов.",
-                                       "Остальной текст и разметка сохранены."])
+        card.update(year_fields(old, new))
     elif free and "каталог" in message.casefold() and not questions:
-        card.update(title="Фильтр бесплатных занятий", page="Каталог", files=["index.html"],
-                    operation="filter", before="Все занятия", after=free[1],
-                    change=f"Добавить переключатель «{free[1]}» над каталогом.",
-                    expected_result="При включении видны только занятия с нулевой ценой.",
-                    acceptance_checks=["Фильтр оставляет только занятия с ценой 0.",
-                                       "При снятии отметки снова видны все занятия.",
-                                       "Ссылки на карточки сохранены."])
+        card.update(filter_fields(free[1]))
     elif typo and not questions:
         lesson = typo.group(1)
-        card.update(title=f"Исправление опечатки · {lesson}", page=f"Занятие «{lesson}»",
-                    files=["catalog.js"], operation="typo", lesson=lesson,
-                    before="програмирования", after="программирования",
-                    change="Исправить опечатку в описании занятия с учётом падежа.",
-                    expected_result="В описании слово «программирования» написано с двумя «м».",
-                    acceptance_checks=["Исправлено одно слово в описании выбранного занятия.",
-                                       "Все остальные данные сохранены."])
+        card.update(typo_fields(lesson))
     elif (match and "каталог" in message.casefold() and not questions
             and re.search(r"кноп|на всех карточк", message, re.I)):
         before, after = [part for part in match.groups() if part is not None]
@@ -88,14 +104,14 @@ def draft(message, source_id=""):
     return card
 
 
-def _norm_page(value):
+def normalize_page(value):
     cleaned = " ".join(str(value or "").strip().split()).casefold()
     if cleaned in ("каталог", "index.html", "site/index.html", "главная", "главная страница"):
         return "каталог"
     return cleaned
 
 
-def validate(card):
+def validate(card, *, reference=None):
     for key in ("source_message", "title", "page", "change", "expected_result"):
         if not filled(card.get(key)):
             raise Blocked(f"Не заполнено поле {key}.")
@@ -109,14 +125,33 @@ def validate(card):
         raise Blocked("Нужны ответы модератора.")
     if forbidden(card["source_message"]) or forbidden(card["change"]):
         raise Blocked("Операция запрещена. Создайте новый запрос.")
+    if card.get("operation") == "visual":
+        effect = (card.get("visual") or {}).get("effect")
+        if effect == "image":
+            if not filled(card.get("after")):
+                raise Blocked("Укажите картинку из проекта.")
+            return
+        if effect == "move":
+            if FREE_POSITION.fullmatch(card.get("after", "")):
+                return
+            if not re.fullmatch(r"(?:(?:Пункт [1-9] из [1-9])|(?:Строка [1-9] из [1-9], )?(?:[Сс]лева|[Пп]о центру|[Сс]права))", card.get("after", "")):
+                raise Blocked("Укажите новое положение элемента.")
+            return
+        if effect == "content":
+            if not filled(card.get("after")) or not re.fullmatch(r"[^<>\x00-\x1f]{1,400}", card["after"]):
+                raise Blocked("Введите обычный текст до 400 символов без разметки.")
+            return
+        if not effect or not re.fullmatch(r"#[a-fA-F0-9]{6}", card.get("after", "")):
+            raise Blocked("Выберите элемент и цвет.")
+        return
     if card.get("operation") in ("typo","year","filter"):
-        reference = draft(card["source_message"])
-        if _norm_page(card.get("page")) != _norm_page(reference.get("page")) or any(
+        reference = reference or draft(card["source_message"])
+        if normalize_page(card.get("page")) != normalize_page(reference.get("page")) or any(
             card.get(k) != reference.get(k) for k in ("operation", "files", "lesson", "before", "after")
         ):
             raise Blocked("Проверьте страницы и границы согласованной правки.")
         return
-    if _norm_page(card["page"]) != "каталог" or card.get("files") != ["index.html"]:
+    if normalize_page(card["page"]) != "каталог" or card.get("files") != ["index.html"]:
         raise Blocked("Доступна только кнопка в карточках каталога.")
     if card.get("operation", "label") not in ("label", "color"):
         raise Blocked("Недоступный вид правки.")

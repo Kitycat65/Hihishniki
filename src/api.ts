@@ -1,8 +1,14 @@
+export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'
+export type Visual = {target:string; revision:string; effect:Effect}
 export type Edit = {
-  title: string; page: string; before: string; after: string; operation: 'label'|'color'|'typo'|'filter'|'year'
+  scope_change?: boolean
+  visual?: Visual | null
+  anchor?: {target:string; revision:string; label:string} | null
+  title: string; page: string; before: string; after: string; operation: 'label'|'color'|'typo'|'filter'|'year'|'visual'
   change: string; expected_result: string; answers: Record<string, string>; acceptance_checks: string[]
 }
 export type Site = {
+  slug: string
   id: number
   name: string
   updated: number
@@ -34,6 +40,7 @@ export type Attempt = {
 }
 export type Card = Edit & {files:string[]; questions:string[]}
 export type Task = Item & Card & {
+  training:boolean; request_mode:'strict'|'free'; helper_reply:string
   source_message:string; source_message_id:string; forbidden:boolean; live_preview_url:string
   created_at:string; updated_at:string; decline_reason:string; lesson_id:number|null
   attempts:Attempt[]
@@ -45,10 +52,19 @@ export type Undo = {
   stage_id:string; rollback_preview_url:string|null; file_diffs:FileDiff[]; can_rollback_cleanly:boolean
 }
 
+export function pagePath(path:string){
+  return path.split('/').map(encodeURIComponent).join('/')
+}
+
+export function previewBase(url:string){
+  return url.split('/').slice(0,4).join('/')+'/'
+}
+
 export function previewUrl(prefix:string, url:string, task:Task, file='index.html') {
-  const entry = task.lesson_id ? 'lesson.html?id='+task.lesson_id :
+  const entry = task.visual ? pagePath(task.files[0])+(task.training && task.files[0]==='lesson.html'?'?id=1':'') :
+    task.lesson_id ? 'lesson.html?id='+task.lesson_id :
     task.operation==='year' ? file+(file==='lesson.html'?'?id=1':'') : ''
-  const page = entry ? url.slice(0,url.lastIndexOf('/')+1)+entry : url
+  const page = entry ? previewBase(url)+entry : url
   return prefix+page
 }
 
@@ -110,7 +126,17 @@ export async function uploadSite(file: File) {
   form.append('name', file.name.replace(/\.zip$/i, ''))
   form.append('slug', `site-${crypto.randomUUID()}`)
 
-  const response = await fetch('/api/projects/upload', {
+  return upload('upload',form)
+}
+
+export async function uploadAsset(id:number,file:File){
+  const form=new FormData()
+  form.append('file',file)
+  return upload(id+'/assets',form)
+}
+
+async function upload(path:string,form:FormData){
+  const response = await fetch('/api/projects/'+path, {
     method: 'POST',
     headers: {
       'X-MVP': sessionStorage.getItem('mvp') || ''
@@ -124,9 +150,9 @@ export async function uploadSite(file: File) {
     throw new Error(
       typeof data.detail === 'string'
         ? data.detail
-        : 'Не удалось загрузить сайт'
+        : 'Не удалось загрузить файл'
     )
   }
 
-  return data as { id: number; name: string }
+  return data
 }

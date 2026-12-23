@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 import re
+import secrets
 from typing import Any
 from urllib.parse import quote
 
@@ -269,12 +270,12 @@ def diff_commit_against_current(
     head_commit = get_head_commit(repo)
     try:
         full_commit = run_sandbox_git(repo, "rev-parse", "--verify", f"{commit_hash}^{{commit}}").stdout.decode("utf-8").strip()
-        diff_text = run_sandbox_git(repo, "diff", f"{full_commit}..HEAD").stdout.decode("utf-8", errors="replace")
-        names_raw = run_sandbox_git(repo, "diff", "--name-only", f"{full_commit}..HEAD").stdout.decode("utf-8", errors="replace")
+        diff_text = run_sandbox_git(repo, "-c", "core.quotePath=false", "diff", f"{full_commit}..HEAD").stdout.decode("utf-8", errors="replace")
+        names_raw = run_sandbox_git(repo, "diff", "--name-only", "-z", f"{full_commit}..HEAD").stdout.decode("utf-8", errors="replace")
     except SandboxError as exc:
         raise HTTPException(status_code=404, detail=f"Коммит {commit_hash} не найден в истории проекта.") from exc
 
-    changed_files = [line.strip() for line in names_raw.splitlines() if line.strip()]
+    changed_files = [name for name in names_raw.split("\0") if name]
     return {
         "project_slug": project.slug,
         "commit_hash": full_commit,
@@ -321,21 +322,12 @@ def upload_project_asset(
         raise HTTPException(status_code=413, detail="Размер изображения не должен превышать 4 МБ.")
 
     safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(orig_name).stem).strip("_") or "image"
-    rel_path = f"assets/{safe_stem[:60]}{ext}"
-
+    rel_path = f"assets/{safe_stem[:60]}-{secrets.token_hex(5)}{ext}"
     proj = resolve_project(db, project_key)
-    repo = Path(proj.repo_path)
-    target = repo / rel_path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(raw)
-
     try:
-        run_sandbox_git(repo, "add", "--", rel_path)
-        run_sandbox_git(repo, "commit", "-m", f"Upload asset {rel_path}")
+        head_commit = sandbox.add_asset(proj.slug, rel_path, raw)
     except SandboxError as exc:
-        raise HTTPException(status_code=500, detail=f"Не удалось сохранить изображение в Git: {exc}") from exc
-
-    head_commit = get_head_commit(repo)
+        raise HTTPException(status_code=exc.status, detail="Не удалось добавить изображение.") from exc
     log_audit(
         db,
         event_type="asset_uploaded",

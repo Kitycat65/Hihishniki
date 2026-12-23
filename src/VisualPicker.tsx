@@ -1,0 +1,423 @@
+import { useEffect, useRef, useState } from 'react'
+import { FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type } from 'lucide-react'
+import { api, pagePath, previewBase, uploadAsset, type Edit, type Effect, type Task } from './api'
+import { Window } from './Result'
+import { createPortal } from 'react-dom'
+
+const coordinates = /^Слева (\d{1,3}\.\d{2})%, сверху (\d{1,3}\.\d{2})%$/
+type Position = {slot:number; align:number; value:string}
+type Movement = Position & {menu:boolean; peers:string[]; choices:Position[]}
+type Target = {canInsert?:boolean; move?:Movement; id:string; selector:string; label:string; kind:string; group?:string; count?:number; text?:string; content?:string}
+type Page = {name:string; title:string; targets:Target[]; lessonId?:number}
+type Focus = 'label'|'filter'|'year'|'typo'
+type Mode = Focus|'image'|'style'|'content'|'move'
+type Values = Pick<Edit,'page'|'before'|'after'|'title'|'operation'|'change'|'expected_result'|'acceptance_checks'>
+type Options = {images:string[]; revision:string; pages:Page[]; focus?:Focus; suggestion?:Focus; values?:Values}
+type Catalog = Options & {movement?:string; tools:Record<Focus, {pages:Page[]; values:Values; error?:string}>}
+const modes = [
+  ['style','Оформление',Palette],['move','Перемещение',Move],['content','Текст страницы',Type],['image','Картинка',FileImage],
+  ['label','Подписи кнопок',CaseSensitive],
+  ['filter','Фильтр',ListFilter],['year','Год в подвале',CalendarDays],['typo','Опечатка',SpellCheck],
+] as const
+const hints = {
+  label:'Нажмите на любую кнопку занятия. Подпись изменится на всех карточках, ссылки сохранятся.',
+  filter:'Нажмите на список занятий. Примерка покажет переключатель над списком и бесплатные занятия.',
+  year:'Выберите подвал внизу страницы. Год изменится на всех четырёх страницах.',
+  typo:'Выберите описание занятия. Изменится только слово с опечаткой.',
+}
+type Props = {task:Task; prefix:string; form:Edit; close:()=>void; apply:(next:Edit)=>void}
+const effects = [
+  {id:'background', title:'Фон', icon:PaintBucket},
+  {id:'text', title:'Текст', icon:Type},
+  {id:'frame', title:'Рамка', icon:Square},
+] as const
+const colors = [
+  ['#C2410C','Оранжевый'],['#B91C1C','Красный'],['#BE185D','Малиновый'],
+  ['#6D28D9','Фиолетовый'],['#1D4ED8','Синий'],['#0369A1','Голубой'],
+  ['#0F766E','Бирюзовый'],['#15803D','Зелёный'],['#FBBF24','Жёлтый'],
+  ['#FFFFFF','Белый'],['#64748B','Серый'],['#111827','Графитовый'],
+]
+const labels = {image:'Картинка',move:'Перемещение',content:'Текст страницы',background:'Цвет фона',text:'Цвет текста',frame:'Рамка толщиной 3 пикселя'}
+
+export default function VisualPicker(props:Props) {
+  const [data,setData] = useState<Catalog>()
+  const [error,setError] = useState('')
+  const [uploading,setUploading] = useState(false)
+  const id = props.task.id
+  useEffect(()=>{
+    let active = true
+    api<Catalog>('tasks/'+id+'/elements?unified=true').then(res=>{
+      if(!active)return
+      if(res.tools)setData(res)
+      else setError('Запущена прежняя версия сервера. Сохраните черновик, остановите запуск в Терминале через Control + C и откройте его заново.')
+    })
+      .catch(e=>{if(active)setError(e.message)})
+    return ()=>{active=false}
+  },[id])
+  async function addPicture(file:File){
+    if(uploading)return
+    setUploading(true)
+    setError('')
+    try{
+      await uploadAsset(props.task.project_id,file)
+      setData(await api<Catalog>('tasks/'+id+'/elements?unified=true'))
+    }catch(error){if(error instanceof Error)setError(error.message)}
+    finally{setUploading(false)}
+  }
+  return createPortal(<Window title="Редактор сайта" close={props.close} busy={uploading} error={error}>
+    {data ? <Workbench {...props} data={data} addPicture={addPicture} uploading={uploading}/> : !error && <p className="pick-wait">Открываем сайт…</p>}
+  </Window>,document.body)
+}
+
+type Library = {addPicture:(file:File)=>void; uploading:boolean}
+function Workbench({data,...props}:Props & Library & {data:Catalog}){
+  const {form} = props
+  const initial:Mode = form.visual ? (form.visual.effect==='image'?'image':form.visual.effect==='move'?'move':form.visual.effect==='content'?'content':'style') :
+    form.anchor && (form.scope_change || data.suggestion) ? form.operation as Focus : data.suggestion || 'style'
+  const [mode,setMode]=useState<Mode>(initial)
+  const toolbar=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    toolbar.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({inline:'nearest',block:'nearest'})
+  },[mode])
+  const [carry,setCarry]=useState<{page:string; selector:string}>()
+  const focus=mode==='image' || mode==='content' || mode==='style' || mode==='move' ? undefined : mode
+  const tool=focus && data.tools[focus]
+  const options={images:data.images,revision:data.revision,suggestion:data.suggestion,focus,values:tool?.values,pages:tool?.pages || data.pages}
+  return <>
+    <div ref={toolbar} className="editor-tools" role="group" aria-label="Инструменты редактора">
+      {modes.filter(([key])=>props.task.training || ['style','move','content','image'].includes(key)).map(([key,title,Icon])=><button key={key} disabled={props.uploading} aria-pressed={mode===key}
+        onClick={()=>setMode(key)}><Icon size={16}/>{title}</button>)}
+    </div>
+    {mode==='move' && data.movement!=='free' ? <p className="pick-wait">Для перемещения нужен новый запуск сервера. Сохраните черновик, нажмите Control + C в Терминале и запустите кабинет заново.</p> : tool?.error ? <p className="pick-wait">{tool.error} Выберите другой инструмент.</p> :
+      <Picker key={mode+data.revision} {...props} mode={mode} options={options} carry={carry} remember={setCarry}/>}
+  </>
+}
+
+type Carry = {page:string;selector:string}
+function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPicture,uploading}:Props & Library & {
+  options:Options;mode:Mode;carry?:Carry;remember:(item:Carry)=>void
+}) {
+  const {revision,pages,focus,values,suggestion} = options
+  const picture=mode==='image'
+  const content=mode==='content'
+  const moving=mode==='move'
+  const saved = form.visual?.revision===revision ? form.visual : undefined
+  const selected = form.anchor?.revision===revision ? form.anchor : saved
+  const [page,setPage] = useState(()=>pages.find(p=>p.name===carry?.page) ||
+    pages.find(p=>p.targets.some(t=>t.id===selected?.target)) || pages[0])
+  const carried = page.targets.find(t=>t.selector===carry?.selector || (focus==='label' && carry?.selector.endsWith(' > a.button')))
+  const candidate = carried || page.targets.find(t=>t.id===selected?.target)
+  const initialTarget = moving && !candidate?.move ? undefined : candidate
+  const [id,setId] = useState(initialTarget?.id)
+  const [caption,setCaption] = useState(picture ? (saved?.effect==='image'?form.after:'') : content ?
+    (saved?.effect==='content' && saved.target===id ? form.after : initialTarget?.content || '') :
+    focus && focus===form.operation && (form.anchor || suggestion===focus) ? form.after : values?.after || '')
+  const [position,setPosition] = useState(moving && saved?.effect==='move' && saved.target===id ? form.after : '')
+  const [free,setFree] = useState(!position || coordinates.test(position))
+  const [effect,setEffect] = useState<Effect>(saved && saved.effect!=='image' && saved.effect!=='content' && saved.effect!=='move' ? saved.effect : 'background')
+  const [color,setColor] = useState(saved && saved.effect!=='image' && saved.effect!=='content' && saved.effect!=='move' ? form.after : '')
+  const [agreed,setAgreed] = useState(false)
+  const changedScope=focus ? focus!==suggestion || (focus==='year' && caption!==values?.after) : !!suggestion
+  const replacing=!!form.change && (form.operation!==(focus || 'visual') ||
+    (focus==='year' && caption!==form.after) || (form.visual && (picture!==(form.visual.effect==='image') || moving!==(form.visual.effect==='move') || content!==(form.visual.effect==='content'))))
+  const [lowContrast,setLowContrast] = useState(false)
+  const [original,setOriginal] = useState(false)
+  const [ready,setReady] = useState<string[]>()
+  const frame = useRef<HTMLIFrameElement>(null)
+  const target = page.targets.find(t=>t.id===id)
+  const group = target?.count ? target : page.targets.find(t=>t.selector===target?.group)
+  const single = useRef<string | undefined>(undefined)
+  const scroll = useRef(true)
+  const base = prefix+previewBase(task.live_preview_url)
+  const src = base+pagePath(page.name)+'?pick=1'+(task.training && page.name==='lesson.html'?'&id='+(page.lessonId || 1):'')
+  const available = !!target && ready?.includes(target.id)
+  const destination = free && moving && coordinates.test(position) && position!==target?.move?.value ?
+    {slot:0,align:0,value:position} : target?.move?.choices.find(c=>c.value===position)
+  const valid = picture ? !!target?.canInsert && options.images.includes(caption) : moving ? !!destination : content ? !!target?.content && !!caption.trim() && !/[<>]/.test(caption) && caption.trim()!==target.content.trim() :
+    focus==='year' ? /^[0-9]{4}$/.test(caption) && caption!==target?.text :
+    focus==='label' ? caption.trim()!==target?.text && !!caption.trim() :
+    focus ? !!caption : !!color || (task.training && !form.visual && !suggestion && !form.scope_change)
+  const marking = task.training && !picture && !moving && !focus && !content && !color && !form.visual && !suggestion && !form.scope_change
+  const name = colors.find(([hex])=>hex===color)?.[1] || 'Свой цвет'
+  const shade=name==='Свой цвет'?color:name.toLowerCase()
+  const description = effect==='frame'?'Рамка 3 пикселя, цвет — '+shade:labels[effect]+' — '+shade
+
+  useEffect(()=>{
+    function receive(e:MessageEvent) {
+      if(e.source!==frame.current?.contentWindow || e.origin!=='null' || e.data?.channel!=='visual')return
+      if(typeof e.data.lowContrast==='boolean'){setLowContrast(e.data.lowContrast);return}
+      if(e.data.cancel===true){close();return}
+      if(Array.isArray(e.data.ready)){
+        setReady(page.targets.filter(t=>e.data.ready.includes(t.id)).map(t=>t.id))
+        return
+      }
+      const item=page.targets.find(t=>t.id===e.data.id && (focus || !t.count))
+      if(!item || (moving && !item.move))return
+      if(moving){
+        if(typeof e.data.position==='string')setPosition(free && coordinates.test(e.data.position) ? e.data.position : item.move?.choices.find(c=>c.value===e.data.position)?.value || '')
+        else if(id!==item.id)setPosition('')
+      }
+      remember({page:page.name,selector:item.selector})
+      if(content && id!==item.id)setCaption(item.content || '')
+      single.current=item.id
+      scroll.current=false
+      setId(item.id)
+      setOriginal(false)
+      if(item.kind==='Изображение')setEffect('frame')
+      else if(!id)setEffect(item.kind==='Кнопка'?'background':'text')
+    }
+    window.addEventListener('message',receive)
+    return ()=>window.removeEventListener('message',receive)
+  },[page,close,id,focus,content,moving,free,remember])
+
+  useEffect(()=>{
+    if(!ready)return
+    frame.current?.contentWindow?.postMessage({channel:'visual',id,effect,
+      free,position,original,color:original || picture || content || moving?'':color,scroll:scroll.current,
+      preview:original ? null : picture && valid ?
+        {operation:'image',after:base+pagePath(caption)} : content && target?.content ?
+        {operation:'content',before:target.content,after:caption.trim()} :
+        focus ? {operation:focus,before:target?.text,after:caption.trim()} : null},'*')
+    scroll.current=false
+  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,picture,valid])
+
+  function changePage(next:Page) {
+    remember({page:next.name,selector:""})
+    setPage(next)
+    setId(undefined)
+    setReady(undefined)
+    setColor('')
+    setPosition('')
+    setOriginal(false)
+    single.current=undefined
+  }
+  function commit(){
+    if(!target || !available || !valid)return
+    if(replacing && !agreed)return
+    const answers={...form.answers}
+    if(form.visual || (form.anchor && !form.scope_change)){
+      const previous=form.visual?.target || form.anchor?.target
+      if(previous!==target.id || form.visual?.effect!==(picture?'image':moving?'move':content?'content':effect) || form.after!==(moving?position:picture?caption:content?caption.trim():color)){
+        for(const q of Object.keys(answers)){
+          if([form.before,form.anchor?.label,form.expected_result,form.page+'. '+form.change].includes(answers[q]) ||
+            (answers[q]===form.page && form.page!==page.title))delete answers[q]
+        }
+      }
+    }
+    if(focus && values){
+      const next:Edit={...form,answers,anchor:{revision,target:target.id,label:target.label},scope_change:changedScope,
+        visual:null,operation:focus,page:values.page,before:target.text!,after:caption.trim()}
+      if(form.operation!==focus || !form.change || form.before!==next.before || form.after!==next.after){
+        next.title=values.title
+        if(focus==='label'){
+          next.change='На всех карточках каталога заменить «'+next.before+'» на «'+next.after+'».'
+          next.expected_result='На каждой карточке кнопка «'+next.after+'».'
+          next.acceptance_checks=['На всех кнопках подпись «'+next.after+'».','Адреса ссылок сохранены.']
+        }else if(focus==='year'){
+          next.change='В подвале четырёх страниц заменить год '+next.before+' на '+next.after+'.'
+          next.expected_result='Внизу каждой страницы указан '+next.after+' год.'
+          next.acceptance_checks=['На всех страницах указан '+next.after+' год.','Остальной текст сохранён.']
+        }else{
+          next.change=values.change
+          next.expected_result=values.expected_result
+          next.acceptance_checks=values.acceptance_checks
+        }
+      }
+      apply(next)
+      return
+    }
+    const before=target.kind+' · '+target.label
+    if(moving && target.move && destination){
+      const scope=task.training && page.name==='lesson.html'?'Во всех занятиях':page.title
+      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:position,
+        visual:{revision,target:target.id,effect:'move'},title:'Переместить · '+target.label,
+        change:before+'. '+target.move.value+' → '+position+'.',expected_result:scope+'. '+before+'. '+position+'.',
+        acceptance_checks:['Новое место — '+position+'.','Текст и ссылки сохранены. Элементы не перекрывают друг друга.']})
+      return
+    }
+    if(picture){
+      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
+        visual:{revision,target:target.id,effect:'image'},title:'Добавить картинку · '+target.label,
+        change:'Разместить '+caption+' после «'+target.label+'».',expected_result:'Картинка видна сразу под выбранным элементом.',
+        acceptance_checks:['Изображение видно целиком.','Текст и ссылки сохранены.']})
+      return
+    }
+    if(content){
+      const after=caption.trim()
+      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after,
+        visual:{revision,target:target.id,effect:'content'},title:'Изменить текст · '+target.label,
+        change:before+'. Заменить текст на «'+after+'».',expected_result:'На странице виден текст «'+after+'».',
+        acceptance_checks:['Изменён только выбранный текст.','Ссылки и оформление сохранены.']})
+      return
+    }
+    if(!color){
+      apply({...form,answers,page:page.title,anchor:{revision,target:target.id,label:before}})
+      return
+    }
+    const change=before+'. '+description+'.'
+    const scope=task.training && page.name==='lesson.html'?'На всех страницах занятий':page.title
+    apply({...form,answers,scope_change:changedScope,anchor:null,visual:{revision,target:target.id,effect},operation:'visual',
+      page:page.title,before,after:color,title:labels[effect]+' · '+target.label,
+      change,expected_result:scope+'. '+description+'. '+(effect==='frame'?'Рамка видна по всему контуру.':'Текст легко читается.'),
+      acceptance_checks:[description+'.','Остальные элементы, текст и адреса ссылок сохранены.']})
+  }
+  return <div className="pick-layout">
+    <div className="pick-canvas">
+      <div className="pick-bar">
+        <label>Страница
+          <select aria-label="Страница сайта" value={page.name} onChange={e=>changePage(pages[e.target.selectedIndex])}>
+            {pages.map(p=><option key={p.name} value={p.name}>{p.title}</option>)}
+          </select>
+        </label>
+        <button disabled={!target || !valid || (!picture && !moving && !focus && !content && !color)} aria-pressed={original} onClick={()=>setOriginal(!original)}>
+          <Eye size={16}/>{original?'Вернуть примерку':'Показать оригинал'}
+        </button>
+      </div>
+      <iframe ref={frame} key={page.name} title="Выбор элемента" sandbox="allow-scripts" src={src}
+        onLoad={()=>frame.current?.contentWindow?.postMessage({channel:'visual',targets:page.targets,focus,moving},'*')}/>
+    </div>
+    <aside className="pick-panel">
+      <div className="pick-options">
+        {moving && <div className="pick-toggle move-switch">
+          {[true,false].map(flag=><button key={String(flag)} aria-pressed={flag===free} onClick={()=>{
+            if(flag!==free){setFree(flag);setOriginal(false);setPosition('')}
+          }}>{flag?'По странице':'Внутри блока'}</button>)}
+        </div>}
+        <h3><MousePointer2 size={17}/> {target?'Выбранный элемент':'Выберите элемент'}</h3>
+        {focus && <p>{hints[focus]}</p>}
+        {focus && ready?.length===1 && !target && <button className="pick-locate"
+          onClick={()=>{scroll.current=true;setId(ready[0]);remember({page:page.name,selector:page.targets[0].selector})}}>Выделить на странице</button>}
+        {picture && <div className="picture-upload">
+          <p>Картинка появится под заголовком или абзацем. Нажмите на текст на странице и выберите изображение.</p>
+          <label className="upload-site-button">
+            <FileImage size={16}/>{uploading?'Загружаем…':'Добавить изображение'}
+            <input type="file" hidden accept=".jpg,.jpeg,.png,.gif,.webp,.svg" disabled={uploading} onChange={event=>{
+              const file=event.target.files?.[0]
+              event.target.value=''
+              if(file)addPicture(file)
+            }}/>
+          </label>
+          <p>До 4 МБ. Файл сразу сохранится в библиотеке сайта. Страница изменится только после приёмки.</p>
+        </div>}
+        {content && !target && <p>Выберите заголовок, ссылку или абзац. {task.training && 'Для кнопок каталога используйте «Подписи кнопок».'}</p>}
+        {moving && !target && <div className="move-intro">
+          <Move size={26}/><strong>Перетащите элемент</strong>
+          <p>Зажмите мышью кнопку, текст или ссылку в пунктирной рамке. {free?'Отпустите в любой точке страницы. Для прокрутки подведите курсор к верхнему или нижнему краю.':'Отпустите на новом месте внутри блока.'}</p>
+          <p>{free?'Проверьте, чтобы элемент не перекрывал текст и кнопки.':'Можно также нажать на элемент и выбрать место здесь.'}</p>
+        </div>}
+        {moving && task.training && page.name==='lesson.html' && <p className="pick-warning">Общий шаблон. Изменение увидят во всех занятиях.</p>}
+        {!picture && !moving && !focus && !content && !target && <p>Нажмите на кнопку, заголовок, ссылку или текст прямо на странице. В этом режиме ссылки не открываются.</p>}
+        {(form.visual || form.anchor) && !selected && <p className="pick-warning">Сайт изменился. Укажите элемент заново.</p>}
+        {ready && (!ready.length || (target && !available)) && <p className="pick-warning">Не удалось найти элемент. Обновите страницу или выберите другой.</p>}
+        {target && <>
+          <div className="pick-name"><small>{target.kind}</small>{target.label}</div>
+          {picture ? target.canInsert ? options.images.length ? <>
+            <h3>Выберите картинку</h3>
+            <div className="photos">
+              {options.images.map(file=><button key={file} aria-pressed={file===caption}
+                onClick={()=>{setCaption(file);setOriginal(false)}}>
+                <img src={base+pagePath(file)} alt="" loading="lazy"/>{file.split('/').at(-1)}
+              </button>)}
+            </div>
+          </> : <p className="pick-warning">Добавьте первую картинку в библиотеку.</p> : <p className="pick-warning">Здесь нельзя вставить картинку. Выберите заголовок или абзац без вложенных элементов.</p> :
+          moving && target.move ? <MovePanel free={free} move={target.move} destination={destination} place={value=>{
+            setPosition(value)
+            setOriginal(false)
+          }}/> : content ? <div className="pick-details">
+            {target.content ? <>
+              <h3>Новый текст</h3>
+              <textarea rows={4} maxLength={400} aria-label="Новый текст" value={caption}
+                onChange={e=>{setCaption(e.target.value);setOriginal(false)}}/>
+              <p>До 400 символов, без HTML.</p></> :
+              <p>У элемента нет отдельного текста в HTML. {task.training && 'Для кнопок каталога выберите «Подписи кнопок», для описания занятия — «Опечатка».'}</p>}
+          </div> : focus ? <div className="pick-details">
+            <h3>Было</h3>
+            <p>{target.text}</p>
+            <h3>Станет</h3>
+            {focus==='year' ? <input aria-label="Новый год" value={caption} maxLength={4} inputMode="numeric"
+              onChange={e=>{setCaption(e.target.value);setOriginal(false)}}/> : focus==='label' ? <input aria-label="Подпись в примерке" value={caption}
+              maxLength={80} onChange={e=>{setCaption(e.target.value);setOriginal(false)}}/> : <p>{caption}</p>}
+            {focus==='filter' && <p>В примере фильтр включён. На сайте его можно будет выключить.</p>}
+            {focus==='label' && !valid && <p className="pick-warning">Укажите новую подпись.</p>}
+          </div> : <>
+          {group && ready?.includes(group.id) && <div className="pick-toggle">
+            <button aria-pressed={!target.count} onClick={()=>{
+              const first=page.targets.find(t=>t.group===group.selector)
+              scroll.current=true
+              setId(single.current || first?.id)
+            }}>Одна карточка</button>
+            <button aria-pressed={!!target.count} onClick={()=>setId(group.id)}>Все {group.count}</button>
+          </div>}
+          {task.training && page.name==='lesson.html' && <p className="pick-warning">Общий шаблон. Оформление изменится у всех занятий.</p>}
+          <h3>Что изменить</h3>
+          <div className="pick-effects">
+            {effects.map(({id:key,title,icon:Icon})=><button key={key} aria-pressed={key===effect}
+              disabled={target.kind==='Изображение' && key!=='frame'}
+              onClick={()=>{setEffect(key);setOriginal(false)}}><Icon size={18}/>{title}</button>)}
+          </div>
+          <h3>Цвет <small>{color && name}</small></h3>
+          <div className="pick-palette">
+            {colors.map(([hex,title])=><button key={hex} title={title} aria-label={title} aria-pressed={color===hex}
+              style={{backgroundColor:hex}} onClick={()=>{setColor(hex);setOriginal(false)}}>
+              {color===hex && <Check size={18}/>}</button>)}
+          </div>
+          {color && !original && lowContrast && <p role="status" className="pick-warning">
+            Текст может быть трудно прочитать. Попробуйте другой цвет.</p>}
+          <label className="pick-custom"><Pipette size={16}/>Свой цвет
+            <input aria-label="Свой цвет" type="color" value={color || '#ff9d24'}
+              onChange={e=>{setColor(e.target.value.toUpperCase());setOriginal(false)}}/>
+          </label>
+          </>}
+          {original && <p className="pick-warning">Показан оригинал. Верните примерку, чтобы перенести её в карточку.</p>}
+        </>}
+      </div>
+      <div className="pick-bottom">
+        {replacing ? <label className="pick-agree"><input type="checkbox" checked={agreed}
+          onChange={e=>setAgreed(e.target.checked)}/>Заменить текущую правку в карточке. Исходное сообщение сохранится.</label> :
+          target && marking ?
+          <p>Можно отметить элемент для уточнения или выбрать цвет для примерки.</p> :
+          <p>Примерка видна только здесь. {focus?'Перед запуском проверьте карточку.':'Проверьте ответы заказчика перед подтверждением.'}</p>}
+        <button className="task-submit" disabled={uploading || !valid || !available || original || (!!replacing && !agreed)} onClick={commit}>
+          {marking?'Отметить в карточке':'Перенести в карточку'} <ArrowRight/></button>
+      </div>
+    </aside>
+  </div>
+}
+
+function MovePanel({move,destination,place,free}:{free:boolean; move:Movement; destination?:Position; place:(value:string)=>void}){
+  const {slot,align}=destination || move
+  const offsets=coordinates.exec(destination?.value || move.value)
+  const count=move.peers.length
+  const Previous=move.menu?ArrowLeft:ArrowUp
+  const Next=move.menu?ArrowRight:ArrowDown
+  function select(index:number,side:number){
+    place(move.choices.find(c=>c.slot===index && c.align===side)?.value || '')
+  }
+  return <div className="move-panel">
+    <h3>Расположение</h3>
+    <div className="move-status" role="status">
+      <small>Было · {move.value}</small>
+      <strong>{destination ? destination.value : 'На исходном месте'}</strong>
+    </div>
+    {free && offsets && <div className="move-sliders">
+      {['По горизонтали','По вертикали'].map((label,i)=><label key={label}>{label}
+        <input type="range" min="0" max="100" step="0.01" value={offsets[i+1]} onChange={e=>{
+          const pair=offsets.slice(1)
+          pair[i]=Number(e.target.value).toFixed(2)
+          place('Слева '+pair[0]+'%, сверху '+pair[1]+'%')
+        }}/>
+      </label>)}
+    </div>}
+    {!free && !move.menu && <div className="pick-effects">
+      {([[AlignLeft,'Слева'],[AlignCenter,'По центру'],[AlignRight,'Справа']] as const).map(([Icon,name],i)=>
+        <button key={name} onClick={()=>select(slot,i)} aria-pressed={align===i}><Icon size={17}/>{name}</button>)}
+    </div>}
+    {!free && count>1 && <div className="pick-toggle">
+      <button disabled={!slot} onClick={()=>select(slot-1,align)}><Previous size={16}/>{move.menu?'Левее':'Выше'}</button>
+      <button disabled={slot===count-1} onClick={()=>select(slot+1,align)}><Next size={16}/>{move.menu?'Правее':'Ниже'}</button>
+    </div>}
+    <button className="move-reset" disabled={!destination} onClick={()=>place('')}><RotateCcw size={15}/>Вернуть на место</button>
+    <p>{free?'Тяните элемент по всей странице. Проверьте, что при другой ширине окна он не закрывает текст или кнопки.':move.menu?'Перетащите ссылку на место другого пункта меню.':count===1?'Перетащите элемент влево, в центр или вправо в пределах строки.':'Двигайте элемент вверх или вниз между строками, влево или вправо для выравнивания.'}</p>
+    <p>Esc отменяет перетаскивание.</p>
+  </div>
+}

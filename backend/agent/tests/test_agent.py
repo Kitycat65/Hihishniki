@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from agent import Agent, Blocked, SITE
-from agent.editors import Qwen, TestEditor
+from agent.editors import Qwen, TestEditor, parse_proposal
 
 
 MESSAGE = "В каталоге замените текст кнопки «Старт» на «Подробнее»."
@@ -186,6 +186,18 @@ class Workflow(unittest.TestCase):
 
 
 class Transport(unittest.TestCase):
+    def test_one_complete_json_object_only(self):
+        body = '{"value":"текст с ``` внутри"}'
+        for content in [body, f"```json\n{body}\n```", f"\n```\r\n{body}\r\n``` ",
+                        f"<think>...</think>\n```JSON\n{body}\n```"]:
+            self.assertEqual(parse_proposal(content), json.loads(body))
+        fenced = f"```json\n{body}\n```"
+        for bad in [None, "[]", "null", fenced[:-1], fenced + fenced, "Ответ " + fenced,
+                    fenced + " ещё текст", f"```js\n{body}\n```", f"```json\n{body}{body}\n```",
+                    '```json\n{"target":"a","target":"b"}\n```']:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_proposal(bad)
+
     @patch("agent.editors.ssl.SSLContext")
     @patch("agent.editors.http.client.HTTPSConnection")
     def test_qwen_format(self, connection, ssl):

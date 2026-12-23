@@ -1,4 +1,5 @@
 """Integration with isolated SQLite and Git. No network model or user data."""
+import json
 import os
 import tempfile
 import unittest
@@ -6,7 +7,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from agent.editors import TestEditor
+from agent.editors import EditorHTTPError, Qwen, TestEditor
 
 class Flow(unittest.TestCase):
     @classmethod
@@ -45,6 +46,427 @@ class Flow(unittest.TestCase):
         self.path='/'+str(task['id'])
         fields=('title','page','change','expected_result','acceptance_checks','answers','before','after','operation')
         return {key:task[key] for key in fields}
+
+    def test_import_image_clarification_and_restore(self):
+        import io, zipfile
+        archive = io.BytesIO()
+        page = "pages/обзор сайта.html"
+        html = '<!doctype html><html><head></head><body><h1>Парк</h1><p>Текст</p></body></html>'
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr(page, html)
+            z.writestr("styles.css", "h1{color:navy}")
+        result=self.client.post('/api/projects/upload',data={'slug':'parks','name':'Парки'},
+                                files={'file':('parks.zip',archive.getvalue(),'application/zip')})
+        self.assertEqual(result.status_code,201,result.text[:200])
+        site=result.json()
+        base='/api/projects/'+str(site['id'])
+        home=self.client.get('/api/home?project_id='+str(site['id'])).json()
+        self.assertEqual((home['tasks'],home['messages']),([],[]))
+        imported=self.send('',{'text':'В каталоге на всех карточках вместо «Далее» напишите «Перейти».',
+                               'project_id':site['id']})
+        self.assertEqual((imported['before'],imported['after'],imported['files']),('','',[]))
+        source='Хочу, чтобы было классно'
+        t=self.send('',{'text':source,'request_mode':'free','project_id':site['id']})
+        self.assertFalse(t['training'])
+        self.assertEqual(len(t['questions']),3)
+        p='/'+str(t['id'])
+        self.send(p+'/run',code=409)
+        self.send(p+'/clarify',dict(message=page,source_message='Изменить источник'),422)
+        first=self.send(p+'/clarify',dict(message=page))
+        self.assertEqual(len(first['questions']),2)
+        rest=self.send(p+'/clarify',dict(answers=dict(zip(first['questions'],['Заголовок','Картинка под заголовком']))))
+        self.assertFalse(rest['needs_clarification'])
+        t=rest['task']
+        self.assertEqual(t['source_message'],source)
+        self.assertEqual(t['expected_result'],'Картинка под заголовком')
+        self.assertEqual(t['page'],page)
+        self.assertEqual(t['files'],[])
+        self.assertEqual(t['answers'][t['questions'][0]],page)
+        self.assertNotIn(t['id'],[x['id'] for x in self.client.get('/api/home').json()['tasks']])
+        url='/api/tasks'+p+'/elements?unified=true'
+        old=self.client.get(url).json()
+        self.assertEqual(old['tools'],{})
+        image=b'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><circle r="50"/></svg>'
+        result=self.client.post(base+'/assets',files={'file':('leaf.svg',image,'image/svg+xml')})
+        self.assertEqual(result.status_code,201,result.text[:180])
+        asset=result.json()
+        self.assertEqual(self.client.get(asset['preview_url']).content,image)
+        preview=home['preview']+t['live_preview_url']
+        self.assertEqual(self.client.get(preview).text,html)
+        options=self.client.get(url).json()
+        self.assertEqual(options['images'],[asset['path']])
+        item=options['pages'][0]['targets'][0]
+        self.assertTrue(item['canInsert'])
+        card=dict(title='Картинка парка',page=page,before='Заголовок · Парк',after=asset['path'],
+                  operation='visual',change='Вставить картинку',answers=t['answers'],
+                  expected_result='Под заголовком фотография',acceptance_checks=['Заголовок сохранён'])
+        choice=dict(revision=old['revision'],target=item['id'],effect='image')
+        self.send(p+'/confirm',dict(card,visual=choice),422)
+        choice['revision']=options['revision']
+        card.update(visual=choice)
+        self.send(p+'/confirm',dict(card,after='assets/other.svg'),422)
+        confirmed=self.send(p+'/confirm',card)
+        self.assertEqual(confirmed['files'],[page])
+        self.send(p+'/clarify',dict(message='Опять'),409)
+        task=self.send(p+'/run')
+        trial=task['attempts'][0]
+        q=p+'/'+str(trial['id'])
+        self.assertEqual(self.client.get(preview).text,html)
+        self.send(q+'/accept',dict(token='not-reviewed'),409)
+        token=self.send(q+'/review')['token']
+        self.send(q+'/accept',dict(token=token))
+        after=self.client.get(preview).text
+        self.assertIn('</h1><img src="../'+asset['path']+'"',after)
+        self.assertEqual(self.client.get(base+'/stats').json()['accepted'],1)
+        entry=self.client.get(base+'/journal').json()[-1]
+        self.assertTrue(entry['is_current'])
+        self.assertEqual(entry['task_numeric_id'],t['id'])
+        undo=self.send(p+'/rollback/preview')
+        self.send(p+'/rollback/confirm',{'stage_id':undo['stage_id']})
+        self.assertEqual(self.client.get(preview).text,html)
+        diff=self.client.get(entry['links']['diff_vs_current_url']).json()
+        self.assertEqual(diff['changed_files'],[page])
+        self.assertFalse(diff['is_identical'])
+        back=self.send(p+'/rollback/undo/preview')
+        self.assertTrue(back['can_rollback_cleanly'])
+        self.assertEqual(self.client.get(preview).text,html)
+        self.send(p+'/rollback/undo/confirm',{'stage_id':undo['stage_id']},409)
+        t=self.send(p+'/rollback/undo/confirm',{'stage_id':back['stage_id']})
+        self.assertEqual(t['status'],'accepted')
+        self.assertEqual(self.client.get(preview).text,after)
+        self.assertTrue(self.client.get(entry['links']['diff_vs_current_url']).json()['is_identical'])
+
+    def test_transient_retries(self):
+        from app.services.checked import propose_with_retry
+        from unittest.mock import Mock
+        editor=Mock(attempt_limit=3)
+        with patch("app.services.checked.time.sleep"):
+            editor.propose.side_effect=[TimeoutError(),EditorHTTPError(503),{"ok":"yes"}]
+            self.assertEqual(propose_with_retry(editor,{},{},""),{"ok":"yes"})
+            self.assertEqual(editor.propose.call_count,3)
+            editor.propose.reset_mock()
+            editor.propose.side_effect=EditorHTTPError(401)
+            with self.assertRaises(EditorHTTPError):
+                propose_with_retry(editor,{},{},"")
+            self.assertEqual(editor.propose.call_count,1)
+
+    def test_visual_scope_and_review(self):
+        card = self.create("Можно сделать кнопку заметнее?")
+        p = self.path
+        options = self.client.get('/api/tasks'+p+'/elements').json()
+        page = options['pages'][0]
+        target = next(t for t in page['targets'] if t['kind']=='Кнопка' and 'group' in t)
+        choice = dict(target=target['id'], revision=options['revision'], effect='background')
+        card.update(visual=choice, operation='visual', title='Выделить одну кнопку', page=page['title'],
+                    before=target['kind']+' · '+target['label'], after='#ac1221', change='Изменить фон',
+                    expected_result='Красная кнопка', acceptance_checks=['Остальные кнопки прежние'])
+        saved = self.send(p+'/save', card)
+        self.assertEqual(saved['visual'], choice)
+        self.assertEqual(saved['versions'][0]['card']['visual'], choice)
+        self.send(p+'/confirm', card, 409)
+        self.send(p+'/run', code=409)
+        card['answers'] = dict(zip(saved['questions'], [page['title'],target['label'],'Красный фон']))
+        for wrong in [{'target':'../../secret'}, {'revision':'0'*64}, {'target':'index.html/1'}]:
+            self.send(p+'/confirm', {**card, 'visual':choice | wrong}, 422)
+        self.send(p+'/confirm', {**card, 'after':'#fff;display:none'}, 422)
+        self.send(p+'/confirm', {**card, 'visual':choice | {'selector':'body'}}, 422)
+        t = self.send(p+'/confirm', card)
+        self.assertEqual(t['files'], ['index.html'])
+        url = self.client.get('/api/home').json()['preview'] + t['live_preview_url']
+        initial = self.client.get(url).content
+        self.assertNotIn(b'data-pick', initial)
+        self.assertIn(b'data-pick', self.client.get(url+'?pick=1').content)
+        with patch.object(self.editor,'propose',return_value=dict(target='body',effect='background',color=card['after'])):
+            self.send(p+'/run',code=422)
+        with patch.object(self.editor,'propose',wraps=self.editor.propose) as propose:
+            t = self.send(p+'/run')
+            self.assertEqual(list(propose.call_args.args[1]), ['index.html'])
+        a = t['attempts'][-1]
+        q = p+'/'+str(a['id'])
+        self.assertEqual(self.client.get(url).content,initial)
+        self.send(q+'/accept',{'token':'bad'},409)
+        self.send(q+'/accept',{'token':self.send(q+'/review')['token']})
+        result = self.client.get(url).text
+        self.assertIn(target['selector'],result)
+        self.assertIn('background-color: #ac1221',result)
+        self.assertNotIn('data-pick',result)
+        self.send(p+'/restore',{'stage_id':self.send(p+'/undo')['stage_id']})
+        self.assertEqual(self.client.get(url).content,initial)
+
+    def test_visual_static_markup(self):
+        from app.services.visual import targets, visual_html
+        from app.services.git_sandbox import snapshot_hash
+        from agent.cards import Blocked
+        html = ('<html><head></head><body><main><h1>Новости</h1>'
+                '<p>Текст</p><p>Текст</p><img alt="Парк" src="park.png"></main></body></html>')
+        files = {'about.html':html}
+        elements = targets(files, 'about.html')
+        self.assertEqual([x['kind'] for x in elements], ['Заголовок','Текст','Текст','Изображение'])
+        self.assertNotEqual(elements[1]['selector'],elements[2]['selector'])
+        image = elements[-1]
+        card = dict(page='О центре',files=['about.html'],before='Изображение · Парк',after='#B91C1C',
+                    visual=dict(target=image['id'],revision=snapshot_hash(files),effect='frame'))
+        output = visual_html(card,files)['about.html']
+        self.assertIn('img:nth-of-type(1)',output)
+        self.assertIn('box-shadow: 0 0 0 3px #B91C1C',output)
+        self.assertTrue(output.endswith(html[html.index('</head>'):]))
+        with self.assertRaises(Blocked):
+            visual_html(card, {'about.html':html.replace('Парк','Мост')})
+        card['visual']['effect']='text'
+        with self.assertRaises(Blocked):
+            visual_html(card, files)
+
+    def test_focus_is_optional_and_bound_to_task(self):
+        from agent.examples import EXAMPLES
+        for example,kind,paths in [(0,'label',['index.html']), (3,'filter',['index.html']),
+                                    (5,'year',['index.html','lesson.html','signup.html','about.html']),
+                                    (7,'typo',['catalog.js'])]:
+            card = self.create(EXAMPLES[example])
+            p = self.path
+            options = self.client.get('/api/tasks'+p+'/elements').json()
+            self.assertEqual(options['focus'],kind)
+            target = options['pages'][-1]['targets'][0]
+            anchor = dict(revision=options['revision'],target=target['id'],label=target['label'])
+            for bad in [dict(target="index.html/0"),dict(label='Подмена'),dict(revision='0'*64)]:
+                self.send(p+'/confirm',dict(card,anchor=anchor|bad),422)
+            saved = self.send(p+'/save',dict(card,anchor=anchor))
+            self.assertEqual(saved['anchor'],anchor)
+            self.assertEqual(set(saved['files']),set(paths))
+            self.send(p+'/run',code=409)
+            confirmed = self.send(p+'/confirm',dict(card,anchor=anchor))
+            self.assertEqual(confirmed['operation'],kind)
+            self.assertEqual(confirmed['versions'][-1]['card']['anchor'],anchor)
+            self.assertEqual(self.client.get('/api/tasks'+p+'/elements').status_code,409)
+        self.create(EXAMPLES[6])
+        self.assertEqual(self.client.get('/api/tasks'+self.path+'/elements').status_code,409)
+
+    def test_only_marked_no_generation(self):
+        card = self.create("Пожалуйста, сделайте кнопку заметнее")
+        p = self.path
+        opts = self.client.get('/api/tasks'+p+'/elements').json()
+        page = opts['pages'][0]
+        target = next(t for t in page['targets'] if t['kind']=='Кнопка')
+        card.update(anchor=dict(target=target['id'],revision=opts['revision'],
+                                label='Кнопка · '+target['label']),page=page['title'])
+        saved = self.send(p+'/save',card)
+        self.assertEqual(saved['answers'],{})
+        card.update(answers={q:'Уточнено' for q in saved['questions']}, title='Кнопка',
+                    change='Сменить подпись',before='Далее',after='Открыть',
+                    acceptance_checks=['Проверить подпись'],expected_result='Новая подпись')
+        self.send(p+'/confirm',card,422)
+        self.send(p+'/run',code=409)
+        self.send(p+'/confirm',dict(card,anchor=None))
+
+    def test_unified_tools_independent_of_example(self):
+        from agent.examples import EXAMPLES
+        for index, message in enumerate(EXAMPLES):
+            self.create(message)
+            res = self.client.get('/api/tasks'+self.path+'/elements?unified=true')
+            if index == 6:
+                self.assertEqual(res.status_code,409)
+                continue
+            self.assertEqual(res.status_code,200)
+            menu=res.json()
+            self.assertEqual(len(menu['pages']),4)
+            self.assertEqual(set(menu['tools']),{'label','year','filter','typo'})
+            self.assertTrue(all('pages' in tool for tool in menu['tools'].values()))
+            self.assertTrue(any(t.get('content') for t in menu['pages'][0]['targets']))
+
+    def test_unified_change_scope_and_review(self):
+        from agent.examples import EXAMPLES
+        for tool in ['filter','year','typo','label']:
+            message = EXAMPLES[1]
+            card = self.create(message)
+            p=self.path
+            opts=self.client.get('/api/tasks'+p+'/elements?unified=true').json()
+            preset=opts['tools'][tool]
+            target=preset['pages'][0]['targets'][0]
+            reference=preset['values']
+            for field in card.keys() & reference.keys():
+                card[field]=reference[field]
+            if tool=='label':
+                card.update(after='Посмотреть',change='Изменить подпись',expected_result='Посмотреть',
+                            acceptance_checks=['Новая подпись на всех кнопках'])
+            if tool=='year':
+                card.update(after='2031',change='Изменить год',expected_result='2031',
+                            acceptance_checks=['Новый год в подвале'])
+            card.update(scope_change=True,anchor=dict(revision=opts['revision'],target=target['id'],
+                                                     label=target['label']))
+            saved=self.send(p+'/save',card)
+            self.assertEqual(saved['source_message'],message)
+            self.assertEqual(saved['answers'],{})
+            self.send(p+'/confirm',card,409)
+            self.send(p+'/run',code=409)
+            card['answers']={q:'Подтверждено для проверки' for q in saved['questions']}
+            self.send(p+'/confirm',dict(card,anchor=None),409)
+            if tool=='filter':
+                self.send(p+'/confirm',dict(card,after='<script>'),422)
+            self.send(p+'/confirm',card)
+            result=self.send(p+'/run')
+            self.assertEqual(result['status'],'review')
+            self.assertEqual(set(result['attempts'][0]['changed_files']),set(reference['files']))
+            self.assertTrue(result['versions'][-1]['card']['scope_change'])
+
+    def test_content_only_replaces_selected_literal(self):
+        from agent.examples import EXAMPLES
+        card=self.create(EXAMPLES[3])
+        p=self.path
+        opts=self.client.get('/api/tasks'+p+'/elements?unified=true').json()
+        page=next(x for x in opts['pages'] if x['name']=='about.html')
+        target=next(t for t in page['targets'] if t['kind']=='Ячейка' and t['content']=='12:00–18:00')
+        card.update(visual=dict(target=target['id'],revision=opts['revision'],effect='content'),
+                    before=target['kind']+' · '+target['label'],after='С 12 до 17 & 18',operation='visual',
+                    page=page['title'],title='Обновить время',change='Изменить только субботу',
+                    expected_result='Новое время работы',acceptance_checks=['Проверить субботу'])
+        self.send(p+'/confirm',card,409)
+        card['scope_change']=True
+        self.send(p+'/confirm',dict(card,after='<i>Другое</i>'),422)
+        self.send(p+'/confirm',card)
+        t=self.send(p+'/run')
+        f,=t['attempts'][0]['file_diffs']
+        self.assertEqual(f['path'],'about.html')
+        self.assertEqual(f['after'],f['before'].replace('12:00–18:00','С 12 до 17 &amp; 18',1))
+
+    def test_friendly_names_preserve_new_text(self):
+        for name in ('каталог','Каталог',' КАТАЛОГ ', 'кАтАлОг'):
+            card = self.create()
+            card.update(page=name, before=' ДАЛЕЕ ', after='пЕрейти')
+            self.send(self.path+'/confirm', dict(card,page="Запись"), 422)
+            task = self.send(self.path+'/confirm', card)
+            self.assertEqual((task['page'],task['before'],task['after']),('Каталог','Далее','пЕрейти'))
+
+    def test_free_placement(self):
+        card = self.create()
+        p = self.path
+        opts = self.client.get('/api/tasks'+p+'/elements?unified=true').json()
+        price = next(t for t in opts['pages'][0]['targets'] if t.get('move',{}).get('key')=='card-2'
+                     and t['selector'].endswith(' > .price'))
+        card.update(visual=dict(target=price['id'], revision=opts['revision'], effect='move'),
+                    operation='visual', scope_change=True, page="  кАТАЛОГ ",
+                    before='Текст · '+price['label'], after='Слева 73.24%, сверху 12.59%',
+                    change='Переместить стоимость', expected_result='Стоимость сверху')
+        for wrong in ('100.01','-0.01','0;left:2','nan','001.00'):
+            self.send(p+'/save',dict(card,after=card['after'].replace("73.24",wrong)),422)
+        self.send(p+'/confirm',card)
+        diff, = self.send(p+'/run')['attempts'][0]['file_diffs']
+        self.assertIn('left:73.24%; top:12.59%', diff['after'])
+        self.assertIn(price['selector']+' { position:absolute', diff['after'])
+        self.assertEqual(diff['before'].split('</head>')[1],diff['after'].split('</head>')[1])
+
+    def test_move_rejects_unknown_places_and_model_changes(self):
+        card = self.create()
+        p = self.path
+        opts = self.client.get('/api/tasks'+p+'/elements?unified=true').json()
+        page = opts['pages'][0]
+        button = next(t for t in page['targets'] if t['kind']=='Кнопка' and 'group' in t)
+        choice = dict(target=button['id'], revision=opts['revision'], effect='move')
+        card.update(visual=choice, operation='visual', scope_change=True, page=page['title'],
+                    before='Кнопка · '+button['label'], after='Строка 1 из 4, справа',
+                    change='Переместить кнопку вверх', expected_result='Кнопка справа вверху')
+        self.send(p+'/save',card)
+        for value in (button['move']['value'], 'Строка 5 из 4, справа', 'Пункт 1 из 3',
+                      'Строка 1 из 4, справа;display:none'):
+            self.send(p+'/save', dict(card,after=value),422)
+            self.send(p+'/confirm', dict(card,after=value),422)
+        self.send(p+'/confirm',dict(card,visual=choice | {'revision':'0'*64}),422)
+        group = next(t for t in page['targets'] if t.get('count') and t['kind']=='Кнопка')
+        self.send(p+'/confirm',dict(card,visual=choice | {'target':group['id']},
+                                    before='Кнопка · '+group['label']),422)
+        self.send(p+'/confirm',card)
+        for extra in (dict(value='Строка 2 из 4, справа'), dict(css='display:none')):
+            proposal = dict(target=button['id'], effect='move', value=card['after']) | extra
+            with patch.object(self.editor,'propose',return_value=proposal):
+                self.send(p+'/run',code=422)
+        attempt = self.send(p+'/run')['attempts'][-1]
+        diff, = attempt['file_diffs']
+        self.assertEqual(diff['path'],'index.html')
+        self.assertEqual(diff['before'].split('</head>')[1],diff['after'].split('</head>')[1])
+        self.assertIn('data-layout="card-1"',diff['after'])
+        self.assertNotIn('data-layout="card-2"',diff['after'])
+
+    @patch("agent.editors.ssl.SSLContext")
+    @patch("agent.editors.http.client.HTTPSConnection")
+    def test_fenced_price_move_and_retry(self, connection, ssl):
+        card = self.create()
+        p = self.path
+        opts = self.client.get('/api/tasks'+p+'/elements?unified=true').json()
+        page = opts['pages'][0]
+        price = next(t for t in page['targets'] if t.get('move',{}).get('key')=='card-2'
+                     and t['selector'].endswith(' > .price'))
+        card.update(visual=dict(target=price['id'], revision=opts['revision'], effect='move'),
+                    operation='visual', scope_change=True, page=page['title'],
+                    before='Текст · '+price['label'], after='Строка 3 из 4, по центру',
+                    change='Переместить стоимость', expected_result='Стоимость по центру')
+        self.send(p+'/confirm', card)
+        proposal = dict(target=price['id'], effect='move', value=card['after'])
+        editor = Qwen("https://example.org/v1", "ca.crt", "test-key")
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+
+        def reply(data, reason="stop"):
+            text = "```json\n" + json.dumps(data, ensure_ascii=False, indent=2) + "\n```"
+            response.read.return_value = json.dumps({
+                'choices':[dict(message=dict(content=text),finish_reason=reason)]}).encode()
+
+        with patch.object(self.editor, 'propose', side_effect=editor.propose):
+            reply(proposal, "length")
+            failure = self.send(p+'/run', code=502)
+            self.assertIn("разобрать ответ", failure['detail'])
+            self.assertNotIn("песочниц", failure['detail'])
+            reply(dict(proposal, value='Строка 3 из 4, справа'))
+            self.send(p+'/run', code=422)
+            reply(proposal)
+            task = self.send(p+'/run')
+        self.assertEqual(task['status'], 'review')
+        self.assertEqual([a['decision'] for a in task['attempts']], ['blocked','blocked','pending'])
+        diff, = task['attempts'][-1]['file_diffs']
+        self.assertIn(price['selector']+' { display:block;', diff['after'])
+        self.assertIn('text-align:center', diff['after'])
+        self.assertNotIn('data-layout="card-1"', diff['after'])
+        self.assertEqual(diff['before'].split('</head>')[1],diff['after'].split('</head>')[1])
+        self.assertIn('agent_run_failed', [e['kind'] for e in task['journal']])
+
+    def test_editor_failures_are_distinct_and_private(self):
+        card = self.create()
+        self.send(self.path+'/confirm', card)
+        for error, hint in [(EditorHTTPError(401),'доступ'),(EditorHTTPError(429),'ограничил'),
+                            (EditorHTTPError(503),'503'),(TimeoutError('PRIVATE'),'вовремя'),
+                            (ConnectionError('PRIVATE'),'связаться'), (ValueError('PRIVATE'),'разобрать')]:
+            with patch.object(self.editor, 'propose', side_effect=error):
+                message = self.send(self.path+'/run',code=502)['detail']
+            self.assertIn(hint, message)
+            self.assertNotIn('песочниц', message)
+        task = self.client.get('/api/tasks'+self.path).json()
+        self.assertEqual(task['status'], 'confirmed')
+        self.assertNotIn('PRIVATE', str(task))
+        self.assertNotIn('sandbox_violation', [e['kind'] for e in task['journal']])
+
+    def test_move_preserves_previous_layout_and_can_restore_original(self):
+        from app.services.visual import targets, add_placements, visual_html
+        from app.services.git_sandbox import snapshot_hash
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1] / 'site_seed'
+        files = {path.name:path.read_text() for path in root.glob('*') if path.suffix in ('.html','.js')}
+        initial = files['index.html']
+
+        def move(kind, value):
+            items = targets(files, 'index.html')
+            add_placements(files['index.html'], items)
+            t = next(t for t in items if t.get('move',{}).get('key')=='card-1' and t['kind']==kind)
+            choice = dict(effect='move', revision=snapshot_hash(files), target=t['id'])
+            card = dict(visual=choice, page='Каталог', files=['index.html'], after=value,
+                        before=kind+' · '+t['label'])
+            preview = next(c for c in t['move']['choices'] if c['value']==value)
+            files.update(visual_html(card, files))
+            self.assertIn(preview['css'], files['index.html'])
+            self.assertLessEqual(files['index.html'].count('data-layout='),1)
+
+        move('Кнопка','Строка 1 из 4, справа')
+        move('Заголовок','Строка 3 из 4, по центру')
+        self.assertIn('data-order="3102" data-align="1002"', files['index.html'])
+        move('Заголовок','Строка 2 из 4, слева')
+        move('Кнопка','Строка 4 из 4, слева')
+        self.assertEqual(files['index.html'], initial)
 
     def test_control(self):
         for headers in [{"x-mvp":"wrong"},{"origin":"https://example.org"},{"host":"example.org"}]:

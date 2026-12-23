@@ -1,0 +1,297 @@
+// Only the temporary, sandboxed live preview receives this script.
+;(() => {
+  const send = payload => parent.postMessage({channel:'visual', ...payload}, location.origin)
+  const sheet = document.createElement('style')
+  const preview = document.createElement('style')
+  sheet.textContent = `
+    [data-pick] { cursor:crosshair !important; outline-offset:3px; }
+    [data-scope] { outline:2px dashed #df7917; }
+    [data-pick]:hover, [data-pick]:focus-visible { outline:2px dashed #e37009 !important; }
+    [data-chosen] { outline:2px solid #f58210 !important; }
+    [data-move] [data-pick] { cursor:grab !important; touch-action:none; user-select:none; outline:1px dashed #d88a4088; }
+    [data-move] [data-chosen] { outline:2px solid #f58210; }
+    [data-move] [data-dragging] { outline:3px solid #f58210 !important; outline-offset:3px; box-shadow:0 4px 12px #ae530933; }
+    [data-grabbing], [data-grabbing] [data-pick] { cursor:grabbing !important; }
+    @media (prefers-reduced-motion:no-preference) {
+      [data-pick] { transition:background-color .15s, color .15s, box-shadow .15s, outline-offset .15s }
+      [data-pick]:hover { outline-offset:5px }
+    }`
+  document.head.append(sheet, preview)
+  // Measure the solid colours of the training pages after transitions settle.
+  function luminance(rgb) {
+    const [r,g,b] = rgb.match(/\d+/g).slice(0,3).map(n=>{
+      const c=Number(n)/255
+      return c<=0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4
+    })
+    return .2126*r + .7152*g + .0722*b
+  }
+  function hardToRead(node) {
+    const style=getComputedStyle(node)
+    let bg=style.backgroundColor
+    for(let p=node.parentElement; p && bg==='rgba(0, 0, 0, 0)'; p=p.parentElement){
+      bg=getComputedStyle(p).backgroundColor
+    }
+    const a=luminance(bg), b=luminance(style.color)
+    const large=parseFloat(style.fontSize)>=(Number(style.fontWeight)>=700?18.67:24)
+    return (Math.max(a,b)+.05)/(Math.min(a,b)+.05) < (large?3:4.5)
+  }
+  let timer
+  const nodes = new Map()
+  let restore = () => {}
+  function illustrate(matches, {operation,before,after}) {
+    if (operation === 'image') {
+      const photo=document.createElement('img')
+      photo.src=after
+      photo.alt=''
+      photo.style.cssText='display:block;max-width:100%;height:auto'
+      matches[0].after(photo)
+      return () => photo.remove()
+    }
+    if (operation === 'filter') {
+      const catalog = matches[0]
+      const control = document.createElement('label')
+      const checkbox = document.createElement('input')
+      checkbox.type = 'checkbox'
+      checkbox.checked = true
+      checkbox.disabled = true
+      control.append(checkbox, ' '+after)
+      catalog.before(control)
+      const paid = [...catalog.children].filter((_,i)=>LESSONS[i]?.price !== 0)
+      const previous = paid.map(n=>n.style.display)
+      paid.forEach(n=>n.style.display='none')
+      return () => {
+        control.remove()
+        paid.forEach((n,i)=>n.style.display=previous[i])
+      }
+    }
+    const previous = matches.map(n=>n.textContent)
+    matches.forEach((n,i)=>n.textContent=previous[i].replace(before,()=>after))
+    return () => matches.forEach((n,i)=>n.textContent=previous[i])
+  }
+  // Only the server's finite set of responsive layouts can be previewed.
+  let drag, moving = false, original = false
+  function place(move, value) {
+    restore()
+    restore = () => {}
+    preview.textContent = ''
+    const coords = /^Слева (\d{1,3}\.\d{2})%, сверху (\d{1,3}\.\d{2})%$/.exec(value)
+    const choice = move.choices.find(c=>c.value===value)
+    if (!choice && !coords) return
+    const saved = [document.querySelector('style[data-free="'+move.free.key+'"]')]
+    if (choice) saved.push(document.querySelector('style[data-layout="'+move.key+'"]'))
+    for (const style of saved) if (style) style.disabled = true
+    restore = () => {for (const style of saved) if (style) style.disabled = false}
+    preview.textContent = coords ? move.free.template.replaceAll('@x',coords[1]).replaceAll('@y',coords[2]) : choice.css
+  }
+  function freeDrag(x,y) {
+    const {node,move,grabX,grabY} = drag
+    if (!drag.floating) {
+      place(move,'Слева 0.00%, сверху 0.00%')
+      drag.floating = true
+    }
+    const rect=node.getBoundingClientRect(), body=document.body.getBoundingClientRect()
+    const percent=(offset,space)=>Math.min(100,Math.max(0,100*offset/Math.max(1,space))).toFixed(2)
+    const left=percent(x-body.left-(grabX>rect.width ? rect.width/2 : grabX),body.width-rect.width)
+    const top=percent(y-body.top-(grabY>rect.height ? rect.height/2 : grabY),body.height-rect.height)
+    const value='Слева '+left+'%, сверху '+top+'%'
+    if (value!==drag.value) place(move,value)
+    drag.value=value
+    badge.textContent=value
+    badge.style.background='#382310'
+    badge.style.left=Math.max(4,Math.min(innerWidth-badge.offsetWidth-5,x+14))+'px'
+    badge.style.top=(y<50 ? y+22 : y-44)+'px'
+  }
+  function autoScroll(){
+    if(!drag?.free || !drag.moved || drag.value===undefined)return
+    const {lastX:x,lastY:y}=drag
+    const dy=y<32 ? -12 : y>innerHeight-32 ? 12 : 0
+    if(!dy || y<0 || y>=innerHeight)return
+    const before=scrollY
+    window.scrollBy(0,dy)
+    if(before!==scrollY) {
+      freeDrag(x,y)
+      drag.raf=requestAnimationFrame(autoScroll)
+    }
+  }
+  const guide = document.createElement('div')
+  const badge = document.createElement('div')
+  guide.style.cssText = 'position:fixed;pointer-events:none;z-index:10000;border:2px dashed #e87909;border-radius:10px;background:#ffb12b0a'
+  badge.style.cssText = 'position:fixed;pointer-events:none;z-index:10001;padding:6px 12px;border-radius:8px;color:white;background:#382310;box-shadow:0 3px 12px #0003;font:600 13px/1.5 Arial;white-space:nowrap'
+  function finish(commit) {
+    if (!drag) return
+    const {node, pointer, moved, value, id} = drag
+    const draggedOriginal=drag.move.value
+    cancelAnimationFrame(drag.raf)
+    drag = null
+    if (node.hasPointerCapture(pointer)) node.releasePointerCapture(pointer)
+    guide.remove()
+    badge.remove()
+    node.removeAttribute('data-dragging')
+    document.body.removeAttribute('data-grabbing')
+    if (moved) {
+      if (commit && value !== undefined) {
+        const position = value===draggedOriginal ? '' : value
+        selection = {...selection,id,position}
+        send({id,position})
+      }
+      renderSelection()
+    } else if (commit) send({id})
+  }
+  window.addEventListener('pointerdown', e=>{
+    if (!moving || original || !e.isPrimary || e.button !== 0 || drag) return
+    const node = e.target.closest('[data-pick]')
+    if (!node) return
+    e.preventDefault()
+    node.focus({preventScroll:true})
+    const id = node.dataset.pick
+    const {move} = nodes.get(id)
+    if(selection.free){
+      const rect=node.getBoundingClientRect()
+      drag={node,id,pointer:e.pointerId,x:e.clientX,y:e.clientY,move,free:true,
+            grabX:e.clientX-rect.left,grabY:e.clientY-rect.top}
+      node.setPointerCapture(e.pointerId)
+      return
+    }
+    const peers = move.peers.map(s=>document.querySelector(s))
+    if (peers.some(n=>!n || n.parentElement!==node.parentElement)) return
+    const rects = peers.map(n=>n.getBoundingClientRect())
+    const parentBox = node.parentElement.getBoundingClientRect()
+    const top = Math.min(...rects.map(r=>r.top)), bottom = Math.max(...rects.map(r=>r.bottom))
+    const {left,right} = parentBox
+    const box = {left,right,width:right-left,top:Math.max(parentBox.top,top-18),bottom:Math.min(parentBox.bottom,bottom+18)}
+    // Freeze the neighbours' centres so the drop target cannot oscillate during reflow.
+    const stops = peers.filter(n=>n!==node).map(n=>n.getBoundingClientRect())
+      .sort((a,b)=>Math.abs(a.top-b.top)>4?a.top-b.top:a.left-b.left)
+    const start = selection.id===id && move.choices.find(c=>c.value===selection.position) || move
+    drag = {node,id,start,pointer:e.pointerId,x:e.clientX,y:e.clientY,move,box,stops}
+    node.setPointerCapture(e.pointerId)
+  }, true)
+  function updateDrag(e) {
+    if (!drag || e.pointerId!==drag.pointer) return
+    const {node,box,move,stops} = drag
+    const {clientX:x,clientY:y} = e
+    if (!drag.moved) {
+      if (Math.hypot(x-drag.x,y-drag.y)<5) return
+      drag.moved = true
+      badge.textContent = ''
+      node.dataset.dragging = ''
+      document.body.dataset.grabbing = ''
+      if (drag.free) document.body.append(badge)
+      else {
+        Object.assign(guide.style,{left:box.left+'px',top:box.top+'px',width:(box.right-box.left)+'px',height:(box.bottom-box.top)+'px'})
+        document.body.append(guide,badge)
+      }
+    }
+    if (drag.free){
+      cancelAnimationFrame(drag.raf)
+      drag.lastX=x
+      drag.lastY=y
+      if(x<0 || x>=innerWidth || y<0 || y>=innerHeight){
+        drag.value=undefined
+        badge.textContent='Вне страницы · отмена'
+        return
+      }
+      freeDrag(x,y)
+      drag.raf=requestAnimationFrame(autoScroll)
+      return
+    }
+    const inside = x>=box.left && x<=box.right && y>=box.top && y<=box.bottom &&
+      x>=0 && x<innerWidth && y>=0 && y<innerHeight
+    const slot = !move.menu && Math.abs(y-drag.y)<10 ? drag.start.slot : stops.filter(r=>move.menu ?
+      y>r.bottom || (y>=r.top && x>=r.left+r.width/2) : y>=r.top+r.height/2).length
+    const fraction = (x-box.left)/box.width
+    const align = move.menu || Math.abs(x-drag.x)<10 ? drag.start.align : fraction<1/3 ? 0 : fraction<2/3 ? 1 : 2
+    const choice = move.choices.find(c=>c.slot===slot && c.align===align)
+    const value = inside ? choice?.value || '' : undefined
+    if (drag.value!==value || !badge.textContent) {
+      place(move,value)
+      drag.value = value
+    }
+    badge.textContent = inside ? value || 'Исходное место' : 'Вне блока · отмена'
+    badge.style.background = inside ? '#382310' : '#87231a'
+    badge.style.left = Math.max(4,Math.min(innerWidth-badge.offsetWidth-5,x+14))+'px'
+    badge.style.top = (y<50 ? y+22 : y-44)+'px'
+  }
+  window.addEventListener('pointermove',updateDrag,true)
+  window.addEventListener('pointerup', e=>{
+    if (drag?.pointer===e.pointerId) {
+      updateDrag(e)
+      finish(true)
+    }
+  }, true)
+  for (const type of ['pointercancel','lostpointercapture','blur']) {
+    window.addEventListener(type, ()=>finish(false))
+  }
+  window.addEventListener('scroll',()=>{
+    if(drag?.free && drag.moved && drag.value!==undefined)freeDrag(drag.lastX,drag.lastY)
+    else if(drag && !drag.free)finish(false)
+  })
+  window.addEventListener('dragstart', e=>{if(moving)e.preventDefault()}, true)
+  function pick(e) {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    const node = e.target.closest('[data-pick]')
+    if (moving && (original || e.type!=='keydown')) return
+    if (node) send({id:node.dataset.pick})
+  }
+  for (const type of ['click','auxclick','submit']) window.addEventListener(type, pick, true)
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && drag) {
+      e.preventDefault()
+      finish(false)
+      return
+    }
+    if (e.key === 'Escape') send({cancel:true})
+    if (e.key === 'Enter' || e.key === ' ') pick(e)
+  }, true)
+  let selection = {}
+  window.addEventListener('message', e => {
+    if (e.source !== parent || e.origin !== location.origin || e.data?.channel !== 'visual') return
+    finish(false)
+    selection = e.data
+    renderSelection(selection.scroll)
+  })
+  function renderSelection(scroll) {
+    const {targets, id, effect, color, focus} = selection
+    restore()
+    restore = () => {}
+    if (targets) {
+      moving = !!selection.moving
+      document.body.toggleAttribute('data-move',moving)
+      nodes.clear()
+      for (const t of targets) {
+        if (moving && !t.move) continue
+        const matches = [...document.querySelectorAll(t.selector)]
+        if (matches.length !== (t.count || 1)) continue
+        nodes.set(t.id,{matches, selector:t.selector, move:t.move})
+        if (focus || !t.count) for (const match of matches) {
+          match.dataset.pick = t.id
+          match.tabIndex = 0
+          if (focus) match.dataset.scope = ''
+        }
+        if (focus) matches[0].scrollIntoView({block:'nearest'})
+      }
+      send({ready:[...nodes.keys()]})
+    }
+    original = !!selection.original
+    clearTimeout(timer)
+    send({lowContrast:false})
+    preview.textContent = ''
+    document.querySelectorAll('[data-chosen]').forEach(n=>n.removeAttribute('data-chosen'))
+    const entry = nodes.get(id)
+    if (!entry) return
+    entry.matches.forEach(n=>n.dataset.chosen='')
+    if (moving && !original) place(entry.move,selection.position)
+    if (scroll) entry.matches[0].scrollIntoView({block:'nearest',inline:'nearest'})
+    if (moving) return
+    if (selection.preview) {
+      restore = illustrate(entry.matches, selection.preview)
+      return
+    }
+    if (!/^#[a-f0-9]{6}$/i.test(color)) return
+    const css = {background:'background-color: '+color, text:'color: '+color,
+      frame:'box-shadow: 0 0 0 3px '+color}[effect]
+    if (effect !== 'frame') timer=setTimeout(()=>send({lowContrast:entry.matches.some(hardToRead)}),200)
+    if (css) preview.textContent = ':where('+entry.selector+') { '+css+' !important; }'
+  }
+})()

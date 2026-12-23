@@ -1,8 +1,12 @@
 """Constrain each proposed edit to the confirmed operation, files and original bytes."""
+import http.client
 import re
+import ssl
+import time
 
 from agent.cards import Blocked, corrected_description, expected_html, validate, forbidden
-from agent.editors import instruction
+from agent.editors import EditorHTTPError, instruction
+from app.services.visual import visual_html, preset, verify_anchor
 from app.services.agent_bridge import sandbox, stage_changes
 from app.services.git_sandbox import SandboxError, site_contents, snapshot_hash
 
@@ -25,19 +29,29 @@ def filter_html(source, proposal):
     # .card uses display:flex, so the browser's default [hidden] rule is insufficient.
     behavior = (
         '      const filter = document.getElementById("catalogFilter");\n'
-        '      filter.addEventListener("change", function () {\n'
+        '      const applyFilter = function () {\n'
         f'        card.style.display = filter.checked && lesson.{proposal["field"]} !== {proposal["equals"]} ? "none" : "";\n'
-        '      });\n'
+        '      };\n'
+        '      filter.addEventListener("change", applyFilter);\n'
+        '      applyFilter();\n'
     )
     return source.replace(anchor, control + anchor).replace(append, behavior + append)
 
 
 def check_card(card, files):
-    validate(card)
+    reference = None
+    if card.get("anchor") and card.get("scope_change"):
+        reference = preset(files, card.get("operation", "label"), year=card["after"], lesson=card.get("lesson"))
+        verify_anchor(card, files, dict(reference, questions=[]))
+    elif card.get("anchor") and card["questions"]:
+        raise Blocked("Пока отмечено только место. Выберите правку или снимите выделение.")
+    validate(card, reference=reference)
     if any(forbidden(s) for s in [card["title"], card["expected_result"],
                                     *card["answers"].values(), *card["acceptance_checks"]]):
         raise Blocked("Удаление, публикация и команды недоступны.")
     operation = card.get("operation")
+    if operation == "visual":
+        return visual_html(card, files)
     if operation == "typo":
         return {"catalog.js": corrected_description(files["catalog.js"], card)}
     if operation == "filter":
@@ -54,11 +68,18 @@ def check_card(card, files):
     return {"index.html": expected_html(files["index.html"], card)}
 
 
-def materialize(card, files, answer):
+def materialize(card, files, answer, snapshot=None):
     """A model can return complete files, a typed filter or exact footer fragments."""
     invalid = SandboxError("Лишние изменения или нет точной замены. Рабочая версия сохранена.", 422)
     if not isinstance(answer, dict) or not all(isinstance(v, str) for v in answer.values()):
         raise invalid
+    if card.get("operation") == "visual":
+        expected = dict(target=card["visual"]["target"], effect=card["visual"]["effect"], color=card["after"])
+        if card["visual"]["effect"] in ("content", "move", "image"):
+            expected["value"] = expected.pop("color")
+        if answer != expected:
+            raise invalid
+        return visual_html(card, snapshot)
     if card.get("operation") == "filter":
         if answer != {"label":card["after"], "field":"price", "equals":"0"}:
             raise invalid
@@ -74,6 +95,37 @@ def live(slug):
     return site_contents(sandbox._project(slug))
 
 
+def editor_failure(error):
+    """Return only safe diagnostics. Never forward a response body or exception text."""
+    if isinstance(error, EditorHTTPError):
+        if error.status in (401, 403):
+            return "Сервер отклонил доступ к модели. Проверьте авторизацию при перезапуске."
+        if error.status == 429:
+            return "Сервер ограничил число запросов. Повторите попытку позже."
+        return f"Сервер модели вернул HTTP {error.status}. Повторите попытку позже."
+    if isinstance(error, TimeoutError):
+        return "Модель не ответила вовремя. Повторите попытку."
+    if isinstance(error, ssl.SSLError):
+        return "Не удалось установить защищённое соединение с сервером модели."
+    if isinstance(error, (OSError, http.client.HTTPException)):
+        return "Не удалось связаться с моделью. Проверьте подключение и повторите попытку."
+    if isinstance(error, (ValueError, KeyError, TypeError, IndexError)):
+        return "Не удалось разобрать ответ модели. Карточка сохранена. Повторите попытку."
+    return "Редактор не завершил работу. Карточка сохранена."
+
+
+def propose_with_retry(editor, card, files, comment):
+    limit = getattr(editor, "attempt_limit", 1)
+    for attempt in range(limit):
+        try:
+            return editor.propose(card, files, comment)
+        except (TimeoutError, EditorHTTPError) as error:
+            transient = isinstance(error, TimeoutError) or error.status in (429, 500, 502, 503, 504)
+            if not transient or attempt + 1 >= limit:
+                raise
+            time.sleep(2 ** attempt)
+
+
 def checked_generator(editor, card, base, mode):
     def generate(*, project_slug, task_id, previous_attempt, **_):
         if not card.get("human_confirmed") or card["status"] != "confirmed" or mode != editor.mode:
@@ -85,10 +137,11 @@ def checked_generator(editor, card, base, mode):
         files = {path:before[path] for path in card["files"]}
         comment = (previous_attempt or {}).get("comment", "")
         try:
-            proposal = editor.propose(card, files, comment)
-        except Exception:
-            raise SandboxError("Редактор не вернул полный JSON. Проверьте подключение и повторите.", 502) from None
-        answer = materialize(card, files, proposal)
+            proposal = propose_with_retry(editor, card, files, comment)
+        except Exception as error:
+            # execute_attempt records editor failures separately from sandbox violations.
+            raise RuntimeError(editor_failure(error)) from None
+        answer = materialize(card, files, proposal, before)
         if answer != expected:
             raise SandboxError("Лишние изменения или нет точной замены. Рабочая версия сохранена.", 422)
         if live(project_slug) != before:

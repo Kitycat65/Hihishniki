@@ -27,6 +27,11 @@ class SiteArchiveTests(unittest.TestCase):
         self.assertIn("Привет", files["index.html"])
         self.assertIsInstance(files["assets/logo.svg"], bytes)
 
+    def test_finder_metadata_is_not_part_of_the_site(self):
+        archive = build_zip([("park/index.html", "Парк"), ("park/.DS_Store", b"mac"),
+                             ("__MACOSX/park/._index.html", b"sidecar")])
+        self.assertEqual(read_site_archive(archive), {"index.html":"Парк"})
+
     def test_reject_paths_and_unsupported_content(self):
         symlink = zipfile.ZipInfo("link.html")
         symlink.create_system = 3

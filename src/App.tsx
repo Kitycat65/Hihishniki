@@ -1,6 +1,8 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { loadHome, uploadSite } from './api'
 import { motion } from 'framer-motion'
+import ProjectPanel from './ProjectPanel'
+import { ChartColumn } from 'lucide-react'
 import SiteFolders from './SiteFolders'
 import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, MicOff } from 'lucide-react'
 import logo from './assets/logo_01.png'
@@ -10,6 +12,7 @@ import TaskBoard from './TaskBoard'
 import Result, { Window, type Comparison } from './Result'
 import './App.css'
 import './Integration.css'
+import './VisualPicker.css'
 
 function Landing({home,busy,create}:{
   home: Home
@@ -19,7 +22,7 @@ function Landing({home,busy,create}:{
   const [input,setInput]=useState('')
   const [chosen,setChosen]=useState('')
   const [listening,setListening]=useState(false)
-    const [requestMode, setRequestMode] = useState<'free' | 'strict'>(
+  const [requestMode, setRequestMode] = useState<'free' | 'strict'>(
     () => localStorage.getItem('request-mode') === 'free'
       ? 'free'
       : 'strict'
@@ -33,14 +36,17 @@ function Landing({home,busy,create}:{
     ? ((window as unknown as Record<string, unknown>).SpeechRecognition || (window as unknown as Record<string, unknown>).webkitSpeechRecognition)
     : undefined
 
+  const recognizer = useRef<{stop:()=>void;abort:()=>void} | null>(null)
+  useEffect(()=>()=>recognizer.current?.abort(),[])
   function toggleVoice() {
-    if (!SpeechApi || listening) return
+    if (!SpeechApi) return
+    if (recognizer.current) {recognizer.current.stop();return}
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rec = new (SpeechApi as any)()
     rec.lang = 'ru-RU'
     rec.interimResults = false
     rec.onstart = () => setListening(true)
-    rec.onend = () => setListening(false)
+    rec.onend = () => {recognizer.current=null;setListening(false)}
     rec.onerror = () => setListening(false)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     rec.onresult = (e: any) => {
@@ -48,6 +54,7 @@ function Landing({home,busy,create}:{
       if (text) { setInput(prev => (prev ? prev + ' ' + text : text)); setChosen('') }
     }
     rec.start()
+    recognizer.current=rec
   }
 
   return <div className="workspace">
@@ -57,7 +64,7 @@ function Landing({home,busy,create}:{
       </motion.div>
       <div className="compose">
         <h2>Что нужно изменить на сайте?</h2>
-                <div className="request-mode-container">
+        <div className="request-mode-container">
           <div
             className="request-mode-switch"
             role="group"
@@ -88,7 +95,7 @@ function Landing({home,busy,create}:{
 
           <p className="request-mode-description">
             {requestMode === 'free'
-              ? 'Опишите задачу своими словами. Агент поможет уточнить детали.'
+              ? 'Опишите задачу своими словами. Уточним детали локально до передачи агенту.'
               : 'Сформулируйте конкретную задачу или выберите готовый пример.'}
           </p>
         </div>
@@ -103,7 +110,7 @@ function Landing({home,busy,create}:{
               }
             }}/>
           <div className="chat-toolbar">
-            <span>Примеры</span>
+            {home.messages.length>0 && <span>Примеры</span>}
             <div className="examples">{home.messages.map(m=><button key={m.id}
               className={'tool-button '+(chosen===m.id?'selected':'')} disabled={busy} title={m.text}
               onClick={()=>{setInput(m.text);setChosen(m.id)}}>{m.id}</button>)}</div>
@@ -125,6 +132,7 @@ export default function App() {
   const [task,setTask]=useState<Task>()
   const [busy,setBusy]=useState('')
   const [error,setError]=useState('')
+  const [overview,setOverview]=useState(false)
   const [modal,setModal]=useState<Comparison|'journal'>()
   const [reset,setReset]=useState(0)
   const [note,setNote]=useState('')
@@ -132,7 +140,7 @@ export default function App() {
   const path='tasks/'+task?.id
   const last=task?.attempts.at(-1)
   const journal=()=>{setError('');setModal('journal')}
-  const close=()=>{setError('');setModal(undefined)}
+  const close=()=>{setOverview(false);setError('');setModal(undefined)}
   const show=(next?:Task)=>{
     setTask(next)
     if(next)sessionStorage.setItem('task:'+home?.mode,String(next.id))
@@ -239,22 +247,23 @@ export default function App() {
     else if(last.file_diffs.length)setModal({kind:'archive',attempt:last})
     else journal()
   }
+  const restoring=task?.status==='rolled_back'
   const undo=()=>act(async()=>{
-    const result=await api<Undo>(path+'/undo',{})
+    const result=await api<Undo>(path+(restoring?'/rollback/undo/preview':'/undo'),{})
     setTask(await api<Task>(path))
     setModal({kind:'rollback',undo:result})
-  },'Готовим откат…')
+  },restoring?'Готовим возврат правки…':'Готовим откат…')
   function submit(action:string,body:object={}){
     void act(async()=>{
-      const next=await api<Task>(path+'/'+action,body)
+      const next=action==='clarify' ? (await api<{task:Task}>(path+'/clarify',body)).task : await api<Task>(path+'/'+action,body)
       show(next)
       if(action==='save')setNote('Черновик сохранён в журнале.')
       if(action==='run' && next.status==='review')await openReview(next)
     },action==='run'?(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…'):'Сохраняем…')
   }
   const title=modal==='journal'?'Журнал задачи №'+task?.id:
-    modal?.kind==='rollback'?'Откат правки · Задача №'+task?.id:
-    (modal?.kind==='archive'?'История правок':'Результат работы агента')+' · Задача №'+task?.id+' · Попытка №'+modal?.attempt.number
+    modal?.kind==='rollback'?(restoring?'Отмена отката':'Откат правки')+' · Задача №'+task?.id:
+    (modal?.kind==='archive'?'История правок':home?.mode==='test'?'Результат теста без ИИ':'Результат работы агента')+' · Задача №'+task?.id+' · Попытка №'+modal?.attempt.number
   return <div className="app-shell">
     <aside className="sidebar">
       <div className="sidebar-logo">
@@ -287,6 +296,13 @@ export default function App() {
           </span>
         </div>
 
+        {task && <div className="header-right">
+          <button className="header-button" disabled={locked || !last} onClick={review}><Eye/><span className="wide-action">Открыть последнюю правку</span><span className="compact-action">Правка</span></button>
+          <button className="header-button" disabled={locked} onClick={journal}><Clock/>Журнал</button>
+          <button className="header-button" disabled={locked || (!restoring && task?.status!=='accepted')} onClick={undo}><Undo2/>{restoring?'Отменить откат':'Откатить'}</button>
+        </div>}
+      </header>
+      <nav className="project-bar" aria-label="Сайты">
         {home && home.sites.length > 0 && (
           <SiteFolders
             sites={home.sites}
@@ -319,13 +335,10 @@ export default function App() {
           />
         </label>
 
-        <div className="header-right">
-          <button className="header-button" disabled={locked || !last} onClick={review}><Eye/>Открыть последнюю правку</button>
-          <button className="header-button" disabled={locked || !task} onClick={journal}><Clock/>Журнал</button>
-          <button className="header-button" disabled={locked || task?.status!=='accepted'} onClick={undo}><Undo2/>Откатить</button>
-        </div>
-      </header>
-      {!modal && (error || note || busy) && <div role={error?'alert':'status'} className={'status-line '+(error?'notice-warning':'')}>
+        <button className="header-button" disabled={locked || !activeSite || task?.status==='in_progress'}
+          onClick={()=>{setError('');setOverview(true)}}><ChartColumn/>Обзор сайта</button>
+      </nav>
+      {!modal && !overview && (error || note || busy) && <div role={error?'alert':'status'} className={'status-line '+(error?'notice-warning':'')}>
         {busy?<><LoaderCircle className="spinner" size={16}/>{busy}</>:<>
           {error || note}<button aria-label="Скрыть" onClick={()=>{setError('');setNote('')}}><X size={15}/></button>
         </>}
@@ -371,6 +384,8 @@ export default function App() {
         )
       )}
     </main>
+    {home && activeSite && overview && <ProjectPanel site={activeSite} prefix={home.preview} close={close} error={error}
+      busy={locked} openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}/>}
     {home && task && modal && <Window key={title} title={title} error={error} close={close} busy={locked}>
       {modal==='journal'?<Journal task={task} compare={attempt=>setModal({kind:'archive',attempt})}/>:
         <Result comparison={modal} task={task} prefix={home.preview} decide={submit} busy={locked} journal={journal}/>}

@@ -34,6 +34,9 @@ def _read_members(archive):
     for member in members:
         folder = member.is_dir()
         path = member.orig_filename.removesuffix("/") if folder else member.orig_filename
+        # Finder writes metadata alongside ordinary website files. Never unpack it.
+        if path.split("/", 1)[0] == "__MACOSX" or path.split("/")[-1] == ".DS_Store":
+            continue
         parts = path_parts(path)
         file_type = stat.S_IFMT(member.external_attr >> 16)
         expected_type = stat.S_IFDIR if folder else stat.S_IFREG

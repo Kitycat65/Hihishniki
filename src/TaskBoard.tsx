@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save } from 'lucide-react'
+import VisualPicker from './VisualPicker'
+import { MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save } from 'lucide-react'
 import { names, previewUrl, time, type Edit, type Home, type Task } from './api'
 import { CardSummary } from './Journal'
 
@@ -9,12 +10,14 @@ type Props={
 }
 
 function fields(t:Task):Edit {
-  const {title,page,change,expected_result,acceptance_checks,answers,before,after,operation}=t
-  return {title,page,change,expected_result,acceptance_checks,answers,before,after,operation}
+  const {title,page,change,expected_result,acceptance_checks,answers,before,after,operation,visual,anchor,scope_change}=t
+  return {title,page,change,expected_result,acceptance_checks,answers,before,after,operation,visual,anchor,scope_change}
 }
 
 export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:Props){
   const [form,setForm]=useState(()=>fields(t))
+  const [picking,setPicking]=useState(false)
+  const [manual,setManual]=useState<Edit | null>(null)
   const [reason,setReason]=useState('')
   const [declining,setDeclining]=useState(false)
   const pending=t.status==='draft'
@@ -24,15 +27,30 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
   const checks=form.acceptance_checks.map(s=>s.trim()).filter(Boolean)
   const card={...form,acceptance_checks:checks}
   const missing=t.questions.filter(q=>!form.answers[q]?.trim())
-  const fixed=!['label','color'].includes(form.operation), color=form.operation==='color'
-  const canConfirm=editable && !missing.length && checks.length>0 &&
+  const visual=form.operation==='visual'
+  const structured=!t.questions.length
+  const marked=!structured && !!form.anchor && !form.scope_change
+  const fixed=!['label','color','visual'].includes(form.operation), color=form.operation==='color'
+  function suggestion(q:string) {
+    if(marked && /на какой (?:именно )?странице/i.test(q))return form.page
+    if(marked && /какую кнопку/i.test(q) && form.anchor?.label.startsWith('Кнопка'))return form.anchor.label
+    if(!visual)return ''
+    if(/на какой (?:именно )?странице/i.test(q))return form.page
+    if(/какую кнопку/i.test(q) && form.before.startsWith('Кнопка'))return form.before
+    if(/какой конкретно элемент/i.test(q))return form.before
+    if(/как проверить|какой точный результат/i.test(q))return form.expected_result
+    if(/где и что/i.test(q))return form.page+'. '+form.change
+    return ''
+  }
+  const canConfirm=editable && (t.training || visual) && !marked && !missing.length && checks.length>0 &&
     [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim()) &&
     (!color || /^#[0-9a-f]{6}$/i.test(form.after))
   const dirty=JSON.stringify(form)!==JSON.stringify(fields(t))
   const locked=Boolean(busy)
   const statusText:Record<string,string>={
     draft: t.forbidden?'Запрос запрещён. Удаление, публикация и команды недоступны.':
-      missing.length?'Уточните детали у заказчика и внесите ответы ниже.':'Проверьте объём правки и подтвердите карточку.',
+      missing.length?'Уточните детали у заказчика и внесите ответы ниже.':
+      !t.training && !visual?'Укажите место правки через «Выбрать на сайте».':'Проверьте объём правки и подтвердите карточку.',
     confirmed:'Карточка подтверждена. Можно передать её агенту.',
     rejected:'Попытка возвращена. При повторном запуске агент получит ваш комментарий.',
     in_progress:'Агент готовит предложение. Рабочий сайт не меняется.',
@@ -46,7 +64,7 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
       onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>setForm({...form,[key]:e.target.value})}
     return <div className="task-field">
       <label htmlFor={key}>{label}<span>*</span></label>
-      {lines?<textarea id={key} rows={lines} {...props}/>:<input id={key} {...props} readOnly={fixed && ['before','after','page'].includes(key)}/>}
+      {lines?<textarea id={key} rows={lines} {...props}/>:<input id={key} {...props} readOnly={(fixed || visual || !!form.anchor) && ['before','after','page'].includes(key)}/>}
     </div>
   }
   return <div className="workspace workspace-active">
@@ -59,10 +77,21 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
         <div className="assistant-message">
           <div className="message-author"><Bot size={16}/>ХИХИШНИКИ · Задача №{t.id}</div>
           <p>{statusText[t.status]}</p>
+          {t.request_mode==='free' && editable && !visual && !form.anchor && <small>
+            Уточнения без ИИ · {t.helper_reply || 'Проверьте заполненные поля.'}
+          </small>}
           {t.questions.length>0 && editable && <div className="questions">{t.questions.map(q=>
-            <label key={q}>{q}<input value={form.answers[q]||''} placeholder="Ответ модератора"
+            <div key={q}><label>{q}<input value={form.answers[q]||''} placeholder="Ответ модератора"
               disabled={locked} onChange={e=>setForm({...form,answers:{...form.answers,[q]:e.target.value}})}/></label>
+              {suggestion(q) && !form.answers[q]?.trim() && <button className="pick-answer" disabled={locked}
+                onClick={()=>setForm({...form,answers:{...form.answers,[q]:suggestion(q)}})}>
+                Вставить из карточки · {suggestion(q)}</button>}
+            </div>
           )}</div>}
+          {editable && t.request_mode==='free' && !form.anchor && !visual && t.questions.length>0 &&
+            <button className="header-button" disabled={locked || !dirty || !Object.values(form.answers).some(a=>a.trim()) ||
+              JSON.stringify({...form,answers:t.answers})!==JSON.stringify(fields(t))}
+              onClick={()=>submit('clarify',{answers:form.answers})}>Учесть ответы в карточке</button>}
         </div>
         {last && <div className="assistant-message">
           <div className="message-author">Попытка №{last.number} · {names[last.mode]} · {time(last.created_at)}</div>
@@ -83,27 +112,47 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
       </div>
       <div className="task-form">
         {editable ? <>
+          <button className="pick-launch" disabled={locked} onClick={()=>setPicking(true)}>
+            <MousePointer2 size={20}/><span>{visual || form.anchor?'Изменить выбор':'Выбрать на сайте'}
+              <small>{visual?form.before:form.anchor?.label || (!t.training?'Выбрать страницу и примерить правку':structured?'Открыть все инструменты редактора':'Примерить правку или отметить элемент')}</small>
+            </span><ChevronRight size={17}/></button>
+          {picking && <VisualPicker task={t} prefix={home.preview} form={form} close={()=>setPicking(false)}
+            apply={next=>{if(!manual)setManual(form);setForm(next);setPicking(false)}}/>}
+          {manual && <button className="quiet" disabled={locked} onClick={()=>{
+            setForm({...manual,answers:form.answers});setManual(null)
+          }}>Отменить выбор</button>}
+          {!manual && form.anchor && !form.scope_change && <button className="quiet" disabled={locked}
+            onClick={()=>setForm({...form,anchor:null})}>Снять выделение</button>}
+          {t.training && !manual && !structured && (visual || form.scope_change) && <button className="quiet" disabled={locked}
+            onClick={()=>setForm({...fields(t),answers:form.answers,operation:'label',anchor:null,scope_change:false,
+              visual:null,before:'',after:'',change:'',title:'',expected_result:'',acceptance_checks:[],page:''})}>
+            Вернуться к ручному заполнению</button>}
+          {form.scope_change && <div className="task-notice notice-warning">Сверьте выбранную правку с заказчиком. После подтверждения агент выполнит только её.</div>}
           <div className="task-notice">
-            {missing.length?'Осталось ответить на вопросы · '+missing.length:
-              fixed?'Файлы для этой правки · '+t.files.join(', '):
+            {marked?'Место отмечено для уточнения. Нажмите «Изменить выбор» и задайте правку в редакторе.':
+              missing.length?'Осталось ответить на вопросы · '+missing.length:
+              visual?'Проверьте выбранную правку и ответы перед подтверждением.':
+              !t.training?'Выберите элемент и задайте правку в редакторе сайта.':
+              (structured || form.anchor) && !fixed?'Новая подпись появится на всех карточках каталога.':
+              fixed?'Проверьте место и результат выбранной правки.':
               'Доступны подпись или фон кнопок на всех карточках каталога · index.html'}
           </div>
           <div className="task-row">
             {field('title','Название задачи','Как назвать задачу?')}
-            {field('page','Целевая страница','Каталог')}
+            {field('page','Целевая страница',t.training?'Каталог':'Выберите на сайте')}
           </div>
           {field('change','Что изменить','Опишите одну правку',2)}
-          {!fixed && <div className="task-field">
+          {t.training && !marked && !form.anchor && !structured && !fixed && !visual && <div className="task-field">
             <label htmlFor="operation">Вид правки</label>
             <select id="operation" value={form.operation} disabled={locked}
               onChange={e=>setForm({...form,operation:e.target.value as Edit['operation'],after:''})}>
               <option value="label">Подпись кнопки</option><option value="color">Цвет фона кнопки</option>
             </select>
           </div>}
-          <div className="task-row">
+          {t.training && !marked && !visual && <div className="task-row">
             {field('before',fixed?'Было':'Текущая подпись')}
             {field('after',fixed?'Стало':color?'Цвет фона':'Новая подпись',color?'#FF9D24':'')}
-          </div>
+          </div>}
           {field('expected_result','Ожидаемый результат','Что увидит посетитель?',2)}
           <div className="task-field">
             <label htmlFor="checks">Критерии приёмки · по одному в строке<span>*</span></label>

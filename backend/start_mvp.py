@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import runpy
 import secrets
 import socket
 import subprocess
@@ -14,6 +15,7 @@ import warnings
 
 from agent.editors import Ollama, Qwen, TestEditor
 from agent.examples import demo_messages
+from mac_keychain import KeychainError, MacKeychain
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
@@ -46,6 +48,116 @@ def local_process():
                             stderr=subprocess.DEVNULL)
 
 
+def cable_settings():
+    folder = ROOT.parent / "Материалы" / "04 Qwen"
+    network = runpy.run_path(str(folder / "Сеть ТУСУРа без ключа.command"))
+    config = network["config"]
+    return folder, network, f'https://{config["HOST"]}:{config["PORT"]}/v1'
+
+
+def cable_api():
+    """Check the pinned certificate and cable before accessing the stored key."""
+    folder, network, base = cable_settings()
+    config = network["config"]
+    try:
+        context = config["tls_context"]()
+    except config["Problem"] as exc:
+        raise SystemExit(str(exc)) from None
+    device = network["ethernet"]()
+    if not device:
+        raise SystemExit("Нет активного USB Ethernet с IPv4. Подключите кабель ТУСУРа и повторите запуск.")
+    if not network["check"](context, device):
+        raise SystemExit("Нет доступа к Qwen по кабелю ТУСУРа. Ключ и задания не отправлены.")
+    return base, folder / config["CERT"], network["cable_connection"](device)
+
+
+def read_key():
+    if not sys.stdin.isatty():
+        raise SystemExit("Для ввода ключа нужен Терминал.")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        return getpass.getpass("Ключ ТУСУРа без слова Bearer (ввод скрыт) > ").strip()
+
+
+class KeyRejected(Exception):
+    pass
+
+
+def authenticate(base, ca, factory, key):
+    editor = Qwen(base, ca, key, connection_factory=factory)
+    conn = factory(editor.host, editor.port, context=editor.context, timeout=10)
+    try:
+        conn.request("GET", "/v1/models", headers={"Authorization": "Bearer " + key})
+        response = conn.getresponse()
+        status = response.status
+        if status in (401, 403):
+            raise KeyRejected()
+        if status != 200:
+            raise SystemExit(f"ТУСУР вернул HTTP {status}. Повторите запуск позже.")
+        listing = json.loads(response.read(1024 * 1024))
+        if editor.model not in [row.get("id") for row in listing.get("data", [])]:
+            raise SystemExit("В списке ТУСУРа нет выбранной модели. Уточните её название у преподавателя.")
+    finally:
+        conn.close()
+    return editor
+
+
+def wired_editor(*, remember=False, replace=False):
+    base, ca, factory = cable_api()
+    store = None
+    if remember or replace:
+        try:
+            store = MacKeychain(base)
+            if not replace:
+                saved = store.get()
+                if saved is not None:
+                    try:
+                        cached = saved.decode("ascii")
+                        if not cached or not cached.isprintable() or " " in cached:
+                            raise KeyRejected()
+                        editor = authenticate(base, ca, factory, cached)
+                    except (KeyRejected, UnicodeDecodeError):
+                        print("Сохранённый ключ не принят. Введите новый для проверки.")
+                    else:
+                        print("Ключ из связки ключей проверен. Модель ТУСУРа доступна.")
+                        return editor
+        except KeychainError as exc:
+            if replace:
+                raise
+            print(exc, "Ключ будет действовать только до остановки кабинета.")
+            store = None
+    if store is not None:
+        print("После успешной проверки ключ сохранится в связке ключей этого Mac.")
+    key = read_key()
+    try:
+        editor = authenticate(base, ca, factory, key)
+    except KeyRejected:
+        raise SystemExit("ТУСУР не принял ключ. Запись в связке ключей не изменена.") from None
+    if store is not None:
+        try:
+            store.save(key.encode("ascii"))
+        except KeychainError as exc:
+            if replace:
+                raise
+            print(exc, "Ключ не сохранён. Кабинет продолжит работу до остановки.")
+        else:
+            print("Ключ ТУСУРа сохранён в связке ключей macOS.")
+    return editor
+
+
+def manage_key():
+    print("Ключ ТУСУРа для запуска 08. Работающий кабинет продолжит использовать текущий ключ.")
+    choice = input("1 — сохранить или заменить, 2 — удалить, Enter — отмена > ").strip()
+    if choice == "1":
+        wired_editor(replace=True)
+    elif choice == "2":
+        if input("Для удаления ключа запуска 08 введите УДАЛИТЬ > ").strip() == "УДАЛИТЬ":
+            _, _, base = cable_settings()
+            print("Запись удалена." if MacKeychain(base).forget() else "Сохранённого ключа нет.")
+    else:
+        print("Изменений нет.")
+
+
 def university():
     if not sys.stdin.isatty():
         raise SystemExit("Для ввода ключа нужен Терминал.")
@@ -60,11 +172,7 @@ def university():
             raise SystemExit("Проверьте адрес сервера ТУСУРа. Задание не отправлено.")
     finally:
         conn.close()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        key = getpass.getpass("Ключ ТУСУРа (ввод скрыт) > ")
-    return Qwen(base, Path(ca).expanduser(), key)
-
+    return Qwen(base, Path(ca).expanduser(), read_key())
 
 
 def main():
@@ -72,7 +180,21 @@ def main():
     parser.add_argument("mode", choices=["local", "tusur", "test"])
     parser.add_argument("--open-browser", action="store_true")
     parser.add_argument("--running-ollama", action="store_true", help="Подключиться к своей запущенной Ollama")
+    parser.add_argument("--picker-demo", action="store_true", help="Отдельный тестовый кабинет для примерки")
+    parser.add_argument("--picker", action="store_true", help="Отдельный профиль визуального редактора")
+    parser.add_argument("--cable", action="store_true", help="Только через проводной адаптер ТУСУРа")
+    parser.add_argument("--keychain", choices=["auto", "manage"], help="Ключ запуска 08 в связке macOS")
     args = parser.parse_args()
+    if args.keychain:
+        if not (sys.platform == "darwin" and args.mode == "tusur" and args.cable and args.picker):
+            parser.error("--keychain доступен только на Mac с tusur --picker --cable")
+        if args.keychain == "manage":
+            manage_key()
+            return
+    if args.cable and args.mode != "tusur":
+        parser.error("--cable доступен только в режиме tusur")
+    if args.picker_demo and args.mode != "test":
+        parser.error("--picker-demo доступен только в режиме test")
     if args.running_ollama and args.mode != "local":
         parser.error("--running-ollama доступен только в режиме local")
     port = 8766 if args.mode == "test" else 8765
@@ -80,6 +202,11 @@ def main():
     profile = "team-test" if args.mode == "test" else args.mode
     data = "Library/Application Support/OpenCityMVP" if sys.platform == "darwin" else ".open-city-mvp"
     storage = Path.home() / data / profile
+    if args.picker_demo:
+        port, storage = 8776, Path.home() / data / "picker-demo"
+    elif args.picker:
+        port = {"local": 8784, "tusur": 8785, "test": 8787}[args.mode]
+        storage = Path.home() / data / ("unified-" + args.mode)
     storage.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not (ROOT / "dist/index.html").is_file():
         raise SystemExit("Сначала соберите фронтенд из корня репозитория командой npm run build.")
@@ -111,9 +238,11 @@ def main():
                     raise SystemExit("Ollama не успела запуститься.")
                 editor = Ollama()
             elif args.mode == "tusur":
-                editor = university()
+                editor = wired_editor(remember=args.keychain == "auto") if args.cable else university()
             else:
                 editor = TestEditor()
+            if args.mode != "test":
+                editor.attempt_limit = 3
             access = secrets.token_urlsafe(32)
             app = create_app(editor, access, port)
             url = f"http://{HOST}:{port}/#{access}"
@@ -144,5 +273,7 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         pass
-    except (OSError, ValueError, EOFError, getpass.GetPassWarning) as exc:
+    except KeychainError as exc:
+        sys.exit(str(exc))
+    except (OSError, http.client.HTTPException, ValueError, EOFError, getpass.GetPassWarning) as exc:
         sys.exit(f"Проверьте режим, подключение и сертификат. {type(exc).__name__}")

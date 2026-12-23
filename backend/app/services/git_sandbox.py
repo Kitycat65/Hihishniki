@@ -284,6 +284,21 @@ class GitSandbox:
                 "warnings": [f"Файл вне списка задачи: {name}." for name in out_of_scope],
             }, before, after)
 
+    def add_asset(self, project_id, name, data):
+        # Work on an isolated copy. Never replace a file referenced by the live page.
+        with self._locked(), tempfile.TemporaryDirectory(dir=self.staging) as folder:
+            repo = self._project(project_id)
+            base = self._head(repo)
+            clone = self._clone(repo, folder)
+            target = safe_path(clone, *path_parts(name))
+            if target.exists():
+                raise SandboxError("Файл с таким именем уже существует.", 409)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as output:
+                output.write(data)
+            git(clone, "add", "--", name)
+            return self._commit(clone, repo, folder, base, ["-m", "Upload asset " + name])
+
     def _clone(self, repo, folder):
         clone = Path(folder) / "repo"
         shutil.copytree(repo, clone, symlinks=True)

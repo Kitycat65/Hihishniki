@@ -62,13 +62,14 @@ type Props={
   decide:(action:string,body:object)=>void; journal:()=>void
 }
 export default function Result({task,comparison:c,prefix,busy,decide,journal}:Props) {
-  const [tab,setTab]=useState<'code'|'preview'>('code')
+  const [tab,setTab]=useState<'code'|'preview'>(task.visual && c.kind!=='archive'?'preview':'code')
   const [index,setIndex]=useState(0)
   const [comment,setComment]=useState('')
   const files=c.kind==='rollback'?c.undo.file_diffs:c.attempt.file_diffs
   const proposed=c.kind==='rollback'?c.undo.rollback_preview_url:c.kind==='review'?c.attempt.staging_preview_url:null
   const right=proposed && previewUrl(prefix,proposed,task,files[index]?.path)
   const left=previewUrl(prefix,task.live_preview_url,task,files[index]?.path)
+  const returning=task.status==='rolled_back'
   const conflict=c.kind==='rollback' && !c.undo.can_rollback_cleanly
   return <>
     <div className="result-toolbar">
@@ -88,7 +89,7 @@ export default function Result({task,comparison:c,prefix,busy,decide,journal}:Pr
         <iframe title="Сайт до изменений" sandbox="allow-scripts" src={left}/>
       </div>
       <div className="result-column preview-column">
-        <div className="result-column-title">СТАЛО · {c.kind==='rollback'?'После отката':'Предложение агента'}</div>
+        <div className="result-column-title">СТАЛО · {c.kind==='rollback'?(returning?'После возврата правки':'После отката'):c.attempt.mode==='test'?'Тест без ИИ':'Предложение агента'}</div>
         <iframe title="Сайт после изменений" sandbox="allow-scripts" src={right}/>
       </div>
     </div> : files[index] ? <Code file={files[index]} key={files[index].path}/> : <div className="empty-code">Нет изменений</div>}
@@ -106,9 +107,9 @@ export default function Result({task,comparison:c,prefix,busy,decide,journal}:Pr
         <button className="header-button" onClick={journal}><History/>Вернуться в журнал</button>
       </>}
       {c.kind==='rollback' && <>
-        <span className="grow">Откат сохранится в журнале задачи.</span>
+        <span className="grow">Решение сохранится в журнале задачи.</span>
         <button className="result-accept" disabled={busy || conflict || !files.length}
-          onClick={()=>decide('restore',{stage_id:c.undo.stage_id})}><Undo2/>Подтвердить откат</button>
+          onClick={()=>decide(returning?'rollback/undo/confirm':'restore',{stage_id:c.undo.stage_id})}><Undo2/>{returning?'Подтвердить возврат':'Подтвердить откат'}</button>
       </>}
     </div>
   </>

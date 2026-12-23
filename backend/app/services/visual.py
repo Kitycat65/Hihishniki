@@ -1,0 +1,317 @@
+"""Build selectable targets from the approved snapshot. Never accept CSS from a client."""
+import re
+import posixpath
+from urllib.parse import quote
+from app.services.site_files import extension, site_entry
+from html import escape, unescape
+from collections import Counter
+from html.parser import HTMLParser
+
+from agent.cards import Blocked, corrected_description, filter_fields, year_fields, typo_fields
+from app.services.git_sandbox import snapshot_hash
+from app.services.placement import add_placements, move_html
+
+PAGES = {"index.html": "Каталог", "lesson.html": "Страница занятия",
+         "signup.html": "Запись", "about.html": "О центре"}
+KINDS = {"a": "Ссылка", "button": "Кнопка", "p": "Текст", "img": "Изображение",
+         "label": "Подпись поля", "footer": "Подвал", "li": "Пункт списка",
+         "th": "Заголовок столбца", "td": "Ячейка", "span": "Текст",
+         **{f"h{i}": "Заголовок" for i in range(1, 7)}}
+VOID = set("area base br col embed hr img input link meta param source track wbr".split())
+
+
+class Elements(HTMLParser):
+    """Stable paths for the static HTML. Ignore scripts, styles and empty containers."""
+    def __init__(self, source):
+        super().__init__()
+        self.source = source
+        self.lines = [0] + [m.end() for m in re.finditer(r"\n", source)]
+        self.stack = []
+        self.counts = [Counter()]
+        self.items = []
+
+    def handle_starttag(self, tag, attrs):
+        if not re.fullmatch(r"[a-z][a-z0-9_-]*", tag) or len(self.stack) > 80:
+            raise Blocked("Для этой разметки визуальный редактор недоступен.")
+        self.counts[-1][tag] += 1
+        segment = f"{tag}:nth-of-type({self.counts[-1][tag]})"
+        attrs = dict(attrs)
+        item = None
+        if tag in ("input", "select", "textarea") and attrs.get("type") != "hidden":
+            field_id = attrs.get("id")
+            caption = next((x["text"] for x in self.items if field_id and x.get("field_id")==field_id), "")
+            if caption:
+                path = " > ".join([s for _, s, _ in self.stack] + [segment])
+                self.items.append(dict(kind="Поле формы", selector=path, text=caption))
+        if tag in KINDS or (tag == "div" and attrs.get("class") == "notice"):
+            kind = KINDS.get(tag, "Объявление")
+            if tag == "a" and "button" in (attrs.get("class") or "").split():
+                kind = "Кнопка"
+            path = " > ".join([s for _, s, _ in self.stack] + [segment])
+            # Browsers insert tbody around bare rows.
+            path = re.sub(r"(table:nth-of-type\(\d+\)) > tr:", r"\1 tr:", path)
+            item = dict(kind=kind, selector=path, text=(attrs.get("alt") or "Фото") if tag == "img" else "")
+            if tag == "label":
+                item["field_id"] = attrs.get("for")
+            row, col = self.getpos()
+            start = self.lines[row-1] + col + len(self.get_starttag_text())
+            # Replace only a single literal text node, never markup or a child element.
+            match = re.match(r"([^<>]+)</" + tag + r">", self.source[start:])
+            if match and len(match[1]) <= 400 and tag not in VOID:
+                item["span"] = (start, start + len(match[1]))
+                item["content"] = unescape(match[1])
+            if match and tag in ("p","h1","h2","h3","h4","h5","h6"):
+                item["insert"] = start + match.end()
+            self.items.append(item)
+        if tag not in VOID:
+            self.stack.append((tag, segment, item))
+            self.counts.append(Counter())
+
+    def handle_endtag(self, tag):
+        if self.stack and self.stack[-1][0] == tag:
+            self.stack.pop()
+            self.counts.pop()
+
+    def handle_data(self, data):
+        if self.stack:
+            item = self.stack[-1][2]
+            if item is not None:
+                item["text"] += data
+
+
+def targets(files, name):
+    """Supplement static markup with the two JS templates of the training site."""
+    source = files[name]
+    parser = Elements(source)
+    parser.feed(source)
+    result = []
+
+    def add(kind, selector, text, **opts):
+        title = " ".join(text.split())
+        if title:
+            result.append(dict(kind=kind, selector=selector, label=title[:80], **opts))
+
+    for item in parser.items:
+        add(item["kind"], item["selector"], item["text"], content=item.get("content"), canInsert="insert" in item)
+    if name == "index.html" and 'catalog.js' in files and 'container.appendChild(card)' in source:
+        lessons = re.findall(r'\bid:\s*(\d+),\s*title:\s*"([^"]+)"', files["catalog.js"])
+        button = re.search(r"""lesson\.id \+ "'>([^<]+)</a>""", source)
+        parts = [("h2", "Заголовок", "Название"), (".meta", "Текст", "Дата и место"),
+                 (".price", "Текст", "Стоимость")]
+        if button:
+            parts.append(("a.button", "Кнопка", button[1]))
+        for child, kind, title in parts:
+            group = "#catalog > .card > " + child
+            add(kind, group, title + " · все карточки", count=len(lessons), caption=title)
+            for number, lesson in lessons:
+                path = f'#catalog > .card:has(> a[href="lesson.html?id={number}"]) > {child}'
+                add(kind, path, title + " · " + lesson, group=group)
+    if name == "lesson.html" and 'box.innerHTML' in source:
+        for path, kind, text in [
+            ("h1", "Заголовок", "Название занятия"), ("p:first-of-type", "Текст", "Описание"),
+            ("p:nth-of-type(2)", "Текст", "Условия занятия"),
+            ("a.button-secondary", "Кнопка", "Записаться"),
+            ("a[href='index.html']", "Кнопка", "Вернуться в каталог")
+        ]:
+            add(kind, "#lesson > " + path, text)
+    if len(result)>1500:
+        raise Blocked("Слишком много элементов на странице для визуального выбора.")
+    for i, item in enumerate(result):
+        item["id"] = f"{name}/{i}"
+    return result
+
+
+def pages_for(files):
+    names = [name for name in files if extension(name) in {".html",".htm"}]
+    if set(PAGES) == set(names) and "catalog.js" in files:
+        return PAGES
+    first = site_entry(names)
+    return {name:name for name in sorted(names, key=lambda n:(n!=first,n))}
+
+
+def images(files):
+    return [name for name in sorted(files)
+            if extension(name) in {".png",".jpg",".jpeg",".webp",".gif",".svg"}]
+
+
+def options(files):
+    return dict(revision=snapshot_hash(files), pages=[
+        dict(name=name, title=title, targets=targets(files, name)) for name, title in pages_for(files).items()
+    ])
+
+
+def resolve(card, files):
+    choice = card["visual"]
+    if choice["revision"] != snapshot_hash(files):
+        raise Blocked("Сайт изменился. Выберите элемент заново.")
+    name = choice["target"].rsplit("/",1)[0]
+    pages = pages_for(files)
+    if name not in pages or card["page"] not in (pages[name], PAGES.get(name)):
+        raise Blocked("Проверьте выбранную страницу.")
+    target = next((t for t in targets(files, name) if t["id"] == choice["target"]), None)
+    if not target or card["before"] != target["kind"] + " · " + target["label"]:
+        raise Blocked("Выберите элемент на странице ещё раз.")
+    if target["kind"] == "Изображение" and choice["effect"] != "frame":
+        raise Blocked("Для изображения доступна рамка.")
+    return name, target
+
+
+def visual_html(card, files):
+    name, target = resolve(card, files)
+    color = card["after"]
+    effect = card["visual"]["effect"]
+    if effect == "image":
+        path = card["after"]
+        if card["files"] != [name] or path not in images(files):
+            raise Blocked("Выберите изображение этого сайта.")
+        parser = Elements(files[name])
+        parser.feed(files[name])
+        index = next((x.get("insert") for x in parser.items if x["selector"]==target["selector"]), None)
+        if not index:
+            raise Blocked("Выберите обычный заголовок или абзац.")
+        url = quote(posixpath.relpath(path, posixpath.dirname(name) or "."))
+        html = f'<img src="{url}" alt="" style="display:block;max-width:100%;height:auto">'
+        return {name:files[name][:index]+html+files[name][index:]}
+    if effect == "move":
+        if card["files"] != [name]:
+            raise Blocked("Проверьте страницу перемещения.")
+        return {name: move_html(files[name], targets(files, name), target, card["after"])}
+    if effect == "content":
+        source = files[name]
+        parser = Elements(source)
+        parser.feed(source)
+        item = next((x for x in parser.items if x["selector"] == target["selector"]), None)
+        if not item or not item.get("span") or card["files"] != [name]:
+            raise Blocked("Здесь нет отдельного текстового фрагмента.")
+        if item["content"].strip() == card["after"].strip():
+            raise Blocked("Текст не изменился.")
+        start, end = item["span"]
+        return {name: source[:start] + escape(card["after"], quote=False) + source[end:]}
+    prop, value = {"background": ("background-color", color), "text": ("color", color),
+                   "frame": ("box-shadow", f"0 0 0 3px {color}")}[effect]
+    source = files[name]
+    if "</head>" not in source:
+        source = re.sub(r"^(\s*(?:<!doctype[^>]*>\s*)?(?:<html[^>]*>\s*)?)", r"\1<head></head>",source,count=1,flags=re.I)
+    if source.count("</head>") != 1 or card["files"] != [name]:
+        raise Blocked("Проверьте структуру страницы и область правки.")
+    # Equal specificity lets a later group change supersede an earlier single choice.
+    rule = f':where({target["selector"]}) {{ {prop}: {value} !important; }}'
+    line = f'  <style data-visual>{rule}</style>\n'
+    if line + "</head>" in source:
+        raise Blocked("Этот стиль уже применён.")
+    source = source.replace(line, "")
+    return {name: source.replace("</head>", line + "</head>")}
+
+
+def task_options(files, original):
+    """Offer the actual scope of a structured task without changing the operation."""
+    if original["questions"]:
+        return options(files)
+    operation = original.get("operation", "label")
+    lesson_id = None
+    if operation == "typo":
+        corrected_description(files["catalog.js"], original)
+        lesson_id = original["lesson_id"]
+    pages = []
+    names = list(PAGES) if operation == "year" else ["lesson.html" if operation == "typo" else "index.html"]
+    for name in names:
+        count = 1
+        text = original["before"]
+        if operation == "label":
+            group = next((t for t in targets(files, name)
+                          if t["kind"] == "Кнопка" and t.get("count")), None)
+            if not group:
+                raise Blocked("Не найдены кнопки каталога. Проверьте рабочую версию.")
+            selector, count = group["selector"], group["count"]
+            text = group["caption"]
+            label = f"Кнопки «{text}» во всех карточках ({count})"
+        elif operation == "filter":
+            if 'id="catalogFilter"' in files[name]:
+                raise Blocked("Фильтр уже есть в каталоге.")
+            selector, label = "#catalog", "Список занятий в каталоге"
+        elif operation == "year":
+            selector, label = "footer", "Подвал на всех четырёх страницах"
+        elif operation == "typo":
+            selector, label = "#lesson > p:first-of-type", f'Описание занятия «{original["lesson"]}»'
+        else:
+            raise Blocked("Не удалось определить область правки.")
+        kind = {"label":"Подпись", "year":"Год", "typo":"Текст", "filter":"Фильтр"}[operation]
+        item = dict(id=f"{name}/{operation}", selector=selector, label=label, count=count,
+                    kind=kind, text=text)
+        pages.append(dict(name=name, title=PAGES[name], targets=[item], lessonId=lesson_id))
+    return dict(revision=snapshot_hash(files), pages=pages, focus=operation)
+
+
+def verify_anchor(card, files, original):
+    choices = task_options(files, original)
+    anchor = card["anchor"]
+    if anchor["revision"] != choices["revision"]:
+        raise Blocked("Сайт изменился. Выберите элемент заново.")
+    match = next(((p, t) for p in choices["pages"] for t in p["targets"]
+                  if t["id"] == anchor["target"]), None)
+    if not match:
+        raise Blocked("Повторите выбор на сайте.")
+    page, target = match
+    if not choices.get("focus"):
+        if card.get("visual") or anchor["label"] != target["kind"] + " · " + target["label"]:
+            raise Blocked("Проверьте выбранный элемент.")
+        if card["page"] != page["title"]:
+            raise Blocked("Проверьте страницу выбранного элемента.")
+        return page["name"]
+    if choices["focus"] != card.get("operation", "label"):
+        raise Blocked("Вид правки не совпадает с выбранным элементом.")
+    if target["label"] != anchor["label"] or card["before"] != target["text"]:
+        raise Blocked("Выбранный элемент изменился. Повторите выбор на сайте.")
+    if card["page"] != original["page"]:
+        raise Blocked("Проверьте страницу выбранного элемента.")
+    return None
+
+
+def preset(files, operation, *, year=None, lesson=None):
+    """Derive a single allowed operation from current site data, independently of example IDs."""
+    if operation == "label":
+        return dict(operation="label", page="Каталог", files=["index.html"], before="", after="",
+                    title="Подписи кнопок каталога")
+    if operation == "filter":
+        return filter_fields("Бесплатно")
+    if operation == "year":
+        footer_years = [re.findall(r"<footer>[^<>]*?\b(\d{4})\b[^<>]*</footer>", files[path]) for path in PAGES]
+        if any(len(x)!=1 or x!=footer_years[0] for x in footer_years):
+            raise Blocked("В подвалах нет одного общего года.")
+        old = footer_years[0][0]
+        if year is not None and not re.fullmatch(r"[0-9]{4}",year):
+            raise Blocked("Введите год из четырёх цифр.")
+        return year_fields(old, year or old)
+    if operation == "typo":
+        matches = re.findall(r'\btitle:\s*"([^"]+)"[^{}]*?description:\s*"[^"]*програмирования[^"]*"', files["catalog.js"])
+        if lesson not in matches:
+            if len(matches) != 1:
+                raise Blocked("Нет однозначной опечатки в описании.")
+            lesson = matches[0]
+        return typo_fields(lesson)
+    raise Blocked("Выберите инструмент редактора.")
+
+
+def editor_options(files, original, training=True):
+    data = options(files)
+    data["tools"] = {}
+    data["movement"] = "free"
+    for page in data["pages"]:
+        add_placements(files[page["name"]], page["targets"])
+    data["images"] = images(files)
+    if not training:
+        return data
+    default = None if original["questions"] else original.get("operation", "label")
+    data["suggestion"] = default
+    for op in ("label", "year", "filter", "typo"):
+        try:
+            values = preset(files, op, year=original.get("after") if default=="year" else None,
+                            lesson=original.get("lesson"))
+            operation = task_options(files, dict(values, questions=[]))
+            if op == "label":
+                values["before"] = operation["pages"][0]["targets"][0]["text"]
+                values["after"] = original["after"] if default == op else values["before"]
+            data["tools"][op] = dict(pages=operation["pages"], values=values)
+        except Blocked as error:
+            data["tools"][op] = dict(error=str(error))
+    return data
