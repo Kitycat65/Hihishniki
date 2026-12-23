@@ -32,8 +32,11 @@ from app.config import (
 from app.services.git_sandbox import (
     GitSandbox,
     SandboxError,
+    tracked_files,
 )
 from app.services.site_files import extension, site_entry
+
+DEFAULT_SITE_FILES = ("index.html", "lesson.html", "signup.html", "about.html", "styles.css", "catalog.js")
 
 # Shared singleton sandbox instance used by all routers & preview routes
 sandbox = GitSandbox(STORAGE_DIR, preview_base="/preview/staging")
@@ -65,10 +68,18 @@ class RollbackPreviewResult:
     file_diffs: list[dict[str, Any]]
 
 
-def resolve_sandbox_page(page_text: str, files: list[str], available: list[str]) -> str:
+def resolve_sandbox_page(
+    page_text: str,
+    files: list[str],
+    available: list[str] | None = None,
+) -> str:
     """Resolve the card's page against this project's tracked HTML files."""
-    pages = sorted((name for name in available if extension(name) in {".html", ".htm"}),
-                   key=len, reverse=True)
+    avail = list(available) if available is not None else list(DEFAULT_SITE_FILES)
+    pages = sorted(
+        (name for name in avail if extension(name) in {".html", ".htm"}),
+        key=len,
+        reverse=True,
+    )
     if page_text in pages:
         return page_text
     for name in pages:
@@ -77,13 +88,14 @@ def resolve_sandbox_page(page_text: str, files: list[str], available: list[str])
     return next((name for name in _normalize_task_files(files, pages)), site_entry(pages) or "index.html")
 
 
-def _normalize_task_files(files, available) -> list[str]:
+def _normalize_task_files(files: list[str], available: Any = None) -> list[str]:
+    avail = available if available is not None else DEFAULT_SITE_FILES
     result: list[str] = []
     for raw in files or []:
         cleaned = (raw or "").strip().replace("\\", "/").lstrip("/")
-        if cleaned not in available and cleaned.startswith("site/"):
+        if cleaned not in avail and cleaned.startswith("site/"):
             cleaned = cleaned[len("site/") :]
-        if cleaned in available and cleaned not in result:
+        if cleaned in avail and cleaned not in result:
             result.append(cleaned)
     return result
 
@@ -219,6 +231,196 @@ def _call_qwen_llm(user_prompt: str) -> tuple[str, dict[str, str]]:
 
 
 # ---------------------------------------------------------------------------
+# Clarifier Agent (Free-mode chat <-> Strict task card)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ClarifierResult:
+    mode: str
+    assistant_reply: str
+    needs_clarification: bool
+    card: dict[str, Any]
+
+
+CLARIFIER_SYSTEM_PROMPT = """Ты — ИИ-агент-уточнитель для веб-сервиса внесения правок на сайт под контролем человека.
+Твоя задача: превратить свободное (в том числе расплывчатое или «левое», вроде «сделай всё классно») сообщение заказчика в чёткую карточку задачи, НЕ придумывая требования за заказчика.
+
+ЖЁСТКИЕ ПРАВИЛА:
+1. Один запрос = ОДНА задача. Никогда не дроби запрос на несколько задач.
+2. Используй только файлы проекта из списка available_site_files.
+   Если правка касается всех страниц (например, кнопка/шапка/футер на всех страницах), укажи все нужные файлы в массиве "files".
+3. Если запрос расплывчатый, неполный или не указано, ЧТО и ГДЕ именно менять:
+   - Поставь "needs_clarification": true.
+   - Сформируй 2–4 коротких, конкретных уточняющих вопроса в "unresolved_critical_questions" и продублируй их в "questions".
+   - В "assistant_reply" вежливо и кратко (2–4 предложения) объясни, что нужно уточнить, и перечисли вопросы.
+4. Если пользователь прислал ответы на вопросы (в поле user_reply) или исходный запрос уже полностью конкретный:
+   - Аккуратно заполни поля карточки: title, page, files, change, expected_result, acceptance_checks (минимум 1 проверяемый критерий).
+   - Убери решённые вопросы из "unresolved_critical_questions" (если всё ясно — оставь массив пустым [] и поставь "needs_clarification": false).
+   - В "assistant_reply" подтверди, что карточка заполнена и готова к проверке и подтверждению человеком.
+5. Верни ТОЛЬКО валидный JSON без markdown-обёртки:
+{
+  "assistant_reply": "Короткий ответ оператору/заказчику на русском",
+  "needs_clarification": true,
+  "card": {
+    "title": "Краткое название задачи",
+    "page": "Название страницы или файла, например index.html",
+    "files": ["index.html"],
+    "change": "Что именно изменить",
+    "expected_result": "Какой результат ожидается",
+    "acceptance_checks": ["Проверяемый критерий приёмки"],
+    "questions": ["Вопрос 1", "Вопрос 2"],
+    "unresolved_critical_questions": ["Критический вопрос 1"]
+  }
+}"""
+
+
+def _call_clarifier_llm(prompt: str, available_files: list[str]) -> ClarifierResult:
+    if not LLM_BASE_URL:
+        raise RuntimeError("LLM_BASE_URL не задан в .env")
+
+    endpoint = LLM_BASE_URL.rstrip("/")
+    if not endpoint.endswith("/chat/completions"):
+        endpoint = f"{endpoint}/chat/completions"
+
+    headers = {"Content-Type": "application/json"}
+    if LLM_API_KEY:
+        headers["Authorization"] = f"Bearer {LLM_API_KEY}"
+
+    payload = {
+        "model": LLM_MODEL,
+        "temperature": 0.2,
+        "messages": [
+            {"role": "system", "content": CLARIFIER_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+    }
+
+    with httpx.Client(timeout=LLM_TIMEOUT_SECONDS) as client:
+        response = client.post(endpoint, headers=headers, json=payload)
+        response.raise_for_status()
+        data = response.json()
+
+    content = data["choices"][0]["message"]["content"]
+    parsed = _extract_json_object(content)
+    raw_card = parsed.get("card") or {}
+    files = _normalize_task_files(raw_card.get("files") or [], available_files)
+    unresolved = [str(q).strip() for q in (raw_card.get("unresolved_critical_questions") or []) if str(q).strip()]
+    questions = [str(q).strip() for q in (raw_card.get("questions") or unresolved) if str(q).strip()]
+    checks = [str(c).strip() for c in (raw_card.get("acceptance_checks") or []) if str(c).strip()]
+    needs_clarification = bool(parsed.get("needs_clarification", bool(unresolved)))
+
+    card = {
+        "title": str(raw_card.get("title") or "").strip(),
+        "page": str(raw_card.get("page") or "").strip(),
+        "files": files,
+        "change": str(raw_card.get("change") or "").strip(),
+        "expected_result": str(raw_card.get("expected_result") or "").strip(),
+        "acceptance_checks": checks,
+        "questions": questions,
+        "unresolved_critical_questions": unresolved,
+    }
+    reply = str(parsed.get("assistant_reply") or "").strip()
+    if not reply:
+        reply = (
+            "Нужны уточнения перед передачей агенту. Ответьте на вопросы ниже."
+            if needs_clarification
+            else "Карточка задачи обновлена. Проверьте поля и подтвердите передачу агенту."
+        )
+    return ClarifierResult(
+        mode="llm",
+        assistant_reply=reply,
+        needs_clarification=needs_clarification,
+        card=card,
+    )
+
+
+def _generate_mock_clarification(
+    source_message: str,
+    current_card: dict[str, Any],
+    available_files: list[str],
+    user_reply: str = "",
+) -> ClarifierResult:
+    text_all = f"{source_message}\n{user_reply}".strip()
+    low = text_all.lower()
+    vague_markers = ("классно", "красиво", "лучше", "удобнее", "прикольно", "норм", "как-нибудь", "поправь всё")
+    is_vague = (len(text_all) < 25 or any(m in low for m in vague_markers)) and not user_reply.strip()
+
+    if is_vague:
+        qs = [
+            f"На какой именно странице сайта нужно внести изменения ({', '.join(available_files[:4])})?",
+            "Какой конкретно элемент нужно изменить (заголовок, кнопка, текст, цвета, форма)?",
+            "Какой точный результат вы ожидаете увидеть после правки?",
+        ]
+        return ClarifierResult(
+            mode="mock",
+            assistant_reply=(
+                "Запрос сейчас слишком общий — чтобы не сломать сайт и не гадать, уточните, пожалуйста:\n"
+                + "\n".join(f"{i+1}. {q}" for i, q in enumerate(qs))
+            ),
+            needs_clarification=True,
+            card={
+                "title": current_card.get("title") or "Уточнение запроса заказчика",
+                "page": current_card.get("page") or "",
+                "files": current_card.get("files") or [],
+                "change": current_card.get("change") or "",
+                "expected_result": current_card.get("expected_result") or "",
+                "acceptance_checks": current_card.get("acceptance_checks") or [],
+                "questions": qs,
+                "unresolved_critical_questions": qs,
+            },
+        )
+
+    files = _normalize_task_files(current_card.get("files") or [], available_files)
+    for fname in available_files:
+        if fname.lower() in low and fname not in files:
+            files.append(fname)
+    if not files:
+        files = [site_entry(available_files) or "index.html"]
+
+    change_desc = user_reply.strip() or source_message.strip()
+    return ClarifierResult(
+        mode="mock",
+        assistant_reply="Уточнения учтены, карточка задачи заполнена. Проверьте поля справа и подтвердите передачу агенту.",
+        needs_clarification=False,
+        card={
+            "title": current_card.get("title") or source_message.strip()[:80],
+            "page": current_card.get("page") or files[0],
+            "files": files,
+            "change": change_desc,
+            "expected_result": current_card.get("expected_result") or f"На странице {files[0]} применено изменение: {change_desc}",
+            "acceptance_checks": current_card.get("acceptance_checks") or [f"Изменение отображается корректно в {files[0]} без поломки вёрстки"],
+            "questions": current_card.get("questions") or [],
+            "unresolved_critical_questions": [],
+        },
+    )
+
+
+def run_clarifier_agent(
+    *,
+    source_message: str,
+    current_card: dict[str, Any],
+    user_reply: str = "",
+    requested_mode: str = "auto",
+    available_files: list[str] | None = None,
+) -> ClarifierResult:
+    avail = list(available_files) if available_files is not None else list(DEFAULT_SITE_FILES)
+    effective_mode = requested_mode if requested_mode in ("llm", "mock") else AGENT_MODE
+    if effective_mode == "auto":
+        effective_mode = "llm" if LLM_BASE_URL else "mock"
+
+    if effective_mode == "llm":
+        prompt_payload = {
+            "source_message": source_message,
+            "current_card": current_card,
+            "user_reply": user_reply,
+            "available_site_files": avail,
+        }
+        return _call_clarifier_llm(json.dumps(prompt_payload, ensure_ascii=False, indent=2), avail)
+
+    return _generate_mock_clarification(source_message, current_card, avail, user_reply)
+
+
+# ---------------------------------------------------------------------------
 # Smart Built-in Mock Generator (Works out-of-the-box before Qwen key arrives)
 # ---------------------------------------------------------------------------
 
@@ -303,7 +505,9 @@ def _generate_mock_patches(
         r"«([^»]{1,80})»",
         task_payload.get("change", "") + " " + task_payload.get("source_message", ""),
     )
-    if len(quoted) >= 2 and quoted[0] != quoted[1]:
+    # Только если ни одно точное правило выше не сработало (иначе цитаты из описания
+    # вроде «Основы Python» / «м» ошибочно превращаются в замену текста).
+    if not patches and len(quoted) >= 2 and quoted[0] != quoted[1]:
         old_str, new_str = quoted[0], quoted[1]
         for path in list(dict.fromkeys(target_files + ["index.html", "catalog.js"])):
             if path not in site_snapshot:
@@ -372,6 +576,34 @@ def run_agent(
     else:
         summary, changed_map = _generate_mock_patches(task_payload, site_snapshot, previous_attempt)
 
+    return stage_changes(
+        project_slug,
+        task_id,
+        task_payload,
+        effective_mode,
+        changed_map,
+        summary,
+        prompt_used,
+        names=names,
+        expected_base=base,
+    )
+
+
+def stage_changes(
+    project_slug,
+    task_id,
+    task_payload,
+    effective_mode,
+    changed_map,
+    summary,
+    prompt_used,
+    *,
+    names: list[str] | None = None,
+    expected_base: str | None = None,
+):
+    """Shared staging and diff for the team bridge and a validated local editor."""
+    if names is None:
+        names = tracked_files(sandbox._project(project_slug))
     page = resolve_sandbox_page(task_payload.get("page", ""), task_payload.get("files") or [], names)
     task_files = _normalize_task_files(task_payload.get("files") or [], names)
     safe_title = _normalize_title_for_sandbox(task_payload.get("title", ""), task_id)
@@ -383,7 +615,7 @@ def run_agent(
         page=page,
         task_files=task_files,
         changed_files=changed_map,
-        expected_base=base,
+        expected_base=expected_base,
     )
 
     changes = stage_res.get("changes") or []

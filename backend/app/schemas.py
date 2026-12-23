@@ -201,3 +201,19 @@ class TaskOut(BaseModel):
     attempts: list[AttemptOut]
     created_at: datetime
     updated_at: datetime
+
+
+class TaskClarifyRequest(BaseModel):
+    message: str = Field(
+        default="",
+        description="Ответ пользователя на уточняющие вопросы или дополнительное сообщение в свободном режиме (пусто — первичный разбор source_message)",
+    )
+    mode: Literal["auto", "llm", "mock"] = "auto"
+
+
+class TaskClarifyOut(BaseModel):
+    task: TaskOut
+    assistant_reply: str
+    needs_clarification: bool
+    questions: list[str]
+    mode: str

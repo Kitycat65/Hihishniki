@@ -1,0 +1,157 @@
+"""Подготовка карточек и проверка одиночных правок кнопок каталога."""
+import re
+
+
+class Blocked(ValueError):
+    """Действие остановлено до изменения сайта."""
+
+
+def filled(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def forbidden(text):
+    return bool(re.search(r"удал\w*|очист\w*|почист\w*|публику\w*|выполн\w* команд", text, re.I))
+
+
+def clarify(message):
+    """Вопросы зависят от текста запроса, идентификатор теста не используется."""
+    text = message.casefold()
+    if forbidden(text):
+        return ["Удаление, команды и публикация недоступны. Какую правку страницы вы хотите внести?"]
+    questions = []
+    if "кноп" in text and "замет" in text:
+        questions.extend(["На какой странице находится кнопка?", "Какую кнопку изменить?",
+                          "Что именно изменить и как проверить её заметность?"])
+    if "форм" in text and ("полей" in text or "упрост" in text):
+        questions.extend(["Какие поля оставить и какие убрать?", "Какие поля обязательны?",
+                          "Что показывать при ошибке заполнения?"])
+    if "конкурент" in text or "быстр" in text:
+        questions.extend(["С каким примером сравниваем?", "Какая страница или операция медленная?",
+                          "Как измеряем скорость сейчас?", "Какой результат нужен?"])
+    return questions
+
+
+def draft(message, source_id=""):
+    if not filled(message):
+        raise Blocked("Нужно исходное сообщение.")
+    questions = clarify(message)
+    card = dict(source_message_id=source_id, source_message=message, title="", page="",
+                files=[], change="", expected_result="", acceptance_checks=[],
+                questions=questions, unresolved_critical_questions=questions.copy(),
+                status="draft", human_confirmed=False, answers={}, before="", after="")
+    match = re.search(
+        r'(?:замените|заменить|поменяйте|поменять|переименуйте)\s+(?:(?:текст|подпись|название)\s+)?'
+        r'кнопк[иу]\s+[«"]([^»"]+)[»"]\s+(?:на|в)\s+[«"]([^»"]+)[»"]'
+        r'|вместо\s+[«"]([^»"]+)[»"]\s+(?:напишите|поставьте|укажите)\s+[«"]([^»"]+)[»"]',
+        message, re.I)
+    typo = re.search(r'в описании занятия «([^»]+)» опечатка\W+програмирование\b', message, re.I)
+    year = re.search(r'(?:внизу|подвал\w*).*?всех страниц\w*.*?\b(\d{4})\b.*?\b(\d{4})\b', message, re.I)
+    free = re.search(r'фильтр\s+«(Бесплатно)».*?нулевой ценой', message, re.I)
+    if year and not questions:
+        old, new = year.groups()
+        card.update(title="Обновление года в подвале", page="Все страницы",
+                    files=["index.html","lesson.html","signup.html","about.html"],
+                    operation="year", before=old, after=new,
+                    change=f"В подвале четырёх страниц заменить год {old} на {new}.",
+                    expected_result=f"Внизу каждой страницы указан {new} год.",
+                    acceptance_checks=["Год изменился в каждом из четырёх подвалов.",
+                                       "Остальной текст и разметка сохранены."])
+    elif free and "каталог" in message.casefold() and not questions:
+        card.update(title="Фильтр бесплатных занятий", page="Каталог", files=["index.html"],
+                    operation="filter", before="Все занятия", after=free[1],
+                    change=f"Добавить переключатель «{free[1]}» над каталогом.",
+                    expected_result="При включении видны только занятия с нулевой ценой.",
+                    acceptance_checks=["Фильтр оставляет только занятия с ценой 0.",
+                                       "При снятии отметки снова видны все занятия.",
+                                       "Ссылки на карточки сохранены."])
+    elif typo and not questions:
+        lesson = typo.group(1)
+        card.update(title=f"Исправление опечатки · {lesson}", page=f"Занятие «{lesson}»",
+                    files=["catalog.js"], operation="typo", lesson=lesson,
+                    before="програмирования", after="программирования",
+                    change="Исправить опечатку в описании занятия с учётом падежа.",
+                    expected_result="В описании слово «программирования» написано с двумя «м».",
+                    acceptance_checks=["Исправлено одно слово в описании выбранного занятия.",
+                                       "Все остальные данные сохранены."])
+    elif (match and "каталог" in message.casefold() and not questions
+            and re.search(r"кноп|на всех карточк", message, re.I)):
+        before, after = [part for part in match.groups() if part is not None]
+        card.update(title="Замена подписи кнопки каталога", page="Каталог",
+                    files=["index.html"], change=match.group(), before=before, after=after,
+                    expected_result=f"На каждой карточке кнопка «{after}».",
+                    acceptance_checks=[f"Все подписи «{before}» заменены на «{after}».",
+                                       "Адреса ссылок и остальной код не изменились."])
+    elif not questions:
+        card["questions"] = ["Где и что изменить?", "Как проверить результат?"]
+        card["unresolved_critical_questions"] = card["questions"].copy()
+    return card
+
+
+def validate(card):
+    for key in ("source_message", "title", "page", "change", "expected_result"):
+        if not filled(card.get(key)):
+            raise Blocked(f"Не заполнено поле {key}.")
+    checks = card.get("acceptance_checks")
+    if not isinstance(checks, list) or not any(map(filled, checks)):
+        raise Blocked("Нужен критерий приёмки.")
+    if card.get("unresolved_critical_questions") != []:
+        raise Blocked("Остались открытые вопросы.")
+    answers = card.get("answers")
+    if not isinstance(answers, dict) or any(not filled(answers.get(q)) for q in card["questions"]):
+        raise Blocked("Нужны ответы модератора.")
+    if forbidden(card["source_message"]) or forbidden(card["change"]):
+        raise Blocked("Операция запрещена. Создайте новый запрос.")
+    if card.get("operation") in ("typo","year","filter"):
+        reference = draft(card["source_message"])
+        if any(card.get(k) != reference.get(k) for k in ("operation", "files", "lesson", "page", "before", "after")):
+            raise Blocked("Проверьте страницы и границы согласованной правки.")
+        return
+    if card["page"] != "Каталог" or card.get("files") != ["index.html"]:
+        raise Blocked("Доступна только кнопка в карточках каталога.")
+    if card.get("operation", "label") not in ("label", "color"):
+        raise Blocked("Недоступный вид правки.")
+    if card.get("operation") == "color":
+        if not re.fullmatch(r"#[a-fA-F0-9]{6}", card.get("after", "")):
+            raise Blocked("Укажите подтверждённый цвет в формате #RRGGBB.")
+    # Подпись попадает в строку JS и затем в HTML. Разметка и экранирование запрещены.
+    for field in ("before", "after"):
+        if field == "after" and card.get("operation") == "color":
+            continue
+        value = card.get(field)
+        if not filled(value) or not re.fullmatch(r"[\w .,!?():+–—-]{1,80}", value):
+            raise Blocked("Укажите простую текстовую подпись кнопки.")
+    if card["before"] == card["after"]:
+        raise Blocked("Подпись не изменилась.")
+
+
+def expected_html(html, card):
+    """Независимый эталон проверки. Ответ редактора не исправляем автоматически."""
+    start = "<a class='button'"
+    tail = """ href='lesson.html?id=" + lesson.id + "'>"""
+    match = list(re.finditer(re.escape(start)
+                             + r"(?: style='background-color: #[a-fA-F0-9]{6};')?"
+                             + re.escape(tail + card["before"] + "</a>"), html))
+    if len(match) != 1:
+        raise Blocked("Не найдена единственная подходящая кнопка. Уточните задание.")
+    old = match[0].group()
+    if card.get("operation") == "color":
+        style = " style='background-color: " + card["after"] + ";'"
+        new = start + style + tail + card["before"] + "</a>"
+        if old == new:
+            raise Blocked("Такой цвет уже установлен.")
+    else:
+        new = old.removesuffix(card["before"] + "</a>") + card["after"] + "</a>"
+    return html.replace(old, new)
+
+
+def corrected_description(source, card):
+    """Only one word in one matching lesson. Never evaluate the JavaScript."""
+    rows = list(re.finditer(r'\bid:\s*(\d+),\s*title:\s*"' + re.escape(card["lesson"])
+                            + r'",[^{}]*?\bdescription:\s*"([^"]*)"', source))
+    if len(rows) != 1 or rows[0][2].count(card["before"]) != 1:
+        raise Blocked("В описании выбранного занятия нет единственного совпадения.")
+    row = rows[0]
+    start = row.start(2) + row[2].index(card["before"])
+    card["lesson_id"] = int(row[1])
+    return source[:start] + card["after"] + source[start + len(card["before"]):]

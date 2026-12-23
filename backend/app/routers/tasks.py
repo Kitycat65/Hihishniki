@@ -22,6 +22,8 @@ from app.schemas import (
     RollbackConfirmRequest,
     RollbackPreviewOut,
     RunAgentRequest,
+    TaskClarifyOut,
+    TaskClarifyRequest,
     TaskCreate,
     TaskDeclineRequest,
     TaskFromCaseMessage,
@@ -35,6 +37,7 @@ from app.services.agent_bridge import (
     preview_rollback,
     resolve_sandbox_page,
     run_agent,
+    run_clarifier_agent,
 )
 from app.services.fsm import (
     build_draft_preset_for_case_message,
@@ -48,7 +51,7 @@ router = APIRouter(prefix="/api/tasks", tags=["Tasks & Human-in-the-Loop Workflo
 
 
 def _get_project_or_default(db: Session, project_id: int | None) -> Project:
-    if project_id is not None:
+    if project_id is not None and project_id > 0:
         proj = db.query(Project).filter(Project.id == project_id).first()
     else:
         proj = db.query(Project).filter(Project.slug == DEFAULT_PROJECT_SLUG).first()
@@ -143,8 +146,8 @@ def list_tasks(
     if status is not None:
         query = query.filter(Task.status == status)
     tasks = query.order_by(Task.id.desc()).all()
-    project_files = {}
-    results = []
+    project_files: dict[int, list[str]] = {}
+    results: list[TaskOut] = []
     for task in tasks:
         if task.project_id not in project_files:
             project_files[task.project_id] = tracked_files(Path(task.project.repo_path))
@@ -162,7 +165,7 @@ def create_task(
     task = Task(
         project_id=project.id,
         source_message_id=payload.source_message_id.strip(),
-        source_message=payload.source_message.strip(),
+        source_message=payload.source_message,
         title=payload.title.strip(),
         page=payload.page.strip(),
         change=payload.change.strip(),
@@ -282,6 +285,9 @@ def update_task(
 
     updated_fields: list[str] = []
     data = payload.model_dump(exclude_unset=True)
+    # По ТЗ исходный текст обращения заказчика сохраняется без изменений
+    if task.source_message:
+        data.pop("source_message", None)
     for field_name, value in data.items():
         if isinstance(value, str):
             value = value.strip()
@@ -304,6 +310,92 @@ def update_task(
     db.commit()
     db.refresh(task)
     return serialize_task(task)
+
+
+@router.post("/{task_id}/clarify", response_model=TaskClarifyOut)
+def clarify_task_with_agent(
+    task_id: int,
+    payload: TaskClarifyRequest | None = None,
+    x_actor: str = Header(default="operator"),
+    db: Session = Depends(get_db),
+) -> TaskClarifyOut:
+    """Агент-уточнитель: разбирает свободный/расплывчатый запрос, задаёт 2–4 вопроса или заполняет карточку задачи."""
+    req = payload or TaskClarifyRequest()
+    task = _get_task_or_404(db, task_id)
+    if task.status in ("in_progress", "accepted"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Нельзя уточнять карточку в статусе {task.status!r}",
+        )
+
+    available_files = tracked_files(Path(task.project.repo_path))
+    current_card = {
+        "title": task.title,
+        "page": task.page,
+        "files": task.files,
+        "change": task.change,
+        "expected_result": task.expected_result,
+        "acceptance_checks": task.acceptance_checks,
+        "questions": task.questions,
+        "unresolved_critical_questions": task.unresolved_critical_questions,
+    }
+    try:
+        res = run_clarifier_agent(
+            source_message=task.source_message,
+            current_card=current_card,
+            user_reply=req.message.strip(),
+            requested_mode=req.mode,
+            available_files=available_files,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Ошибка агента-уточнителя: {exc}") from exc
+
+    card = res.card
+    if card.get("title"):
+        task.title = card["title"]
+    if card.get("page"):
+        task.page = card["page"]
+    if card.get("files"):
+        task.files = card["files"]
+    if card.get("change"):
+        task.change = card["change"]
+    if card.get("expected_result"):
+        task.expected_result = card["expected_result"]
+    if card.get("acceptance_checks"):
+        task.acceptance_checks = card["acceptance_checks"]
+    task.questions = card.get("questions") or []
+    task.unresolved_critical_questions = card.get("unresolved_critical_questions") or []
+
+    if task.status in ("confirmed", "declined"):
+        task.human_confirmed = False
+        task.status = "draft"
+
+    log_audit(
+        db,
+        event_type="task_clarified",
+        actor=x_actor,
+        project_id=task.project_id,
+        task_id=task.id,
+        summary=(
+            f"Агент-уточнитель ({res.mode}) обработал задачу #{task.id}: "
+            f"{'требуются уточнения' if res.needs_clarification else 'карточка готова к проверке'}"
+        ),
+        details={
+            "mode": res.mode,
+            "user_reply": req.message.strip(),
+            "needs_clarification": res.needs_clarification,
+            "questions": task.unresolved_critical_questions,
+        },
+    )
+    db.commit()
+    db.refresh(task)
+    return TaskClarifyOut(
+        task=serialize_task(task, available_files),
+        assistant_reply=res.assistant_reply,
+        needs_clarification=res.needs_clarification,
+        questions=task.unresolved_critical_questions,
+        mode=res.mode,
+    )
 
 
 @router.post("/{task_id}/confirm", response_model=TaskOut)
@@ -418,6 +510,10 @@ def run_agent_for_task(
     x_actor: str = Header(default="operator"),
     db: Session = Depends(get_db),
 ) -> TaskOut:
+    return execute_attempt(task_id, payload, x_actor, db, run_agent)
+
+
+def execute_attempt(task_id, payload, x_actor, db, generate) -> TaskOut:
     req = payload or RunAgentRequest()
     task = _get_task_or_404(db, task_id)
 
@@ -444,8 +540,8 @@ def run_agent_for_task(
 
     attempt_no = len(task.attempts) + 1
     previous_rejected: dict[str, Any] | None = None
-    if task.attempts and task.attempts[-1].decision == "rejected":
-        last = task.attempts[-1]
+    last = next((a for a in reversed(task.attempts) if a.decision == "rejected"), None)
+    if last:
         previous_rejected = {
             "number": last.number,
             "comment": last.comment,
@@ -477,7 +573,7 @@ def run_agent_for_task(
     }
 
     try:
-        result = run_agent(
+        result = generate(
             project_slug=task.project.slug,
             task_id=task.id,
             task_payload=task_payload,
@@ -782,7 +878,10 @@ def _confirm_reversal(
     db.execute(text("BEGIN IMMEDIATE"))
     task = _get_task_or_404(db, task_id)
     target = _reversal_target(task, undo)
-    stage_id = (req.stage_id or task.rollback_staging_name or "").strip()
+    raw_stage_id = (req.stage_id or "").strip()
+    if not undo and raw_stage_id.lower() == "string":
+        raw_stage_id = ""
+    stage_id = raw_stage_id or task.rollback_staging_name or ""
     if not stage_id:
         raise HTTPException(
             status_code=400,

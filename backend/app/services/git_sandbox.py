@@ -71,9 +71,18 @@ def tracked_files(repo):
     return [name for name in raw.decode("utf-8").split("\0") if name]
 
 
-def site_contents(root, names, *, conflict_preview=False):
+def site_contents(root, names=None, *, conflict_preview=False):
     if not root.is_dir():
         raise SandboxError("Копия сайта отсутствует.", 404)
+    if names is None:
+        if (root / ".git").exists():
+            names = tracked_files(root)
+        else:
+            names = [
+                p.relative_to(root).as_posix()
+                for p in sorted(root.rglob("*"))
+                if p.is_file() and ".git" not in p.relative_to(root).parts
+            ]
     files = {}
     for name in names:
         path = safe_path(root, *path_parts(name))
