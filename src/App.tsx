@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { flushSync } from 'react-dom'
 import { loadHome, uploadSite, ZipEncodingRequired, type ZipEncoding } from './shared/api'
 import ProjectPanel from './features/projects/ProjectPanel'
 import { ChartColumn, Menu } from 'lucide-react'
@@ -519,11 +520,31 @@ export default function App() {
       <ChartColumn size={mobile ? 18 : 24}/>Обзор сайта
     </button>
   )
+
+function toggleTheme() {
+  const change = () =>
+    setTheme(current => current === 'light' ? 'dark' : 'light')
+
+  if (
+    !document.startViewTransition ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    change()
+    return
+  }
+
+  const transition = document.startViewTransition(() => {
+    flushSync(change)
+  })
+
+  void transition.ready.catch(() => {})
+}
+
   const nextTheme = theme === 'light' ? 'Тёмная тема' : 'Светлая тема'
   const themeButton = (
     <button type="button" className="header-button theme-toggle"
       aria-label={nextTheme} title={nextTheme}
-      onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')}>
+      onClick={toggleTheme}>
       {theme === 'light' ? <Moon aria-hidden="true"/> : <Sun aria-hidden="true"/>}
       {!mobile && nextTheme}
     </button>
