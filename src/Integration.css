@@ -1349,3 +1349,110 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
     transition-duration: 70ms;
   }
 }
+
+/* ===== АНИМАЦИЯ ГЛАВНОГО ОКНА ===== */
+
+/* Логотип */
+button.welcome-logo {
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+
+  /* Появление и покачивание логотипа */
+  .welcome .welcome-logo {
+    animation:
+      welcome-logo-in 600ms cubic-bezier(.2, .8, .25, 1) backwards,
+      welcome-float 4s ease-in-out 600ms infinite;
+  }
+
+  /* Останавливаем покачивание при вводе текста */
+  .welcome:has(.chat-input:focus-within) .welcome-logo {
+    animation-play-state: running, paused;
+  }
+
+  /* Появление элементов главного окна */
+  .welcome .compose > h2,
+  .welcome .compose > .request-mode-container,
+  .welcome .compose > .chat-input,
+  .welcome .compose > small {
+    animation: welcome-rise 420ms
+      cubic-bezier(.22, 1, .36, 1) 150ms backwards;
+  }
+
+  /* Задержка появления переключателя */
+  .welcome .compose > .request-mode-container {
+    animation-delay: 270ms;
+  }
+
+  /* Задержка появления поля ввода */
+  .welcome .compose > .chat-input,
+  .welcome .compose > small {
+    animation-delay: 390ms;
+  }
+
+  /* Сразу показываем элемент при фокусе */
+  .welcome .compose > .request-mode-container:focus-within,
+  .welcome .compose > .chat-input:focus-within {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  /* Плавное увеличение логотипа */
+  @keyframes welcome-logo-in {
+    from {
+      opacity: 0;
+      scale: .88;
+    }
+
+    to {
+      opacity: 1;
+      scale: 1;
+    }
+  }
+
+  /* Медленное покачивание */
+  @keyframes welcome-float {
+    0%, 100% {
+      translate: 0 0;
+    }
+
+    50% {
+      translate: 0 -7px;
+    }
+  }
+
+  /* Появление элементов снизу */
+  @keyframes welcome-rise {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+/* Размер логотипа без названия */
+.welcome .welcome-logo img {
+  width: 37.6%;
+  height: 34.2%;
+  object-fit: contain;
+}
+
+/* Мобильная версия */
+@media (max-width: 480px) {
+  .welcome .welcome-logo img {
+    position: static;
+    transform: none;
+    height: auto;
+  }
+}

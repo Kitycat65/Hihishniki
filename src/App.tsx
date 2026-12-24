@@ -65,9 +65,85 @@ function Landing({home,busy,create}:{
   }
   return <div className="workspace site-enter">
     <section className="chat-panel welcome">
-      <div className="welcome-logo">
-        <img src={logo} alt="Хихишники"/>
-      </div>
+      <button
+  type="button"
+  className="welcome-logo"
+  aria-label="Подбросить логотип Хихишники"
+  onClick={e => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+
+    const button = e.currentTarget
+
+    if (button.getAnimations().some(a => a.id === 'logo-jump')) return
+
+    button.animate([
+          {
+            transform: 'translateY(0) scale(1)',
+            easing: 'ease-in-out'
+          },
+
+          // Сжимается перед прыжком
+          {
+            transform: 'translateY(8px) scale(1.12, .80)',
+            offset: .16,
+            easing: 'ease-in'
+          },
+
+          // Вытягивается при взлёте
+          {
+            transform: 'translateY(-7px) scale(.93, 1.10)',
+            offset: .26,
+            easing: 'cubic-bezier(.2,.7,.5,1)'
+          },
+
+          // Верхняя точка прыжка
+          {
+            transform: 'translateY(-25px) scale(1)',
+            offset: .46,
+            easing: 'ease-in'
+          },
+
+          // Падает вниз
+          {
+            transform: 'translateY(-4px) scale(.96, 1.07)',
+            offset: .66,
+            easing: 'ease-out'
+          },
+
+          // Сминается при приземлении
+          {
+            transform: 'translateY(9px) scale(1.15, .77)',
+            offset: .74,
+            easing: 'ease-out'
+          },
+
+          // Небольшой отскок
+          {
+            transform: 'translateY(-4px) scale(.98, 1.04)',
+            offset: .86,
+            easing: 'ease-in-out'
+          },
+
+          // Последнее лёгкое сжатие
+          {
+            transform: 'translateY(1px) scale(1.03, .97)',
+            offset: .94,
+            easing: 'ease-out'
+          },
+
+          // Возвращение в исходное состояние
+          {
+            transform: 'translateY(0) scale(1)'
+          }
+
+        ], {
+          id: 'logo-jump',
+          duration: 720
+        })
+      }}
+    >
+      <img src={logo} alt="Хихишники" draggable={false} />
+    </button>
       <div className="compose">
         <h2>Что нужно изменить на сайте?</h2>
         <div className="request-mode-container">
