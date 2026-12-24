@@ -12,7 +12,12 @@ PROMPT = """Ты собираешь блок для посетителей са�
 Ответ {"title":"Тарифы","rows":"3,4","bold":"4","question":""}"""
 
 
-def parse_block(value):
+LAYOUTS = ("note", "list", "table", "cards", "faq")
+
+
+def parse_block(value, layout="note"):
+    if layout not in LAYOUTS:
+        raise Blocked("Неизвестный формат блока.")
     if not isinstance(value, str) or len(value) > 800 or re.search(r"[<>\x00-\x09\x0b-\x1f\x7f]", value):
         raise Blocked("Для блока нужен обычный текст до 800 символов без HTML.")
     title, *lines = value.split("\n")
@@ -23,17 +28,41 @@ def parse_block(value):
         text = line.removeprefix("* ")
         if not text.strip() or len(text) > 180:
             raise Blocked("Заполните каждую строку блока, максимум 180 символов.")
+        if layout in ("table", "cards", "faq"):
+            fields = text.split("|")
+            if len(fields) != 2 or not all(field.strip() for field in fields):
+                raise Blocked("В каждой строке нужны две части через |.")
         rows.append((text, line.startswith("* ")))
     return title, rows
 
 
-def block_html(value):
-    title, rows = parse_block(value)
+def block_html(value, layout="note"):
+    title, rows = parse_block(value, layout)
     parts = ['<section style="overflow-wrap:anywhere">', '<h2>' + escape(title) + '</h2>']
+    wrappers = {
+        "list": ("<ul>", "</ul>"),
+        "table": ('<table style="width:100%;table-layout:fixed"><tbody>', "</tbody></table>"),
+        "cards": ('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:1rem">', "</div>"),
+    }
+    start, end = wrappers.get(layout, ("", ""))
+    parts.append(start)
     for text, bold in rows:
-        body = escape(text)
-        parts.append('<p>' + ('<strong>' + body + '</strong>' if bold else body) + '</p>')
-    return ''.join(parts) + '</section>'
+        def render(part):
+            body = escape(part)
+            return "<strong>" + body + "</strong>" if bold else body
+
+        if layout in ("note", "list"):
+            tag = "p" if layout == "note" else "li"
+            parts.append(f"<{tag}>{render(text)}</{tag}>")
+            continue
+        a, b = [render(part.strip()) for part in text.split("|")]
+        if layout == "table":
+            parts.append(f'<tr><th scope="row">{a}</th><td>{b}</td></tr>')
+        elif layout == "cards":
+            parts.append(f'<article style="border:1px solid currentColor;border-radius:.75rem;padding:1rem"><h3>{a}</h3><p>{b}</p></article>')
+        else:
+            parts.append(f'<details><summary>{a}</summary><p>{b}</p></details>')
+    return ''.join(parts) + end + '</section>'
 
 
 def suggest_block(generate, message, answers):

@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent.routing import classify, quick_tool
 from agent.blocks import suggest_block
 from agent.questions import known_details, suggest_questions
 from agent.cards import Blocked, draft, forbidden, normalize_page
@@ -46,6 +47,7 @@ class Selection(BaseModel):
 
 
 class Visual(Selection):
+    layout: Literal["note", "list", "table", "cards", "faq"] | None = None
     effect: Literal["text", "background", "frame", "content", "move", "image", "block"]
 
 
@@ -188,6 +190,7 @@ def prepare(t, body, db, *, confirming=False):
         if marked_page:
             card["files"] = [marked_page]
     if body.visual:
+        require(body.visual.layout is None or body.visual.effect == "block", "Проверьте формат блока.")
         site = live(t.project.slug)
         name, _ = resolve(card, site)
         card["files"] = [name]
@@ -368,8 +371,20 @@ def create_app(editor, access, port=8765, *, defense=False):
             original = draft(t.source_message)
             original["questions"] = t.questions if original["questions"] else []
             if unified or not training:
-                return dict(editor_options(site, original, training), blockDraft=editor.mode=="local-qwen3:8b")
+                return dict(editor_options(site, original, training), hint=quick_tool(t.source_message), blockDraft=editor.mode=="local-qwen3:8b")
             return task_options(site, original)
+
+    @app.post("/api/tasks/{tid}/pick-tool")
+    def pick_tool(tid: int):
+        require(editor.mode == "local-qwen3:8b", "Для подбора нужна локальная Qwen.")
+        with SessionLocal() as db:
+            task = tasks._get_task_or_404(db, tid)
+            require(task.status == "draft" and not forbidden(task.source_message))
+            message, answers = task.source_message, status(task)["answers"]
+        try:
+            return dict(tool=classify(editor.generate, message, answers))
+        except Exception:
+            raise HTTPException(502, "Не удалось подобрать инструмент. Выберите его вручную.") from None
 
     @app.post("/api/tasks/{tid}/block-draft")
     def block_draft(tid: int):

@@ -1,5 +1,6 @@
 export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'|'block'
-export type Visual = {target:string; revision:string; effect:Effect}
+export type Layout = 'note'|'list'|'table'|'cards'|'faq'
+export type Visual = {layout?:Layout; target:string; revision:string; effect:Effect}
 export type Edit = {
   scope_change?: boolean
   visual?: Visual | null

@@ -425,6 +425,35 @@ class Flow(unittest.TestCase):
             self.assertEqual(set(result['attempts'][0]['changed_files']),set(reference['files']))
             self.assertTrue(result['versions'][-1]['card']['scope_change'])
 
+    def test_tool_classification_has_no_files_or_side_effects(self):
+        message = "Добавьте таблицу под названием музея."
+        task = self.send("", dict(text=message, request_mode="free"))
+        path = "/" + str(task["id"])
+        self.send(path+"/pick-tool", {}, 409)
+        with patch.object(self.editor, "mode", "local-qwen3:8b"), patch.object(
+                self.editor, "generate", create=True) as generate:
+            generate.return_value = {"tool":"table"}
+            self.assertEqual(self.send(path+"/pick-tool", {}), {"tool":"table"})
+            self.assertEqual(generate.call_args.args[1], {"request":message,"answers":[]})
+            generate.return_value = {"tool":"execute"}
+            self.assertEqual(self.send(path+"/pick-tool", {}), {"tool":"ask"})
+            self.assertEqual(self.client.get("/api/tasks"+path).json(), task)
+
+    def test_formatted_blocks(self):
+        from agent.blocks import block_html
+        from agent.cards import Blocked
+        for layout, tag in [("cards", "article"), ("table", "table"), ("faq", "details"), ("list", "ul")]:
+            markup = block_html("Парк & музей\n* Вход | По билету", layout)
+            self.assertIn("<" + tag, markup)
+            self.assertIn("Парк &amp; музей", markup)
+            self.assertIn("<strong>", markup)
+            for raw in ["Текст\n<img>", "Текст\n ", "Текст\nСтрока | "]:
+                if layout != "list" or "|" not in raw:
+                    with self.assertRaises(Blocked):
+                        block_html(raw, layout)
+        with self.assertRaises(Blocked):
+            block_html("Тест\nНельзя", "script")
+
     def test_new_request_uses_only_source_rows(self):
         from unittest.mock import Mock
         from agent.blocks import suggest_block

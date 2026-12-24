@@ -129,7 +129,7 @@ def validate(card, *, reference=None):
         effect = (card.get("visual") or {}).get("effect")
         if effect == "block":
             from agent.blocks import parse_block
-            parse_block(card.get("after"))
+            parse_block(card.get("after"), card["visual"].get("layout","note"))
             return
         if effect == "image":
             if not filled(card.get("after")):

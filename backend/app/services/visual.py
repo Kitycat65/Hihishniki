@@ -168,7 +168,7 @@ def visual_html(card, files):
         parser = Elements(source)
         parser.feed(source)
         index = next(x["insert"] for x in parser.items if x["selector"] == target["selector"])
-        html = block_html(card["after"])
+        html = block_html(card["after"], card["visual"].get("layout","note"))
         if source[index:].lstrip().startswith(html):
             raise Blocked("Такой блок уже стоит под выбранным элементом.")
         return {name: source[:index] + html + source[index:]}

@@ -1,0 +1,63 @@
+// Each run uses a single-use home and synthetic ZIPs with different layouts.
+const {execFileSync}=require('node:child_process')
+const path=require('node:path')
+const assert=require('node:assert/strict')
+
+const sites=[
+  ['Музей','Экскурсии','Таблица','table','Часы работы\nСреда | 10–18\n* Суббота | 10–20','tr','таблицу расписания'],
+  ['Клиника','Приём пациентов','Вопросы и ответы','faq','Вопросы\nГде вход? | Во дворе\nЧто взять? | Паспорт','details','раздел FAQ'],
+  ['Прокат','Летний сезон','Карточки','cards','Программы\nПо воде | Каяки\nПо лесу | Велосипеды','article','сетку карточек услуг'],
+  ['Театр','Билеты','Список','list','Правила\nПриходите заранее\n* Сохраняйте билет','li','список правил'],
+]
+require('./harness.cjs')(async({python,temp,page,frame,transfer,click,local})=>{
+  const before=page.frameLocator('iframe[title="Сайт до изменений"]')
+  const after=page.frameLocator('iframe[title="Сайт после изменений"]')
+  const working=page.frameLocator('iframe[title="Рабочая версия"]')
+  for(const [name,title,format,layout,copy,element,intent] of sites){
+    const fixture=path.join(temp,name+'.zip')
+    execFileSync(python,['-c',`import sys,zipfile
+with zipfile.ZipFile(sys.argv[1],"w") as z:
+ z.writestr("index.html","<html><body><h1>Главная</h1><a href='архив/лето.html'>Подробнее</a></body></html>")
+ z.writestr("архив/лето.html",'<html><head><meta charset="utf-8"></head><body style="font:18px system-ui;color:#254030"><main><h1>'+sys.argv[2]+'</h1><p>Вход свободный</p></main></body></html>')`,fixture,title])
+    await page.locator('input[accept=".zip"]').setInputFiles(fixture)
+    await page.locator('.sidebar-logo p').filter({hasText:name}).waitFor()
+    await click('Свободный')
+    await page.getByLabel('Исходное сообщение').fill('Добавьте '+intent+' под заголовком «'+title+'».')
+    await click('Создать карточку')
+    const questions=page.locator('.questions input')
+    await questions.first().waitFor()
+    for(let i=0;i<await questions.count();i++)await questions.nth(i).fill(i?copy.replaceAll('\n','; '):title)
+    await click('Учесть ответы в карточке')
+    await page.getByText(/Ответы учтены/).waitFor()
+    await page.locator('.pick-launch').click()
+    if(local)await click('Подобрать с Qwen')
+    const rec=page.locator('.tool-choice button').filter({hasText:local?'Qwen предлагает':'По заявке'})
+    await rec.waitFor({timeout:180000})
+    assert.ok((await rec.innerText()).includes(format),await rec.innerText())
+    await rec.click()
+    await page.getByLabel('Текст блока').waitFor()
+    assert.equal(await page.getByLabel('Страница сайта').inputValue(),'архив/лето.html')
+    assert.equal(await page.getByLabel('Формат блока').inputValue(),layout)
+    await page.getByLabel('Текст блока').fill(copy)
+    const rows='h1 + section '+element
+    await frame.locator(rows).nth(1).waitFor({state:'attached'})
+    await page.locator('.pick-agree input').check()
+    await transfer()
+    await click('Подтвердить карточку')
+    await click(local?'Передать агенту':'Выполнить тест')
+    await after.locator(rows).nth(1).waitFor({timeout:180000})
+    await before.locator('h1').waitFor()
+    assert.equal(await before.locator('section').count(),0)
+    if(layout==='faq'){
+      await after.locator('summary').first().click()
+      await after.getByText('Во дворе').waitFor()
+    }
+    await click('Принять правку №1')
+    await working.locator(rows).nth(1).waitFor()
+    await click('Откатить')
+    await click('Подтвердить откат')
+    await working.locator('section').waitFor({state:'detached'})
+    await working.getByText(title,{exact:true}).waitFor()
+    console.log('OK',name,layout)
+  }
+})

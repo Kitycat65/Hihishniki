@@ -1,3 +1,7 @@
+.tool-choice { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 16px; background:#221b14; font-size:12px; color:#d5c6b5; overflow:auto; max-height:84px; flex:none }
+.tool-choice button { display:flex; align-items:center; gap:6px; border-radius:8px; padding:6px 10px; text-align:left; color:#ffd19b; background:#3a2819; overflow-wrap:anywhere }
+.tool-choice button:hover { background:#563718 }
+.block-editor select { display:block; width:100%; margin:6px 0 15px; color:#fff1df; border:1px solid #865522; background:#211c15; padding:9px; border-radius:8px }
 .pick-launch { display:flex; align-items:center; gap:12px; color:#ffb561; border:1px solid #865522; background:#322211; padding:13px 15px; border-radius:12px; text-align:left; font-size:14px; font-weight:600; transition:.2s }
 .pick-launch:hover { background:#442d14; border-color:#ff9d24 }
 .pick-launch span { flex:1; min-width:0; overflow-wrap:anywhere }

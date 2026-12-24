@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BlockEditor } from './BlockEditor'
-import { blockError } from './blockText'
+import { ToolChoice,type Choice } from './ToolChoice'
+import { blockError,layouts } from './blockText'
 import { SquarePlus, FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type } from 'lucide-react'
-import { api, pagePath, previewBase, uploadAsset, type Edit, type Effect, type Task } from './api'
+import { api, pagePath, previewBase, uploadAsset, type Layout, type Edit, type Effect, type Task } from './api'
 import { Window } from './Result'
 import { createPortal } from 'react-dom'
 
@@ -14,8 +15,8 @@ type Page = {name:string; title:string; targets:Target[]; lessonId?:number}
 type Focus = 'label'|'filter'|'year'|'typo'
 type Mode = Focus|'block'|'image'|'style'|'content'|'move'
 type Values = Pick<Edit,'page'|'before'|'after'|'title'|'operation'|'change'|'expected_result'|'acceptance_checks'>
-type Options = {blockDraft?:boolean; images:string[]; revision:string; pages:Page[]; focus?:Focus; suggestion?:Focus; values?:Values}
-type Catalog = Options & {movement?:string; tools:Record<Focus, {pages:Page[]; values:Values; error?:string}>}
+type Options = {layout:Layout;blockDraft?:boolean; images:string[]; revision:string; pages:Page[]; focus?:Focus; suggestion?:Focus; values?:Values}
+type Catalog = Omit<Options,'layout'> & {hint:Choice;movement?:string; tools:Record<Focus, {pages:Page[]; values:Values; error?:string}>}
 const modes = [
   ['style','Оформление',Palette],['move','Перемещение',Move],['content','Текст страницы',Type],['image','Картинка',FileImage],['block','Новый блок',SquarePlus],
   ['label','Подписи кнопок',CaseSensitive],
@@ -76,7 +77,9 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const {form} = props
   const initial:Mode = form.visual ? (form.visual.effect==='block'?'block':form.visual.effect==='image'?'image':form.visual.effect==='move'?'move':form.visual.effect==='content'?'content':'style') :
     form.anchor && (form.scope_change || data.suggestion) ? form.operation as Focus : data.suggestion || 'style'
+  const [layout,setLayout]=useState<Layout>(form.visual?.layout || 'note')
   const [mode,setMode]=useState<Mode>(initial)
+  const [selection,setSelection]=useState(0)
   const toolbar=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     toolbar.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({inline:'nearest',block:'nearest'})
@@ -84,22 +87,31 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const [carry,setCarry]=useState<{page:string; selector:string}>()
   const focus=mode==='block' || mode==='image' || mode==='content' || mode==='style' || mode==='move' ? undefined : mode
   const tool=focus && data.tools[focus]
-  const options={blockDraft:data.blockDraft,images:data.images,revision:data.revision,suggestion:data.suggestion,focus,values:tool?.values,pages:tool?.pages || data.pages}
+  const options={layout,blockDraft:data.blockDraft,images:data.images,revision:data.revision,suggestion:data.suggestion,focus,values:tool?.values,pages:tool?.pages || data.pages}
   return <>
+    {!form.visual && !form.anchor && !data.suggestion && !props.uploading &&
+      <ToolChoice id={props.task.id} pages={data.pages} hint={data.hint || 'ask'} local={!!data.blockDraft}
+        text={[props.task.source_message,...Object.values(form.answers)].join('\n')}
+        choose={(next,format,location)=>{
+          setMode(next)
+          setLayout(format)
+          if(location)setCarry(location)
+          setSelection(n=>n+1)
+        }}/>}
     <div ref={toolbar} className="editor-tools" role="group" aria-label="Инструменты редактора">
       {modes.filter(([key])=>props.task.training || ['style','move','content','image','block'].includes(key)).map(([key,title,Icon])=><button key={key} disabled={props.uploading} aria-pressed={mode===key}
         onClick={()=>setMode(key)}><Icon size={16}/>{title}</button>)}
     </div>
     {mode==='move' && data.movement!=='free' ? <p className="pick-wait">Для перемещения нужен новый запуск сервера. Сохраните черновик, нажмите Control + C в Терминале и запустите кабинет заново.</p> : tool?.error ? <p className="pick-wait">{tool.error} Выберите другой инструмент.</p> :
-      <Picker key={mode+data.revision} {...props} mode={mode} options={options} carry={carry} remember={setCarry}/>}
+      <Picker key={mode+data.revision+selection} selectLayout={setLayout} {...props} mode={mode} options={options} carry={carry} remember={setCarry}/>}
   </>
 }
 
 type Carry = {page:string;selector:string}
-function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPicture,uploading}:Props & Library & {
-  options:Options;mode:Mode;carry?:Carry;remember:(item:Carry)=>void
+function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,remember,addPicture,uploading}:Props & Library & {
+  selectLayout:(layout:Layout)=>void;options:Options;mode:Mode;carry?:Carry;remember:(item:Carry)=>void
 }) {
-  const {revision,pages,focus,values,suggestion} = options
+  const {layout,revision,pages,focus,values,suggestion} = options
   const block=mode==='block'
   const picture=mode==='image'
   const content=mode==='content'
@@ -136,7 +148,7 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
   const available = !!target && ready?.includes(target.id)
   const destination = free && moving && coordinates.test(position) && position!==target?.move?.value ?
     {slot:0,align:0,value:position} : target?.move?.choices.find(c=>c.value===position)
-  const valid = block ? !!target?.canInsert && !blockError(caption) : picture ? !!target?.canInsert && options.images.includes(caption) : moving ? !!destination : content ? !!target?.content && !!caption.trim() && !/[<>]/.test(caption) && caption.trim()!==target.content.trim() :
+  const valid = block ? !!target?.canInsert && !blockError(caption,layout) : picture ? !!target?.canInsert && options.images.includes(caption) : moving ? !!destination : content ? !!target?.content && !!caption.trim() && !/[<>]/.test(caption) && caption.trim()!==target.content.trim() :
     focus==='year' ? /^[0-9]{4}$/.test(caption) && caption!==target?.text :
     focus==='label' ? caption.trim()!==target?.text && !!caption.trim() :
     focus ? !!caption : !!color || (task.training && !form.visual && !suggestion && !form.scope_change)
@@ -177,12 +189,12 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
     if(!ready)return
     frame.current?.contentWindow?.postMessage({channel:'visual',id,effect,
       free,position,original,color:original || block || picture || content || moving?'':color,scroll:scroll.current,
-      preview:original ? null : block && valid ? {operation:'block',after:caption} : picture && valid ?
+      preview:original ? null : block && valid ? {operation:'block',after:caption,layout} : picture && valid ?
         {operation:'image',after:base+pagePath(caption)} : content && target?.content ?
         {operation:'content',before:target.content,after:caption.trim()} :
         focus ? {operation:focus,before:target?.text,after:caption.trim()} : null},'*')
     scroll.current=false
-  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,valid])
+  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,valid,layout])
 
   function changePage(next:Page) {
     remember({page:next.name,selector:""})
@@ -241,8 +253,8 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
     if(block){
       const heading=caption.split('\n')[0]
       apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
-        visual:{revision,target:target.id,effect:'block'},title:'Добавить блок · '+heading,
-        change:'Разместить блок «'+heading+'» после «'+target.label+'».',
+        visual:{revision,target:target.id,effect:'block',layout},title:layouts[layout]+' · '+heading,
+        change:'Разместить блок «'+heading+'» после «'+target.label+'». Формат — '+layouts[layout]+'.',
         expected_result:'Под выбранным элементом виден блок «'+heading+'».',
         acceptance_checks:['Проверьте текст и порядок строк блока.','Строки с пометкой * выделены жирным. Остальной текст сохранён.']})
       return
@@ -325,7 +337,7 @@ function Picker({options,task,prefix,form,apply,close,mode,carry,remember,addPic
         {ready && (!ready.length || (target && !available)) && <p className="pick-warning">Не удалось найти элемент. Обновите страницу или выберите другой.</p>}
         {target && <>
           <div className="pick-name"><small>{target.kind}</small>{target.label}</div>
-          {block ? target.canInsert ? <BlockEditor taskId={task.id} local={!!options.blockDraft} value={caption}
+          {block ? target.canInsert ? <BlockEditor layout={layout} select={next=>{selectLayout(next);setOriginal(false)}} taskId={task.id} local={!!options.blockDraft} value={caption}
             change={value=>{setCaption(value);setOriginal(false)}}/> :
             <p className="pick-warning">Для вставки выберите простой заголовок или абзац без вложенных элементов.</p> :
           picture ? target.canInsert ? options.images.length ? <>
