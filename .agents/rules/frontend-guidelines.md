@@ -1,12 +1,14 @@
 ---
 trigger: glob
 globs: src/**/*.ts, src/**/*.tsx, src/**/*.css
-description: Frontend theme variables, unified preview viewport, and ESLint rules
+description: Frontend Feature-First layout, dual theme tokens, unified preview viewport, animations, and ESLint rules
 ---
 
 При работе с файлами в `src/` обязательно соблюдайте правила из `src/AGENTS.md`:
 
-- Все цвета в CSS/TSX пишите через `var(--theme-..., #dark-fallback)` из `src/theme.css`, чтобы не ломать светлую и тёмную темы.
-- Окна предпросмотра (`VisualPicker`, `PreviewPair`, `TaskBoard`) должны использовать единый `src/previewViewport.ts` (`1280px` по умолчанию).
-- Не вызывайте `setState` синхронно внутри `useEffect` (требование `react-hooks/set-state-in-effect` в `npm run lint`).
-- Перед завершением проверяйте `npm run lint && npm run build`.
+- Все цвета в CSS/TSX пишите через `var(--theme-..., #dark-fallback)` из `src/styles/theme.css`. Светлая тема проекта — бирюзовая (`--theme-accent: #006a5f`), поэтому никаких захардкоженных тёмных или оранжевых hex-цветов!
+- Окна предпросмотра (`VisualPicker`, `PreviewPair`, `TaskBoard`) обязаны использовать общий `src/shared/previewViewport.ts` (`1280px` по умолчанию).
+- Новые фичи кладите в `src/features/<domain>/`, общие утилиты/хуки — в `src/shared/`, глобальные стили — в `src/styles/`.
+- Все CSS-анимации оборачивайте в `@media (prefers-reduced-motion: no-preference)`. У `dialog.tasks-drawer` внутри `@supports (transition-behavior: allow-discrete)` сохраняйте `z-index: 1100`.
+- Не вызывайте `setState` синхронно в теле `useEffect` (требование `react-hooks/set-state-in-effect`).
+- При переносе модулей проверяйте импорты в `qa/` и прогоняйте `npm run lint && npm run build && node --test qa/attempt-comparison/compare.test.mjs`.
