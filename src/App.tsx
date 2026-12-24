@@ -4,6 +4,7 @@ import { loadHome, uploadSite, ZipEncodingRequired, type ZipEncoding } from './s
 import ProjectPanel from './features/projects/ProjectPanel'
 import { ChartColumn, Menu } from 'lucide-react'
 import SiteFolders from './features/projects/SiteFolders'
+import SiteActionsMenu from './features/projects/SiteActionsMenu'
 import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown } from 'lucide-react'
 import { useDictation } from './shared/hooks/useDictation'
 import logo from './assets/logo_01.png'
@@ -690,8 +691,12 @@ function toggleTheme() {
           />
         </label>}
 
-        {!mobile && siteActions}
-        {!mobile && overviewButton}
+                {!mobile && activeSite && (
+          <SiteActionsMenu>
+            {siteActions}
+            {overviewButton}
+          </SiteActionsMenu>
+        )}
       </nav>
       {!modal && !overview && (error || note || busy) && <div role={error?'alert':'status'} className={'status-line '+(error?'notice-warning':'')}>
         {busy?<><LoaderCircle className="spinner" size={16}/>{busy}</>:<>
