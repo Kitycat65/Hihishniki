@@ -8,7 +8,7 @@ const port=local?8784:8787
 const origin='http://127.0.0.1:'+port
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'open-city-'))
 const delay=ms=>new Promise(r=>setTimeout(r,ms))
-async function main(run){
+async function main(run,expected=()=>false){
   const python=process.platform==='win32'?'backend/.venv/Scripts/python.exe':'backend/.venv/bin/python'
   const proc=spawn(python,['-B','backend/start_mvp.py',...(local?['local','--picker','--running-ollama']:['test','--picker'])],
     {env:{...process.env,PYTHONUTF8:'1',HOME:temp,USERPROFILE:temp}})
@@ -32,7 +32,7 @@ async function main(run){
     page.setDefaultTimeout(8500)
     await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
     page.on('pageerror',e=>errors.push(e.name))
-    page.on('response',r=>{if(r.status()>=400) errors.push('HTTP '+r.status())})
+    page.on('response',r=>{if(r.status()>=400 && !expected(r)) errors.push('HTTP '+r.status())})
     const click=name=>page.getByRole('button',{name,exact:true}).click()
     const frame=page.frameLocator('iframe[title="Выбор элемента"]:visible')
 
@@ -51,4 +51,4 @@ async function main(run){
     fs.rmSync(temp,{recursive:true,force:true,maxRetries:4})
   }
 }
-module.exports=run=>main(run).catch(e=>{console.error(e.message.replace(/#[\w-]{25,}/g,'#private'));process.exitCode=1})
+module.exports=(run,expected)=>main(run,expected).catch(e=>{console.error(e.message.replace(/#[\w-]{25,}/g,'#private').replace(/\/view\/[^/]+/g,'/view/private'));process.exitCode=1})

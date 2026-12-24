@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { loadHome, uploadSite } from './api'
+import { loadHome, uploadSite, ZipEncodingRequired, type ZipEncoding } from './api'
 import { motion } from 'framer-motion'
 import ProjectPanel from './ProjectPanel'
 import { ChartColumn } from 'lucide-react'
@@ -189,9 +189,12 @@ export default function App() {
     site => site.id === home.active_project_id
   )
 
-  async function changeSite(target: number | File) {
+  const [legacy,setLegacy] = useState<{file: File, choices: Record<ZipEncoding,string>}>()
+
+  async function changeSite(target: number | File, encoding?: ZipEncoding) {
     if (locked || task?.status === 'in_progress') return
 
+    setLegacy(undefined)
     setBusy(
       typeof target === 'number'
         ? 'Открываем сайт…'
@@ -206,7 +209,7 @@ export default function App() {
       if (typeof target === 'number') {
         projectId = target
       } else {
-        const uploaded = await uploadSite(target)
+        const uploaded = await uploadSite(target, encoding)
         projectId = uploaded.id
       }
 
@@ -217,6 +220,10 @@ export default function App() {
       setReset(x => x + 1)
 
     } catch (error) {
+      if (target instanceof File && error instanceof ZipEncodingRequired) {
+        setLegacy({file:target, choices:error.choices})
+        return
+      }
       setError(
         error instanceof Error
           ? error.message
@@ -382,6 +389,18 @@ export default function App() {
         )
       )}
     </main>
+    {legacy && <Window title="Как выглядит имя файла?" error="" busy={locked} close={()=>setLegacy(undefined)}>
+      <div className="zip-choices">
+        <p>В архиве нет отметки UTF-8 у некоторых имён. Выберите верный вариант для всех таких файлов.</p>
+        {(['cp866','cp437'] as const).map(code=>
+          <button key={code} onClick={()=>void changeSite(legacy.file,code)}>
+            <strong>{legacy.choices[code]}</strong>
+            <small>{code.toUpperCase()}</small>
+          </button>)}
+        <p>Оба варианта неверны? Сохраните архив с именами в UTF-8.</p>
+        <button onClick={()=>setLegacy(undefined)}>Отменить загрузку</button>
+      </div>
+    </Window>}
     {home && activeSite && overview && <ProjectPanel site={activeSite} prefix={home.preview} close={close} error={error}
       busy={locked} openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}/>}
     {home && task && modal && <Window key={title} title={title} error={error} close={close} busy={locked}>

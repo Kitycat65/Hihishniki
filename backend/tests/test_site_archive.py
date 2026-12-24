@@ -3,7 +3,7 @@ import stat
 import unittest
 import zipfile
 
-from app.services.site_archive import read_site_archive
+from app.services.site_archive import LegacyNames, read_site_archive
 from app.services.site_files import MAX_FILE_BYTES, SandboxError
 
 
@@ -31,6 +31,26 @@ class SiteArchiveTests(unittest.TestCase):
         archive = build_zip([("park/index.html", "Парк"), ("park/.DS_Store", b"mac"),
                              ("__MACOSX/park/._index.html", b"sidecar")])
         self.assertEqual(read_site_archive(archive), {"index.html":"Парк"})
+
+    def test_legacy_requires_choice_and_preserves_utf8(self):
+        raw = "парк.html".encode("cp866")
+        data = build_zip([("index.html", "Старт"), ("park.html", "Парк"),
+                          ("афиша.html", "События")]).replace(b"park.html", raw)
+        with self.assertRaises(LegacyNames) as problem:
+            read_site_archive(data)
+        self.assertEqual(problem.exception.choices, {"cp866":"парк.html", "cp437":raw.decode("cp437")})
+        for encoding, name in problem.exception.choices.items():
+            files = read_site_archive(data, legacy_encoding=encoding)
+            self.assertEqual(files, {"index.html":"Старт", name:"Парк", "афиша.html":"События"})
+        with self.assertRaises(SandboxError):
+            read_site_archive(data, legacy_encoding="unknown")
+
+    def test_legacy_path_checks_after_choice(self):
+        raw = "парк.html".encode("cp866")
+        for extra in ["ПАРК.html", "парк.html", "парк.html/about.htm"]:
+            data = build_zip([("park.html", "Первый"), (extra, "Второй")]).replace(b"park.html", raw)
+            with self.subTest(extra=extra), self.assertRaises(SandboxError):
+                read_site_archive(data, legacy_encoding="cp866")
 
     def test_reject_paths_and_unsupported_content(self):
         symlink = zipfile.ZipInfo("link.html")

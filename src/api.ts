@@ -125,10 +125,20 @@ export async function loadHome(
   return data
 }
 
-export async function uploadSite(file: File) {
+export type ZipEncoding = 'cp866' | 'cp437'
+export class ZipEncodingRequired extends Error {
+  choices: Record<ZipEncoding,string>
+  constructor(choices: Record<ZipEncoding,string>) {
+    super('Выберите кодировку имён файлов')
+    this.choices = choices
+  }
+}
+
+export async function uploadSite(file: File, encoding?: ZipEncoding) {
   const form = new FormData()
 
   form.append('file', file)
+  if (encoding) form.append('legacy_encoding', encoding)
   form.append('name', file.name.replace(/\.zip$/i, ''))
   form.append('slug', `site-${crypto.randomUUID()}`)
 
@@ -153,6 +163,9 @@ async function upload(path:string,form:FormData){
   const data = await response.json()
 
   if (!response.ok) {
+    if (path === 'upload' && response.status === 409 && data.detail?.code === 'zip_encoding') {
+      throw new ZipEncodingRequired(data.detail)
+    }
     throw new Error(
       typeof data.detail === 'string'
         ? data.detail

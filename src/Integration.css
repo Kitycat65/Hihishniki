@@ -71,6 +71,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 dt { color:#b9a997; overflow-wrap:anywhere }
 dd { color:#fcf1e4 }
 dialog.result-modal { margin:auto; color:#f7ecdd; max-height:94dvh; height:90dvh; width:min(92vw,1550px); padding:0 }
+dialog.result-modal:has(.zip-choices) { height:auto; width:min(92vw,540px) }
+.zip-choices { display:grid; overflow:auto; gap:12px; padding:16px 22px 22px; line-height:1.45; color:#d8cab9 }
+.zip-choices button { display:flex; text-align:left; justify-content:space-between; align-items:center;
+  gap:14px; padding:12px; border:1px solid #73573d; border-radius:10px; color:#fcf1e4; background:#271f18 }
+.zip-choices strong { overflow-wrap:anywhere }
+.zip-choices small { color:#efba85 }
+.zip-choices button:hover, .zip-choices button:focus-visible { background:#413122; border-color:#efba85 }
 dialog.result-modal::backdrop { background:#070504d9; backdrop-filter:blur(5px) }
 .result-header { padding:15px 22px; gap:10px }
 .result-close { padding:5px; border-radius:6px }
