@@ -231,15 +231,17 @@ def prepare(t, body, db, *, confirming=False):
     if body.visual:
         require(body.visual.layout is None or body.visual.effect == "block", "Проверьте формат блока.")
         site = live(t.project.slug)
-        name, _ = resolve(card, site)
-        card["files"] = [name]
+        name, target = resolve(card, site)
+        is_catalog_field = body.visual.effect == "content" and bool(target.get("catalog_field"))
+        card["files"] = ["catalog.js"] if is_catalog_field else [name]
         if body.visual.copies:
             require(body.visual.effect == "content", "Только замена текста допускает несколько мест.")
             selection = [body.visual.target, *body.visual.copies]
             require(not confirming or body.approved_targets == selection,
                     "Подтвердите выбранные элементы и дополнительные файлы.")
-            card["files"] = list(dict.fromkeys(item.rsplit("/", 1)[0] for item in selection))
-        if body.visual.effect in ("move","image","block") or body.visual.copies:
+            if not is_catalog_field:
+                card["files"] = list(dict.fromkeys(item.rsplit("/", 1)[0] for item in selection))
+        if body.visual.effect in ("move","image","block") or body.visual.copies or is_catalog_field:
             visual_html(card, site)
     if body.operation == "label":
         card.pop("operation")

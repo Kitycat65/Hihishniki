@@ -81,7 +81,7 @@ export function previewBase(url:string){
 
 export function previewUrl(prefix:string, url:string, task:Task, file?:string) {
   const selected=file || task.files[0]
-  const entry = task.visual ? pagePath(selected)+(task.training && selected==='lesson.html'?'?id=1':'') :
+  const entry = task.visual ? (selected==='catalog.js' ? 'index.html' : pagePath(selected)+(task.training && selected==='lesson.html'?'?id=1':'')) :
     task.lesson_id ? 'lesson.html?id='+task.lesson_id :
     task.operation==='year' ? (file || 'index.html')+(file==='lesson.html'?'?id=1':'') : ''
   const page = entry ? previewBase(url)+entry : url

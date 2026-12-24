@@ -80,6 +80,94 @@ class Elements(HTMLParser):
                 item["text"] += data
 
 
+def _parse_catalog_lessons(js_source):
+    import json as _json
+    rows = []
+    for match in re.finditer(r'\{[^{}]*?\bid:\s*(\d+)\b[^{}]*?\}', js_source):
+        block = match.group(0)
+        m_title = re.search(r'\btitle:\s*("(?:[^"\\]|\\.)*")', block)
+        m_date = re.search(r'\bdate:\s*("(?:[^"\\]|\\.)*")', block)
+        m_room = re.search(r'\broom:\s*("(?:[^"\\]|\\.)*")', block)
+        m_price = re.search(r'\bprice:\s*(\d+|"(?:[^"\\]|\\.)*")', block)
+        if not m_title:
+            continue
+        title = _json.loads(m_title[1])
+        date = _json.loads(m_date[1]) if m_date else ""
+        room = _json.loads(m_room[1]) if m_room else ""
+        price = _json.loads(m_price[1]) if m_price else 0
+        price_text = "Бесплатно" if price == 0 else (f"{price} ₽" if isinstance(price, int) else str(price))
+        rows.append(dict(
+            id=int(match[1]), title=title, date=date, room=room,
+            meta=f"{date} · {room}" if room else date,
+            price=price, price_text=price_text,
+        ))
+    return rows
+
+
+def _update_catalog_js(js_source, lesson_ids, field, new_value):
+    import json as _json
+    raw = new_value.strip()
+    if not raw or any(c in raw for c in "<>\x00"):
+        raise Blocked("Введите обычный текст без HTML-разметки.")
+    target_ids = {int(i) for i in lesson_ids}
+    updated = js_source
+    need_str_format = False
+
+    def patch_block(match):
+        nonlocal need_str_format
+        lid = int(match[1])
+        block = match.group(0)
+        if lid not in target_ids:
+            return block
+        if field == "title":
+            return re.sub(
+                r'(\btitle:\s*)(?:"(?:[^"\\]|\\.)*")',
+                lambda m: m[1] + _json.dumps(raw, ensure_ascii=False),
+                block, count=1,
+            )
+        if field == "meta":
+            if "·" not in raw:
+                raise Blocked("Укажите дату и место через «·», например: Вторник, 18:00 · Зал «Горизонт».")
+            d_part, r_part = [p.strip() for p in raw.split("·", 1)]
+            if not d_part or not r_part:
+                raise Blocked("Укажите и дату, и место через «·».")
+            block = re.sub(
+                r'(\bdate:\s*)(?:"(?:[^"\\]|\\.)*")',
+                lambda m: m[1] + _json.dumps(d_part, ensure_ascii=False),
+                block, count=1,
+            )
+            return re.sub(
+                r'(\broom:\s*)(?:"(?:[^"\\]|\\.)*")',
+                lambda m: m[1] + _json.dumps(r_part, ensure_ascii=False),
+                block, count=1,
+            )
+        if field == "price":
+            low = raw.casefold()
+            if low in ("бесплатно", "0", "0 ₽", "0₽", "0р", "0 р", "0 руб", "0 руб."):
+                val_js = "0"
+            elif m_num := re.fullmatch(r"(\d{1,7})\s*(?:₽|р\.?|руб\.?)?", raw, re.I):
+                val_js = str(int(m_num[1]))
+            else:
+                val_js = _json.dumps(raw, ensure_ascii=False)
+                need_str_format = True
+            return re.sub(
+                r'(\bprice:\s*)(?:\d+|"(?:[^"\\]|\\.)*")',
+                lambda m: m[1] + val_js,
+                block, count=1,
+            )
+        raise Blocked("Неподдерживаемое поле каталога.")
+
+    updated = re.sub(r'\{[^{}]*?\bid:\s*(\d+)\b[^{}]*?\}', patch_block, updated)
+    if need_str_format:
+        old_fn = 'return price === 0 ? "Бесплатно" : price + " ₽";'
+        new_fn = 'return price === 0 ? "Бесплатно" : typeof price === "number" ? price + " ₽" : String(price);'
+        if old_fn in updated:
+            updated = updated.replace(old_fn, new_fn, 1)
+    if updated == js_source:
+        raise Blocked("Данные каталога не изменились.")
+    return updated
+
+
 def targets(files, name):
     """Supplement static markup with the two JS templates of the training site."""
     source = files[name]
@@ -95,7 +183,7 @@ def targets(files, name):
     for item in parser.items:
         add(item["kind"], item["selector"], item["text"], content=item.get("content"), canInsert="insert" in item)
     if name == "index.html" and 'catalog.js' in files and 'container.appendChild(card)' in source:
-        lessons = re.findall(r'\bid:\s*(\d+),\s*title:\s*"([^"]+)"', files["catalog.js"])
+        catalog_rows = _parse_catalog_lessons(files["catalog.js"])
         button_plain = re.search(r"""lesson\.id \+ "'>([^<]+)</a>""", source)
         button_map = re.search(
             r"""lesson\.id \+ "'>" \+ \(\((\{[^}]*\})\)\[lesson\.id\] \|\| ("[^"]+")\) \+ "</a>\"""",
@@ -115,12 +203,19 @@ def targets(files, name):
             parts.append(("a.button", "Кнопка", default_btn))
         for child, kind, title in parts:
             group = "#catalog > .card > " + child
-            add(kind, group, title + " · все карточки", count=len(lessons), caption=title)
-            for number, lesson in lessons:
+            add(kind, group, title + " · все карточки", count=len(catalog_rows), caption=title)
+            for row in catalog_rows:
+                number, lesson = row["id"], row["title"]
                 path = f'#catalog > .card:has(> a[href="lesson.html?id={number}"]) > {child}'
                 if child == "a.button" and default_btn:
                     cur_btn = per_lesson_btn.get(str(number), default_btn)
-                    add(kind, path, cur_btn + " · " + lesson, group=group, content=cur_btn, lesson_id=int(number))
+                    add(kind, path, cur_btn + " · " + lesson, group=group, content=cur_btn, lesson_id=number)
+                elif child == "h2":
+                    add(kind, path, title + " · " + lesson, group=group, content=row["title"], lesson_id=number, catalog_field="title")
+                elif child == ".meta":
+                    add(kind, path, title + " · " + lesson, group=group, content=row["meta"], lesson_id=number, catalog_field="meta")
+                elif child == ".price":
+                    add(kind, path, title + " · " + lesson, group=group, content=row["price_text"], lesson_id=number, catalog_field="price")
                 else:
                     add(kind, path, title + " · " + lesson, group=group)
     if name == "lesson.html" and 'box.innerHTML' in source:
@@ -179,6 +274,15 @@ def review_locations(card, files):
     choice = card.get("visual")
     if choice:
         ids = {choice["target"], *(choice.get("copies") or [])}
+        if card["files"] == ["catalog.js"] and "index.html" in files:
+            matched = [t for t in targets(files, "index.html") if t["id"] in ids]
+            sels = [t["selector"] for t in matched]
+            field = matched[0].get("catalog_field") if matched else None
+            lesson_sel = ["#lesson > h1"] if field == "title" else ["#lesson > p:nth-of-type(2)"] if field in ("meta", "price") else []
+            locs = {"index.html": sels, "catalog.js": sels}
+            if lesson_sel:
+                locs["lesson.html"] = lesson_sel
+            return locs
         return {name: [t["selector"] for t in targets(files, name) if t["id"] in ids]
                 for name in card["files"]}
     selector = {"label": "#catalog > .card > a.button", "color": "#catalog > .card > a.button",
@@ -196,6 +300,19 @@ def replace_literals(card, files, primary):
     original = primary["content"]
     if original.strip() == card["after"].strip():
         raise Blocked("Текст не изменился.")
+    # Редактирование данных карточек каталога (Название / Дата и место / Стоимость) прямо в catalog.js
+    if primary.get("catalog_field") and "catalog.js" in files:
+        if card["files"] != ["catalog.js"]:
+            raise Blocked("Изменение данных каталога должно относиться к файлу catalog.js.")
+        lookup = {item["id"]: item for item in targets(files, "index.html")}
+        lesson_ids = []
+        for key in ids:
+            item = lookup.get(key)
+            if (not item or item.get("catalog_field") != primary["catalog_field"]
+                    or item.get("content") != original or item.get("lesson_id") is None):
+                raise Blocked("Дополнительный элемент должен совпадать по типу и значению в каталоге.")
+            lesson_ids.append(item["lesson_id"])
+        return {"catalog.js": _update_catalog_js(files["catalog.js"], lesson_ids, primary["catalog_field"], card["after"])}
     # Точечная замена подписи кнопки одной карточки каталога (генерируется JS-циклом в index.html)
     if primary.get("lesson_id") is not None and len(ids) == 1 and card["files"] == ["index.html"]:
         import json as _json

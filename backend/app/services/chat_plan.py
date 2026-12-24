@@ -233,7 +233,8 @@ def plan(files, tool, request, reply, prior, facts, generate=None):
     title=("Добавить блок «"+value.splitlines()[0]+"»" if effect=="block" else LABELS[effect])
     change=title+(" после «" if effect in ("image","block") else " · «")+label+"»"
     result=change+". "+value
-    card=dict(operation="visual",visual=visual,page=page["title"],files=[name],title=title,
+    target_files=["catalog.js"] if (effect=="content" and item.get("catalog_field")) else [name]
+    card=dict(operation="visual",visual=visual,page=page["title"],files=target_files,title=title,
               before=item["kind"]+" · "+label,after=value,change=change,expected_result=result,
               acceptance_checks=["Проверить результат на странице «"+page["title"]+"».",
                                  "Соседние элементы и адреса ссылок сохранены."])
