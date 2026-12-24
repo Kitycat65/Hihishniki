@@ -1246,3 +1246,106 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
     gap: 5px;
   }
 }
+
+/* Анимация бокового меню задач на телефоне */
+@media (max-width: 480px) {
+  /* Архив и обычные задачи идут вертикально. */
+  .tasks-drawer .chat-archive-list:not([hidden]) {
+    flex-direction: column;
+    padding: 0;
+    border: 0;
+  }
+  .tasks-drawer .chat-row {
+    width: 100%;
+  }
+  .tasks-drawer .chat-item {
+    padding-right: 42px;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+@media (max-width: 480px) and (prefers-reduced-motion: no-preference) {
+  /* Убираем вторую анимацию, которую список получил при смене сайта. */
+  .tasks-drawer .chat-list.site-enter {
+    animation: none;
+  }
+
+  @supports (transition-behavior: allow-discrete) {
+    /* Оставляем диалог видимым, пока панель уезжает за край. */
+    dialog.tasks-drawer {
+      --drawer-time: 240ms;
+      background-color: transparent;
+      -webkit-backdrop-filter: blur(0);
+      backdrop-filter: blur(0);
+      transition:
+        background-color var(--drawer-time) ease,
+        -webkit-backdrop-filter var(--drawer-time) ease,
+        backdrop-filter var(--drawer-time) ease,
+        display var(--drawer-time) allow-discrete,
+        overlay var(--drawer-time) allow-discrete;
+    }
+
+    dialog.tasks-drawer::backdrop {
+      background: transparent;
+    }
+
+    dialog.tasks-drawer[open] {
+      --drawer-time: 320ms;
+      background-color: var(--theme-backdrop, rgba(5, 4, 3, .56));
+      -webkit-backdrop-filter: blur(5px);
+      backdrop-filter: blur(5px);
+    }
+
+    dialog.tasks-drawer:not([open]) {
+      pointer-events: none;
+    }
+
+    dialog.tasks-drawer .sidebar {
+      transform: translateX(calc(-100% - 40px));
+      transition: transform var(--drawer-time) cubic-bezier(.4, 0, .8, .3);
+    }
+
+    dialog.tasks-drawer[open] .sidebar {
+      animation: none;
+      transform: translateX(0);
+      transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+    }
+
+    @starting-style {
+      dialog.tasks-drawer[open] {
+        background-color: transparent;
+        -webkit-backdrop-filter: blur(0);
+        backdrop-filter: blur(0);
+      }
+      dialog.tasks-drawer[open] .sidebar {
+        transform: translateX(calc(-100% - 40px));
+      }
+    }
+  }
+
+  /* Для длинных списков ограничиваем задержку. */
+  .tasks-drawer .chat-row {
+    animation: task-row-in 230ms ease-out 320ms backwards;
+  }
+  .tasks-drawer .chat-row:nth-child(1 of .chat-row) { animation-delay: 75ms; }
+  .tasks-drawer .chat-row:nth-child(2 of .chat-row) { animation-delay: 110ms; }
+  .tasks-drawer .chat-row:nth-child(3 of .chat-row) { animation-delay: 145ms; }
+  .tasks-drawer .chat-row:nth-child(4 of .chat-row) { animation-delay: 180ms; }
+  .tasks-drawer .chat-row:nth-child(5 of .chat-row) { animation-delay: 215ms; }
+  .tasks-drawer .chat-row:nth-child(6 of .chat-row) { animation-delay: 250ms; }
+  .tasks-drawer .chat-row:nth-child(7 of .chat-row) { animation-delay: 285ms; }
+
+  @keyframes task-row-in {
+    from { opacity: 0; transform: translateX(-12px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  .tasks-drawer .chat-item {
+    transition: transform 170ms ease-out, background-color 160ms ease;
+  }
+  .tasks-drawer .chat-item:active:not(:disabled) {
+    transform: scale(.965);
+    transition-duration: 70ms;
+  }
+}
