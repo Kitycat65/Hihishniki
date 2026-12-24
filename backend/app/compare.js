@@ -7,10 +7,38 @@
   const maxY = () => Math.max(0,document.documentElement.scrollHeight-innerHeight)
   function paint(enabled, right){
     sheet.textContent=enabled ? [
-      '[data-review-mark] {outline:2px dashed '+(right?'#068365':'#c05617')+' !important;outline-offset:2px!important}',
-      '[data-review-current] {outline-style:solid!important;box-shadow:0 0 0 5px '+(right?'#27c79755':'#f18d4555')+' !important}'
+      '@keyframes reviewPulseBefore {',
+      '  0%, 100% { outline-color:#6b0000; outline-width:4px; outline-offset:3px; box-shadow:0 0 0 4px rgba(107,0,0,.65), 0 0 10px 2px rgba(107,0,0,.55); }',
+      '  50% { outline-color:#ff2424; outline-width:6px; outline-offset:5px; box-shadow:0 0 0 10px rgba(255,36,36,.65), 0 0 28px 8px rgba(255,36,36,.95); }',
+      '}',
+      '@keyframes reviewPulseAfter {',
+      '  0%, 100% { outline-color:#064e3b; outline-width:4px; outline-offset:3px; box-shadow:0 0 0 4px rgba(6,78,59,.65), 0 0 10px 2px rgba(6,78,59,.55); }',
+      '  50% { outline-color:#00ff66; outline-width:6px; outline-offset:5px; box-shadow:0 0 0 10px rgba(0,255,102,.65), 0 0 28px 8px rgba(0,255,102,.95); }',
+      '}',
+      'html body [data-review-mark]:not([data-review-current]) { outline:3px dashed '+(right?'#00cc55':'#cc1111')+'; outline-offset:4px; box-shadow:0 0 0 4px '+(right?'rgba(0,204,85,.35)':'rgba(204,17,17,.35)')+'; }',
+      'html body [data-review-current] { outline-style:solid; outline-width:4px; outline-offset:3px; outline-color:'+(right?'#00ff66':'#ff2424')+'; animation:'+(right?'reviewPulseAfter':'reviewPulseBefore')+' 1.1s ease-in-out infinite; z-index:9999; }'
     ].join('\n') : ''
   }
+  document.addEventListener('click', e => {
+    const link = e.target && e.target.closest ? e.target.closest('a[href]') : null
+    if (!link) return
+    const raw = (link.getAttribute('href') || '').trim()
+    if (!raw || raw.startsWith('#') || /^(mailto:|tel:|javascript:)/i.test(raw)) return
+    let target, baseOrigin
+    try {
+      target = new URL(raw, location.href)
+      baseOrigin = new URL(location.href).origin
+    } catch { return }
+    if (target.origin !== baseOrigin) return
+    const match = target.pathname.match(/\/preview\/(?:live|staging)\/[^/]+\/(.*)$/)
+    if (!match) return
+    e.preventDefault()
+    const qs = new URLSearchParams(target.search)
+    qs.delete('compare')
+    const query = qs.toString()
+    const pageRef = match[1] + (query ? '?' + query : '') + (target.hash || '')
+    send({navigate: pageRef})
+  }, true)
   function focus(index, jump){
     for(const node of nodes)node.removeAttribute('data-review-current')
     active=index
