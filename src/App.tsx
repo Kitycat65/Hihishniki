@@ -1,8 +1,10 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { flushSync } from 'react-dom'
 import { loadHome, uploadSite, ZipEncodingRequired, type ZipEncoding } from './shared/api'
 import ProjectPanel from './features/projects/ProjectPanel'
 import { ChartColumn, Menu } from 'lucide-react'
 import SiteFolders from './features/projects/SiteFolders'
+import SiteActionsMenu from './features/projects/SiteActionsMenu'
 import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown, ClipboardCheck } from 'lucide-react'
 import { useDictation } from './shared/hooks/useDictation'
 import logo from './assets/logo_01.png'
@@ -577,11 +579,31 @@ export default function App() {
       <ChartColumn size={mobile ? 18 : 24}/>Обзор сайта
     </button>
   )
+
+function toggleTheme() {
+  const change = () =>
+    setTheme(current => current === 'light' ? 'dark' : 'light')
+
+  if (
+    !document.startViewTransition ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    change()
+    return
+  }
+
+  const transition = document.startViewTransition(() => {
+    flushSync(change)
+  })
+
+  void transition.ready.catch(() => {})
+}
+
   const nextTheme = theme === 'light' ? 'Тёмная тема' : 'Светлая тема'
   const themeButton = (
     <button type="button" className="header-button theme-toggle"
       aria-label={nextTheme} title={nextTheme}
-      onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')}>
+      onClick={toggleTheme}>
       {theme === 'light' ? <Moon aria-hidden="true"/> : <Sun aria-hidden="true"/>}
       {!mobile && nextTheme}
     </button>
@@ -727,8 +749,12 @@ export default function App() {
           />
         </label>}
 
-        {!mobile && siteActions}
-        {!mobile && overviewButton}
+                {!mobile && activeSite && (
+          <SiteActionsMenu>
+            {siteActions}
+            {overviewButton}
+          </SiteActionsMenu>
+        )}
       </nav>
       {!modal && !overview && (error || note || busy) && <div role={error?'alert':'status'} className={'status-line '+(error?'notice-warning':'')}>
         {busy?<><LoaderCircle className="spinner" size={16}/>{busy}</>:<>

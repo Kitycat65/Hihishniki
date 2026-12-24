@@ -1,0 +1,81 @@
+.site-actions-menu {
+  position: relative;
+  flex: none;
+}
+
+@media (min-width: 761px) {
+  .project-bar:has(> .site-actions-menu) .site-folders { flex: 1 1 0; }
+}
+
+@media (max-width: 760px) {
+  .project-bar > .site-actions-menu { margin-left: auto; }
+}
+
+.site-actions-toggle {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--theme-border-strong, #63482b);
+  border-radius: 12px;
+  background: var(--theme-surface-soft, #211a13);
+  color: var(--theme-accent, #ffae46);
+}
+
+.site-actions-toggle:hover,
+.site-actions-toggle[aria-expanded="true"] {
+  border-color: var(--theme-accent, #ff9d24);
+  background: var(--theme-accent-soft, #392811);
+}
+
+.site-actions-panel:not([hidden]) {
+  position: absolute;
+  z-index: 1000;
+  top: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  gap: 3px;
+  width: 222px;
+  max-height: min(60dvh, 300px);
+  overflow: auto;
+  padding: 6px;
+  border-radius: 15px;
+  border: 1px solid var(--theme-border-strong, #513b25);
+  background: var(--theme-surface, #1b1712);
+  box-shadow: 0 12px 30px var(--theme-shadow, #0006);
+  transform-origin: top right;
+}
+
+.project-bar .site-actions-panel .header-button {
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 11px 12px;
+  min-height: 42px;
+  font-size: 14px;
+  border: 0;
+  background: transparent;
+  border-radius: 9px;
+  scale: 1;
+  box-shadow: none;
+}
+
+.site-actions-panel .header-button svg {
+  width: 18px;
+  height: 18px;
+  color: var(--theme-accent, #ffae46);
+}
+
+.project-bar .site-actions-panel .header-button:is(:hover:not(:disabled), :focus-visible, .selected) {
+  color: var(--theme-accent, #ffb559);
+  background: var(--theme-accent-soft, #392811);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .site-actions-toggle svg { transition: transform 230ms ease-out; }
+  .site-actions-toggle[aria-expanded="true"] svg { transform: rotate(45deg); }
+  .site-actions-panel:not([hidden]) { animation: site-actions-in 170ms ease-out; }
+  @keyframes site-actions-in {
+    from { opacity: 0; transform: translateY(-5px) scale(.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+}
