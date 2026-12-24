@@ -125,7 +125,7 @@ export default function App() {
   const [busy,setBusy]=useState('')
   const [error,setError]=useState('')
   const [overview,setOverview]=useState(false)
-  const [journalTab,setJournalTab]=useState<'tree'|'task'|null>(null)
+  const [journalTab,setJournalTab]=useState<'tree'|'events'|null>(null)
   const [modal,setModal]=useState<Comparison>()
   const [expanded,setExpanded]=useState<number>()
   const [reset,setReset]=useState(0)
@@ -133,7 +133,7 @@ export default function App() {
   const locked=!!busy
   const path='tasks/'+task?.id
   const last=task?.attempts.at(-1)
-  const journal=(tab:'tree'|'task'='tree')=>{setError('');setModal(undefined);setOverview(false);setJournalTab(tab)}
+  const journal=(tab:'tree'|'events'='events')=>{setError('');setModal(undefined);setOverview(false);setJournalTab(tab)}
   const close=()=>{setOverview(false);setError('');setModal(undefined)}
   const show=(next?:Task)=>{
     setTask(next)
@@ -328,7 +328,7 @@ export default function App() {
 
         {task && <div className="header-right">
           <button className="header-button" disabled={locked || !last} onClick={review}><Eye/><span className="wide-action">Открыть последнюю правку</span><span className="compact-action">Правка</span></button>
-          <button className={'header-button '+(journalTab==='task'?'selected':'')} disabled={locked} onClick={()=>journalTab==='task'?setJournalTab(null):journal('task')}><Clock/>Журнал задачи</button>
+          <button className={'header-button '+(journalTab==='events'?'selected':'')} disabled={locked} onClick={()=>journalTab==='events'?setJournalTab(null):journal('events')}><Clock/>Журнал проекта</button>
           <button className="header-button" disabled={locked || (!restoring && task?.status!=='accepted')} onClick={undo}><Undo2/>{restoring?'Отменить откат':'Откатить'}</button>
         </div>}
       </header>
@@ -380,12 +380,12 @@ export default function App() {
 
         {home && activeSite && (
           <button
-            className={'header-button '+(journalTab==='tree'?'selected':'')}
+            className={'header-button '+(journalTab!==null?'selected':'')}
             disabled={locked}
-            onClick={()=>journalTab==='tree'?setJournalTab(null):journal('tree')}
-            title="Открыть древо версий и историю изменений сайта"
+            onClick={()=>journalTab!==null?setJournalTab(null):journal('tree')}
+            title="Открыть журнал проекта и древо версий сайта"
           >
-            <GitBranch size={15}/>Древо изменений
+            <GitBranch size={15}/>Журнал и древо
           </button>
         )}
 
@@ -409,13 +409,12 @@ export default function App() {
           </div>
         ) : journalTab ? (
           <Journal
-            key={activeSite.slug + '-' + journalTab + '-' + (task?.id || 0)}
+            key={activeSite.slug + '-' + journalTab}
             site={activeSite}
             prefix={home.preview}
             task={task}
             initialTab={journalTab}
             close={()=>setJournalTab(null)}
-            compare={attempt=>setModal({kind:'archive',attempt})}
             openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}
           />
         ) : task ? (
@@ -429,7 +428,7 @@ export default function App() {
             submit={submit}
             review={review}
             undo={undo}
-            journal={()=>journal('task')}
+            journal={()=>journal('events')}
             openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}
           />
         ) : (
@@ -472,7 +471,7 @@ export default function App() {
     {home && activeSite && overview && <ProjectPanel site={activeSite} prefix={home.preview} close={close} error={error}
       busy={locked} openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}/>}
     {home && task && modal && <Window key={title} title={title} error={error} close={close} busy={locked}>
-      <Result comparison={modal} task={task} prefix={home.preview} decide={submit} busy={locked} journal={()=>{close();journal('task')}}/>
+      <Result comparison={modal} task={task} prefix={home.preview} decide={submit} busy={locked} journal={()=>{close();journal('events')}}/>
     </Window>}
   </div>
 }

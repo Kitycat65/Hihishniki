@@ -301,6 +301,95 @@ def diff_commit_against_current(
     }
 
 
+@router.get("/{project_key}/events")
+def get_project_events(
+    project_key: str,
+    limit: int = 250,
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Единый журнал всех событий проекта с разделением на действия админа и ответы ИИ."""
+    project = resolve_project(db, project_key)
+    tasks_by_id = {
+        t.id: t for t in db.query(Task).filter(Task.project_id == project.id).all()
+    }
+    rows = (
+        db.query(AuditLog)
+        .filter(AuditLog.project_id == project.id)
+        .order_by(AuditLog.id.desc())
+        .limit(max(1, min(limit, 500)))
+        .all()
+    )
+    ai_types = {
+        "questions_suggested", "model_review", "agent_run_started",
+        "attempt_generated", "attempt_created", "agent_failed",
+        "sandbox_violation", "interrupted",
+    }
+    skip_types = {"request_mode", "scope"}
+
+    events: list[dict[str, Any]] = []
+    for row in rows:
+        et = row.event_type or ""
+        if et in skip_types:
+            continue
+        details = row.details
+        t_obj = tasks_by_id.get(row.task_id) if row.task_id is not None else None
+        task_title = (t_obj.title or t_obj.source_message[:60]) if t_obj else ""
+        task_status = t_obj.status if t_obj else ""
+        created = row.created_at.isoformat() if row.created_at else ""
+        linked_id = details.get("linked_task_id")
+
+        if et == "dialogue":
+            resp = str(details.get("response") or "").strip()
+            msg = str(details.get("message") or "").strip()
+            if resp:
+                events.append({
+                    "id": f"{row.id}-ai",
+                    "role": "ai",
+                    "actor_label": "ИИ-агент",
+                    "event_type": "dialogue_ai",
+                    "summary": resp,
+                    "task_id": row.task_id,
+                    "task_title": task_title,
+                    "task_status": task_status,
+                    "linked_task_id": linked_id,
+                    "created_at": created,
+                })
+            if msg:
+                events.append({
+                    "id": f"{row.id}-admin",
+                    "role": "admin",
+                    "actor_label": "Админ",
+                    "event_type": "dialogue_admin",
+                    "summary": msg,
+                    "task_id": row.task_id,
+                    "task_title": task_title,
+                    "task_status": task_status,
+                    "linked_task_id": linked_id,
+                    "created_at": created,
+                })
+            continue
+
+        actor_low = (row.actor or "").casefold()
+        is_ai = (
+            et in ai_types
+            or any(k in actor_low for k in ("agent", "qwen", "ai", "bot", "llm", "model"))
+            or (et == "draft_saved" and any(k in (row.summary or "").casefold() for k in ("по диалогу", "определены по заявке")))
+        )
+        events.append({
+            "id": str(row.id),
+            "role": "ai" if is_ai else "admin",
+            "actor_label": "ИИ-агент" if is_ai else "Админ",
+            "event_type": et,
+            "summary": row.summary or et,
+            "task_id": row.task_id,
+            "task_title": task_title,
+            "task_status": task_status,
+            "linked_task_id": linked_id,
+            "created_at": created,
+        })
+    return events
+
+
 @router.get("/{project_key}/git-log")
 def get_project_git_history(
     project_key: str,
