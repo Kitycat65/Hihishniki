@@ -46,7 +46,7 @@ def history(task, attempts):
             versions.append(dict(at=at, confirmed=kind == "scope", card={
                 key: card[key] for key in ("title", "page", "change", "expected_result", "files",
                                            "before", "after", "acceptance_checks", "answers", "questions")
-            } | {"question_labels":card.get("question_labels", {}), "scope_change":card.get("scope_change",False), "anchor":card.get("anchor"), "visual": card.get("visual"), "operation": card.get("operation", "label")}))
+            } | {"question_labels":card.get("question_labels", {}), "scope_change":card.get("scope_change",False), "anchor":card.get("anchor"), "visual": card.get("visual"), "visual_edits": card.get("visual_edits", []), "operation": card.get("operation", "label")}))
             text = f"Сохранена версия карточки №{len(versions)}."
         elif kind == "agent_run_started":
             number = data["attempt_number"]

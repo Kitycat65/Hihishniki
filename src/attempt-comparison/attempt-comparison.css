@@ -1,26 +1,36 @@
 .attempt-comparison {
-  margin: 12px clamp(8px, 2vw, 22px);
+  margin: 8px clamp(8px, 2vw, 22px);
   min-width: 0;
-  padding: clamp(10px, 2vw, 16px);
-  display: grid;
-  gap: 8px;
+  flex: none;
   border: 1px solid var(--theme-border-strong, #624328);
   border-radius: 12px;
   background: var(--theme-surface, #211a13);
   overflow-wrap: anywhere;
 }
 
-.attempt-comparison h3,
+.attempt-comparison > summary {
+  padding: 8px clamp(10px, 2vw, 16px);
+}
+
+.attempt-comparison-body {
+  padding: 8px clamp(10px, 2vw, 16px) 12px;
+  border-top: 1px solid var(--theme-border, #382e23);
+  display: grid;
+  gap: 8px;
+  max-block-size: min(18dvh, 12rem);
+  overflow: auto;
+}
+
 .attempt-comparison p,
 .attempt-comparison blockquote {
   margin: 0;
 }
 
-.attempt-comparison h3,
 .attempt-comparison summary {
   color: var(--theme-accent, #ffba68);
   font-size: .9rem;
   font-weight: 650;
+  cursor: pointer;
 }
 
 .attempt-comparison .attempt-change-meta {
@@ -68,8 +78,7 @@
   min-width: 0;
 }
 
-.attempt-comparison summary {
-  cursor: pointer;
+.attempt-comparison .attempt-change-details > summary {
   padding-block: 4px;
 }
 

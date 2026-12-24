@@ -21,8 +21,9 @@ export default function FreeChat({task:t,prefix,test,busy,ready,open,confirm,sub
   const last=turns.at(-1)
   const pending=t.status==='draft'
   const tool=last?.tool
-  const chosen=!!(t.visual || t.anchor)
-  const preview=t.auto_planned || !chosen
+  const batch=!!t.visual_edits?.length
+  const chosen=!!(t.visual || t.anchor || batch)
+  const preview=t.auto_planned || batch || !chosen
   const missing=t.questions.find(q=>!t.answers[q]?.trim())
   const talk=pending && (t.auto_planned || (chosen?!!missing:t.questions.length>0 ||
     (t.training && ['label','color'].includes(t.operation))))
@@ -79,7 +80,7 @@ export default function FreeChat({task:t,prefix,test,busy,ready,open,confirm,sub
       <PastedPhoto draft={photo} disabled={!!busy}/>
       <div className="photo-composer-row">
         <textarea className="chat-textarea" rows={2} placeholder={ready?'Уточните правку или подтвердите карточку':'Ответьте своими словами…'} aria-label="Ответ агенту"
-          value={message} maxLength={4000} disabled={!!busy} onChange={e=>setMessage(e.target.value)} onPaste={photo.paste}
+          value={message} maxLength={4000} disabled={!!busy} onChange={e=>setMessage(e.target.value)} onPaste={batch ? undefined : photo.paste}
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/>
         <button className="send-button" aria-label="Отправить ответ" disabled={!!busy||(!message.trim()&&!photo.file)} onClick={send}><SendHorizontal size={17}/></button>
       </div>

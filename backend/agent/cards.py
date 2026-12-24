@@ -114,6 +114,26 @@ def normalize_page(value):
     return cleaned
 
 
+def validate_visual_value(visual, value):
+    effect = visual.get("effect")
+    if effect == "block":
+        from agent.blocks import parse_block
+        parse_block(value, visual.get("layout", "note"))
+    elif effect in ("image", "background-image"):
+        if not filled(value):
+            raise Blocked("Укажите картинку из проекта.")
+    elif effect == "move":
+        if not FREE_POSITION.fullmatch(value) and not re.fullmatch(
+            r"(?:(?:Пункт [1-9] из [1-9])|(?:Строка [1-9] из [1-9], )?(?:[Сс]лева|[Пп]о центру|[Сс]права))", value
+        ):
+            raise Blocked("Укажите новое положение элемента.")
+    elif effect == "content":
+        if not filled(value) or not re.fullmatch(r"[^<>\x00-\x1f]{1,400}", value):
+            raise Blocked("Введите обычный текст до 400 символов без разметки.")
+    elif effect not in ("background", "text", "frame") or not re.fullmatch(r"#[a-fA-F0-9]{6}", value):
+        raise Blocked("Выберите элемент и цвет.")
+
+
 def validate(card, *, reference=None):
     for key in ("source_message", "title", "page", "change", "expected_result"):
         if not filled(card.get(key)):
@@ -129,27 +149,8 @@ def validate(card, *, reference=None):
     if forbidden(card["source_message"]) or forbidden(card["change"]):
         raise Blocked("Операция запрещена. Создайте новый запрос.")
     if card.get("operation") == "visual":
-        effect = (card.get("visual") or {}).get("effect")
-        if effect == "block":
-            from agent.blocks import parse_block
-            parse_block(card.get("after"), card["visual"].get("layout","note"))
-            return
-        if effect in ("image", "background-image"):
-            if not filled(card.get("after")):
-                raise Blocked("Укажите картинку из проекта.")
-            return
-        if effect == "move":
-            if FREE_POSITION.fullmatch(card.get("after", "")):
-                return
-            if not re.fullmatch(r"(?:(?:Пункт [1-9] из [1-9])|(?:Строка [1-9] из [1-9], )?(?:[Сс]лева|[Пп]о центру|[Сс]права))", card.get("after", "")):
-                raise Blocked("Укажите новое положение элемента.")
-            return
-        if effect == "content":
-            if not filled(card.get("after")) or not re.fullmatch(r"[^<>\x00-\x1f]{1,400}", card["after"]):
-                raise Blocked("Введите обычный текст до 400 символов без разметки.")
-            return
-        if not effect or not re.fullmatch(r"#[a-fA-F0-9]{6}", card.get("after", "")):
-            raise Blocked("Выберите элемент и цвет.")
+        if not card.get("visual_edits"):
+            validate_visual_value(card.get("visual") or {}, card.get("after", ""))
         return
     if card.get("operation") in ("typo","year","filter"):
         reference = reference or draft(card["source_message"])

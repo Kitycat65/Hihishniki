@@ -3,8 +3,8 @@ import { BlockEditor } from './BlockEditor'
 import { ToolChoice } from './ToolChoice'
 import {locate,type Choice} from './toolHints'
 import { blockError,layouts } from './blockText'
-import { SquarePlus, FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type } from 'lucide-react'
-import { api, pagePath, previewBase, uploadAsset, type Layout, type Edit, type Effect, type Task } from './api'
+import { SquarePlus, FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type, Plus, X } from 'lucide-react'
+import { api, pagePath, previewBase, uploadAsset, type Layout, type Edit, type Effect, type Task, type VisualEdit } from './api'
 import { PREVIEW_SIZES, readPreviewSize, savePreviewSize, scaleFrame } from './previewViewport'
 import { Window } from './Result'
 import { createPortal } from 'react-dom'
@@ -16,13 +16,13 @@ type Bounds = {minX:number; maxX:number; minY:number; maxY:number}
 type Position = {slot:number; align:number; value:string}
 type Movement = Position & {menu:boolean; peers:string[]; choices:Position[]}
 type Target = {canInsert?:boolean; move?:Movement; id:string; selector:string; label:string; kind:string; group?:string; count?:number; text?:string; content?:string}
-type Page = {name:string; title:string; targets:Target[]; lessonId?:number}
+type Page = {name:string; title:string; targets:Target[]; lessonId?:number; lessonTitle?:string}
 type Focus = 'label'|'filter'|'year'|'typo'
 export type PickerMode = Focus|'block'|'image'|'background-image'|'style'|'content'|'move'
 type Mode = PickerMode
 type Values = Pick<Edit,'page'|'before'|'after'|'title'|'operation'|'change'|'expected_result'|'acceptance_checks'>
 type Options = {layout:Layout;blockDraft?:boolean; images:string[]; revision:string; pages:Page[]; focus?:Focus; suggestion?:Focus; values?:Values}
-type Catalog = Omit<Options,'layout'> & {hint:Choice;movement?:string; tools:Record<Focus, {pages:Page[]; values:Values; error?:string}>}
+type Catalog = Omit<Options,'layout'> & {hint:Choice;movement?:string; lessons?:{id:number;title:string}[]; tools:Record<Focus, {pages:Page[]; values:Values; error?:string}>}
 const modes = [
   ['style','Оформление',Palette],['move','Перемещение',Move],['content','Текст страницы',Type],['image','Картинка',FileImage],['background-image','Фото на фон',FileImage],['block','Новый блок',SquarePlus],
   ['label','Подписи кнопок',CaseSensitive],
@@ -47,6 +47,27 @@ const colors = [
   ['#FFFFFF','Белый'],['#64748B','Серый'],['#111827','Графитовый'],
 ]
 const labels = {block:'Новый блок',image:'Картинка','background-image':'Фото на фон',move:'Перемещение',content:'Текст страницы',background:'Цвет фона',text:'Цвет текста',frame:'Рамка толщиной 3 пикселя'}
+
+function editKey(edit:VisualEdit) {
+  const scope=edit.pages ? edit.pages.join('\n') : edit.all_pages?'all-pages':edit.visual.target
+  return scope+':'+edit.visual.effect
+}
+
+function pageRef(page:Page) {
+  return page.name+(page.lessonId?'?id='+page.lessonId:'')
+}
+
+function describeEdit(edit:VisualEdit, pages:Page[]) {
+  const names=edit.pages?.map(ref=>{
+    const page=pages.find(item=>pageRef(item)===ref)
+    return page?.lessonTitle || page?.title || ref
+  })
+  const location=names ? names.length===pages.length?'Все страницы':
+    names.slice(0,3).join(', ')+(names.length>3?' и ещё '+(names.length-3):'') :
+    edit.all_pages?'Все страницы':edit.page+' · '+edit.before
+  const value=edit.after.split('\n')[0]
+  return labels[edit.visual.effect]+' · '+location+' → '+value
+}
 
 export default function VisualPicker(props:Props) {
   const [data,setData] = useState<Catalog>()
@@ -94,6 +115,34 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const [layout,setLayout]=useState<Layout>(form.visual?.layout || format || 'note')
   const [mode,setMode]=useState<Mode>(initial)
   const [selection,setSelection]=useState(0)
+  const [edits,setEdits]=useState<VisualEdit[]>(form.visual_edits || [])
+  const [listError,setListError]=useState('')
+  const started=useRef(!!form.visual_edits?.length)
+  const stale=edits.some(edit=>edit.visual.revision!==data.revision)
+  const sitePages=data.pages.flatMap(page=>page.name==='lesson.html' && data.lessons?.length
+    ? data.lessons.map(lesson=>({...page,lessonId:lesson.id,lessonTitle:lesson.title})) : [page])
+  function addEdit(next:Edit, pages?:string[]) {
+    if(!next.visual)return
+    const item={visual:next.visual,page:next.page,before:next.before,after:next.after,pages}
+    const original=form.visual && form.visual.revision===data.revision
+      ? [{visual:form.visual,page:form.page,before:form.before,after:form.after}] : []
+    const list=started.current ? edits : original
+    const updated=list.some(edit=>editKey(edit)===editKey(item))
+      ? list.map(edit=>editKey(edit)===editKey(item)?item:edit) : [...list,item]
+    if(updated.length>16){setListError('В одну карточку можно добавить до 16 правок.');return}
+    started.current=true
+    setEdits(updated)
+    setListError('')
+  }
+  function applyEdits() {
+    if(!edits.length || stale)return
+    const page=edits.some(edit=>edit.all_pages || edit.pages?.length===sitePages.length)?'Все страницы':
+      edits.every(edit=>edit.page===edits[0].page && (edit.pages?.length || 0)<2)?edits[0].page:'Несколько страниц'
+    props.apply({...form,anchor:null,visual:null,visual_edits:edits,operation:'visual',scope_change:true,
+      title:'Изменения сайта',page,before:'Выбранные элементы',after:'Правок: '+edits.length,
+      change:edits.map(edit=>describeEdit(edit,sitePages)).join('\n'),expected_result:'На сайте видны все перечисленные правки.',
+      acceptance_checks:['Проверьте перечисленные изменения на выбранных страницах.','Остальные элементы и ссылки сохранены.']})
+  }
   const toolbar=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     toolbar.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({inline:'nearest',block:'nearest'})
@@ -101,7 +150,14 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const [carry,setCarry]=useState<{page:string; selector:string}|undefined>(()=>suggested?locate(data.pages,text,suggested):undefined)
   const focus=mode==='block' || mode==='image' || mode==='background-image' || mode==='content' || mode==='style' || mode==='move' ? undefined : mode
   const tool=focus && data.tools[focus]
-  const options={layout,blockDraft:data.blockDraft,images:data.images,revision:data.revision,suggestion:data.suggestion,focus,values:tool?.values,pages:tool?.pages || data.pages}
+  const options={layout,blockDraft:data.blockDraft,images:data.images,revision:data.revision,suggestion:data.suggestion,focus,values:tool?.values,pages:tool?.pages || sitePages}
+  const toolError=mode==='move' && data.movement!=='free'
+    ? 'Для перемещения нужен новый запуск сервера. Сохраните черновик, нажмите Control + C в Терминале и запустите кабинет заново.'
+    : tool?.error && `${tool.error} Выберите другой инструмент.`
+  const listAction=edits.length>0 && <button type="button" className="task-submit"
+    disabled={stale || props.uploading} onClick={applyEdits}>
+    Перенести список в карточку <ArrowRight size={16}/>
+  </button>
   return <>
     {!props.initialMode && !props.task.photo && !form.visual && !form.anchor && !data.suggestion && !props.uploading &&
       <ToolChoice id={props.task.id} pages={data.pages} hint={choice || data.hint || 'ask'} local={!!data.blockDraft}
@@ -121,18 +177,35 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
       }).map(([key,title,Icon])=><button key={key} disabled={props.uploading} aria-pressed={mode===key}
         onClick={()=>setMode(key)}><Icon size={16}/>{title}</button>)}
     </div>
-    {mode==='move' && data.movement!=='free' ? <p className="pick-wait">Для перемещения нужен новый запуск сервера. Сохраните черновик, нажмите Control + C в Терминале и запустите кабинет заново.</p> : tool?.error ? <p className="pick-wait">{tool.error} Выберите другой инструмент.</p> :
+    {(edits.length>0 || listError) && <section className="editor-edit-list" aria-label="Список правок">
+      {edits.length>0 && <>
+        <strong className="editor-edit-list-head">В списке · {edits.length}</strong>
+        <ul>{edits.map((edit,i)=><li key={editKey(edit)}>
+          <span>{describeEdit(edit,sitePages)}</span>
+          <button type="button" className="header-button" aria-label={'Убрать правку '+(i+1)}
+            onClick={()=>{setEdits(items=>items.filter((_,index)=>index!==i));setListError('')}}><X size={14}/></button>
+        </li>)}</ul>
+      </>}
+      {(stale || listError) && <p role="alert" className="pick-warning">
+        {stale?'Сайт изменился. Уберите устаревшие правки и выберите элементы заново.':listError}</p>}
+    </section>}
+    {toolError ? <div className="pick-layout">
+      <p className="pick-wait">{toolError}</p>
+      {listAction && <aside className="pick-panel"><div className="pick-bottom">{listAction}</div></aside>}
+    </div> :
       <Picker key={mode+data.revision+selection} selectLayout={setLayout} switchMode={(next,location)=>{
         setMode(next)
         if(location) setCarry(location)
         setSelection(n=>n+1)
-      }} {...props} mode={mode} options={options} carry={carry} remember={setCarry}/>}
+      }} {...props} mode={mode} options={options} carry={carry} remember={setCarry}
+        addEdit={addEdit} queued={edits.length>0} listAction={listAction}/>}
   </>
 }
 
 type Carry = {page:string;selector:string}
-function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mode,carry,remember,addPicture,uploading}:Props & Library & {
+function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mode,carry,remember,addPicture,uploading,addEdit,queued,listAction}:Props & Library & {
   selectLayout:(layout:Layout)=>void;switchMode:(next:Mode,location?:Carry)=>void;options:Options;mode:Mode;carry?:Carry;remember:(item:Carry)=>void
+  addEdit:(edit:Edit,pages?:string[])=>void;queued:boolean;listAction:React.ReactNode
 }) {
   const {layout,revision,pages,focus,values,suggestion} = options
   const block=mode==='block'
@@ -143,7 +216,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   const moving=mode==='move'
   const saved = form.visual?.revision===revision ? form.visual : undefined
   const selected = form.anchor?.revision===revision ? form.anchor : saved
-  const [page,setPage] = useState(()=>pages.find(p=>p.name===carry?.page) ||
+  const [page,setPage] = useState(()=>pages.find(p=>pageRef(p)===carry?.page) || pages.find(p=>p.name===carry?.page) ||
     pages.find(p=>p.targets.some(t=>t.id===selected?.target)) || pages[0])
   const carried = page.targets.find(t=>t.selector===carry?.selector || (focus==='label' && carry?.selector.endsWith(' > a.button')))
   const candidate = carried || page.targets.find(t=>t.id===selected?.target)
@@ -164,6 +237,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   const [effect,setEffect] = useState<Effect>(savedColorEffect || 'background')
   const [color,setColor] = useState(savedColorEffect ? form.after : '')
   const [agreed,setAgreed] = useState(false)
+  const [selectedPages,setSelectedPages] = useState<string[]>()
   const changedScope=focus ? focus!==suggestion || (focus==='year' && caption!==values?.after) : !!suggestion
   const replacing=!!form.change && (form.operation!==(focus || 'visual') ||
     (focus==='year' && caption!==form.after) || (form.visual && (block!==(form.visual.effect==='block') ||
@@ -177,18 +251,24 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   const viewport = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const target = page.targets.find(t=>t.id===id)
+  const bodyTarget = page.targets.find(t=>t.selector==='body')
+  const canChooseWholePage = mode==='style' || pictureBackground
+  const wholePage = canChooseWholePage && !!target && target===bodyTarget
+  const scope = wholePage ? selectedPages ?? [pageRef(page)] : undefined
+  const canPreview = !scope || scope.includes(pageRef(page))
   const group = target?.count ? target : page.targets.find(t=>t.selector===target?.group)
-  const matches=content && target?.content?pages.flatMap(p=>p.targets
+  const matches=content && target?.content?pages.filter((p,i)=>pages.findIndex(item=>item.name===p.name)===i).flatMap(p=>p.targets
     .filter(t=>t.id!==id && t.kind===target.kind && t.content===target.content)
     .map(t=>({id:t.id,page:p.name,selector:t.selector}))):[]
   const single = useRef<string | undefined>(undefined)
   const scroll = useRef(true)
   const base = prefix+previewBase(task.live_preview_url)
-  const src = base+pagePath(page.name)+'?pick=1'+(task.training && page.name==='lesson.html'?'&id='+(page.lessonId || 1):'')
+  const lessonId = page.lessonId ?? (task.training && page.name==='lesson.html' ? 1 : undefined)
+  const src = base+pagePath(page.name)+'?pick=1'+(lessonId?'&id='+lessonId:'')
   const available = !!target && ready?.includes(target.id)
   const destination = free && moving && coordinates.test(position) && position!==target?.move?.value ?
     {slot:0,align:0,value:position} : target?.move?.choices.find(c=>c.value===position)
-  const valid = block ? !!target?.canInsert && !blockError(caption,layout) : picture ?
+  const valid = scope?.length===0 ? false : block ? !!target?.canInsert && !blockError(caption,layout) : picture ?
     !!target && (pictureBackground ? target.kind!=='Изображение' : !!target.canInsert) && options.images.includes(caption) : moving ? !!destination : content ? !!target?.content && !!caption.trim() && !/[<>]/.test(caption) && caption.trim()!==target.content.trim() :
     focus==='year' ? /^[0-9]{4}$/.test(caption) && caption!==target?.text :
     focus==='label' ? caption.trim()!==target?.text && !!caption.trim() :
@@ -206,7 +286,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     const observer = new ResizeObserver(update)
     observer.observe(container)
     return () => observer.disconnect()
-  },[viewSize, page.name])
+  },[viewSize, page])
 
   useLayoutEffect(()=>{
     function receive(e:MessageEvent) {
@@ -250,7 +330,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         if(typeof e.data.position==='string')setPosition(free && coordinates.test(e.data.position) ? e.data.position : item.move?.choices.find(c=>c.value===e.data.position)?.value || '')
         else if(id!==item.id)setPosition('')
       }
-      remember({page:page.name,selector:item.selector})
+      remember({page:pageRef(page),selector:item.selector})
       if(content && id!==item.id){setCaption(item.content || '');setCopies([])}
       single.current=item.id
       scroll.current=false
@@ -278,28 +358,29 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   useEffect(()=>{
     if(!ready)return
     frame.current?.contentWindow?.postMessage({channel:'visual',id,effect,
-      copies,free,position,original,color:original || block || picture || content || moving?'':color,scroll:scroll.current,
-      preview:original ? null : block && valid ? {operation:'block',after:caption,layout} : picture && valid ?
+      copies,free,position,original,wholePage,color:original || !canPreview || block || picture || content || moving?'':color,scroll:scroll.current,
+      preview:original || !canPreview ? null : block && valid ? {operation:'block',after:caption,layout} : picture && valid ?
         {operation:pictureEffect,after:base+pagePath(caption)} : content && target?.content ?
         {operation:'content',before:target.content,after:caption} :
         focus ? {operation:focus,before:target?.text,after:caption.trim()} : null},'*')
     scroll.current=false
-  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,pictureEffect,valid,layout,copies])
+  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,pictureEffect,valid,layout,copies,wholePage,canPreview])
 
   function changePage(next:Page) {
-    remember({page:next.name,selector:""})
+    remember({page:pageRef(next),selector:wholePage?'body':''})
     setPage(next)
-    setId(pictureBackground ? next.targets.find(t=>t.selector==='body')?.id : undefined)
+    setId(pictureBackground || wholePage ? next.targets.find(t=>t.selector==='body')?.id : undefined)
     setCopies([])
     setReady(undefined)
-    setColor('')
+    if(!wholePage)setColor('')
     setPosition('')
     setOriginal(false)
     single.current=undefined
   }
-  function commit(){
+  function commit(addToList = false){
     if(!target || !available || !valid)return
-    if(replacing && !agreed)return
+    if(!addToList && replacing && !agreed)return
+    const save = (next:Edit) => addToList || scope ? addEdit(next,scope) : apply({...next,visual_edits:[]})
     const answers={...form.answers}
     if(form.visual || (form.anchor && !form.scope_change)){
       const previous=form.visual?.target || form.anchor?.target
@@ -329,13 +410,13 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
           next.acceptance_checks=values.acceptance_checks
         }
       }
-      apply(next)
+      save(next)
       return
     }
     const before=target.kind+' · '+target.label
     if(moving && target.move && destination){
       const scope=task.training && page.name==='lesson.html'?'Во всех занятиях':page.title
-      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:position,
+      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:position,
         visual:{revision,target:target.id,effect:'move'},title:'Переместить · '+target.label,
         change:before+'. '+target.move.value+' → '+position+'.',expected_result:scope+'. '+before+'. '+position+'.',
         acceptance_checks:['Новое место — '+position+'.','Текст и ссылки сохранены. Элементы не перекрывают друг друга.']})
@@ -343,7 +424,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     }
     if(block){
       const heading=caption.split('\n')[0]
-      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
+      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
         visual:{revision,target:target.id,effect:'block',layout},title:layouts[layout]+' · '+heading,
         change:'Разместить блок «'+heading+'» после «'+target.label+'». Формат — '+layouts[layout]+'.',
         expected_result:'Под выбранным элементом виден блок «'+heading+'».',
@@ -351,7 +432,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
       return
     }
     if(picture){
-      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
+      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
         visual:{revision,target:target.id,effect:pictureEffect},title:labels[pictureEffect]+' · '+target.label,
         change:pictureBackground?'Установить '+caption+' фоном для «'+target.label+'».':'Разместить '+caption+' после «'+target.label+'».',
         expected_result:pictureBackground?'На выбранном фоне видна фотография.':'Картинка видна сразу под выбранным элементом.',
@@ -360,21 +441,21 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     }
     if(content){
       const after=caption.trim()
-      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after,
+      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after,
         visual:{revision,target:target.id,effect:'content',...(copies.length?{copies}:{})},title:'Изменить текст · '+target.label,
         change:before+'. Заменить текст на «'+after+'».',expected_result:'На странице виден текст «'+after+'».',
         acceptance_checks:[copies.length?'Проверить все места замены · '+(copies.length+1):'Изменён только выбранный текст.','Ссылки и оформление сохранены.']})
       return
     }
     if(!color){
-      apply({...form,answers,page:page.title,anchor:{revision,target:target.id,label:before}})
+      save({...form,answers,page:page.title,anchor:{revision,target:target.id,label:before}})
       return
     }
     const change=before+'. '+description+'.'
-    const scope=task.training && page.name==='lesson.html'?'На всех страницах занятий':page.title
-    apply({...form,answers,scope_change:changedScope,anchor:null,visual:{revision,target:target.id,effect},operation:'visual',
+    const resultScope=task.training && page.name==='lesson.html'?'На всех страницах занятий':page.title
+    save({...form,answers,scope_change:changedScope,anchor:null,visual:{revision,target:target.id,effect},operation:'visual',
       page:page.title,before,after:color,title:labels[effect]+' · '+target.label,
-      change,expected_result:scope+'. '+description+'. '+(effect==='frame'?'Рамка видна по всему контуру.':'Текст легко читается.'),
+      change,expected_result:resultScope+'. '+description+'. '+(effect==='frame'?'Рамка видна по всему контуру.':'Текст легко читается.'),
       acceptance_checks:[description+'.','Остальные элементы, текст и адреса ссылок сохранены.']})
   }
   return <div className="pick-layout">
@@ -382,8 +463,8 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
       <div className="pick-bar">
         <div className="pick-bar-controls">
           <label>Страница
-            <select aria-label="Страница сайта" value={page.name} onChange={e=>changePage(pages[e.target.selectedIndex])}>
-              {pages.map(p=><option key={p.name} value={p.name}>{p.title}</option>)}
+            <select aria-label="Страница сайта" value={pageRef(page)} onChange={e=>changePage(pages[e.target.selectedIndex])}>
+              {pages.map(p=><option key={pageRef(p)} value={pageRef(p)}>{p.lessonTitle ? 'Занятие · '+p.lessonTitle : p.title}</option>)}
             </select>
           </label>
           <label>Окно
@@ -402,7 +483,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
       </div>
       {!ready && <span className="pick-wait pick-loading" role="status">Готовим страницу для выбора…</span>}
       <div className="pick-viewport" ref={viewport}>
-        <iframe style={{visibility:ready?'visible':'hidden'}} ref={frame} key={page.name} title="Выбор элемента" sandbox="allow-scripts" src={src}
+        <iframe style={{visibility:ready?'visible':'hidden'}} ref={frame} key={pageRef(page)} title="Выбор элемента" sandbox="allow-scripts" src={src}
           onLoad={()=>{
             if(viewport.current) scaleFrame(viewport.current, viewSize)
             frame.current?.contentWindow?.postMessage({channel:'visual',targets:page.targets,focus,moving,insertOnly:insertMode},'*')
@@ -425,7 +506,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
             onClick={()=>{
               const chosen = ctxMenu.target
               setCtxMenu(null)
-              const loc = {page:page.name, selector:chosen.selector}
+              const loc = {page:pageRef(page), selector:chosen.selector}
               remember(loc)
               if(actionMode===mode){
                 setId(chosen.id)
@@ -448,9 +529,25 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
           }}>{flag?'По странице':'Внутри блока'}</button>)}
         </div>}
         <h3><MousePointer2 size={17}/> {target?'Выбранный элемент':'Выберите элемент'}</h3>
+        {canChooseWholePage && bodyTarget && !wholePage && <button type="button" className="header-button"
+          onClick={()=>{setId(bodyTarget.id);setEffect('background');setOriginal(false);remember({page:pageRef(page),selector:'body'})}}>Выбрать всю страницу</button>}
+        {scope && pages.length>1 && <details className="editor-page-scope">
+          <summary>{scope.length===pages.length ? `На всех страницах · ${pages.length}` : !selectedPages
+            ? 'На всех страницах…' : `Выбрано страниц · ${scope.length} из ${pages.length}`}</summary>
+          <div className="editor-page-scope-options">
+            <label><input type="checkbox" checked={scope.length===pages.length}
+              onChange={e=>setSelectedPages(e.target.checked ? pages.map(pageRef) : [])}/>Выбрать все</label>
+            {pages.map(item=>{
+              const ref=pageRef(item)
+              return <label key={ref}><input type="checkbox" checked={scope.includes(ref)} onChange={e=>{
+                setSelectedPages(e.target.checked ? pages.map(pageRef).filter(value=>value===ref || scope.includes(value)) : scope.filter(value=>value!==ref))
+              }}/>{item.lessonTitle || item.title}</label>
+            })}
+          </div>
+        </details>}
         {focus && <p>{hints[focus]}</p>}
         {focus && ready?.length===1 && !target && <button className="pick-locate"
-          onClick={()=>{scroll.current=true;setId(ready[0]);remember({page:page.name,selector:page.targets[0].selector})}}>Выделить на странице</button>}
+          onClick={()=>{scroll.current=true;setId(ready[0]);remember({page:pageRef(page),selector:page.targets[0].selector})}}>Выделить на странице</button>}
         {picture && <div className="picture-upload">
           <p>{pictureBackground?'Выберите изображение для фона страницы или нажмите на нужный элемент.':'Картинка появится под заголовком или абзацем. Нажмите на текст на странице и выберите изображение.'}</p>
           <label className="upload-site-button">
@@ -525,12 +622,12 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
             }}>Одна карточка</button>
             <button aria-pressed={!!target.count} onClick={()=>setId(group.id)}>Все {group.count}</button>
           </div>}
-          {task.training && page.name==='lesson.html' && <p className="pick-warning">Общий шаблон. Оформление изменится у всех занятий.</p>}
+          {task.training && page.name==='lesson.html' && !wholePage && <p className="pick-warning">Общий шаблон. Оформление элемента изменится у всех занятий.</p>}
           <h3>Что перекрасить</h3>
           <div className="pick-effects">
             {effects.map(({id:key,title,icon:Icon})=><button key={key} aria-pressed={key===effect}
               disabled={target.kind==='Изображение' && key!=='frame'}
-              onClick={()=>{setEffect(key);setOriginal(false)}}><Icon size={18}/>{title}</button>)}
+              onClick={()=>{setEffect(key);setOriginal(false)}}><Icon size={18}/>{wholePage && key==='frame'?'Контур':title}</button>)}
           </div>
           <h3>Цвет <small>{color && name}</small></h3>
           <div className="pick-palette">
@@ -549,13 +646,20 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         </>}
       </div>
       <div className="pick-bottom">
-        {replacing ? <label className="pick-agree"><input type="checkbox" checked={agreed}
+        {replacing && !queued && !wholePage ? <label className="pick-agree"><input type="checkbox" checked={agreed}
           onChange={e=>setAgreed(e.target.checked)}/>Заменить текущую правку в карточке. Исходное сообщение сохранится.</label> :
           needColor ?
           <p>Выберите цвет выше — примерка сразу появится на сайте.</p> :
           <p>Примерка видна только здесь. {focus?'Перед запуском проверьте карточку.':'Проверьте результат перед переносом.'}</p>}
-        <button className="task-submit" disabled={uploading || !valid || !available || original || (!!replacing && !agreed)} onClick={commit}>
-          {needColor ? 'Сначала выберите цвет' : 'Перенести в карточку'} <ArrowRight/></button>
+        {!focus && <button type="button" className={!queued && wholePage?'task-submit':'header-button'}
+          disabled={uploading || !valid || !available || original} onClick={()=>commit(true)}>
+          <Plus size={16}/>Добавить в список
+        </button>}
+        {listAction}
+        {!queued && !wholePage && <button type="button" className="task-submit"
+          disabled={uploading || !valid || !available || original || (!!replacing && !agreed)} onClick={()=>commit()}>
+          {needColor ? 'Сначала выберите цвет' : 'Перенести в карточку'} <ArrowRight/>
+        </button>}
       </div>
     </aside>
   </div>
