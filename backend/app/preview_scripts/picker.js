@@ -140,7 +140,6 @@
     restore()
     restore = () => {}
     preview.textContent = ''
-    document.body.removeAttribute('data-page-frame')
     const px = PIXEL_RE.exec(value)
     const pct = PERCENT_RE.exec(value)
     const choice = move.choices.find(c=>c.value===value)
@@ -454,6 +453,7 @@
     clearTimeout(timer)
     send({lowContrast:false})
     preview.textContent = ''
+    document.body.removeAttribute('data-page-frame')
     document.querySelectorAll('[data-chosen]').forEach(n=>n.removeAttribute('data-chosen'))
     const entry = nodes.get(id)
     if (!entry) return

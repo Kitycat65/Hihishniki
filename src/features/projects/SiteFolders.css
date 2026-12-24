@@ -30,8 +30,8 @@
   left: 0;
   pointer-events: none;
   border-radius: 12px;
-  border: 1px solid #91571d;
-  background: #503214;
+  border: 1px solid var(--theme-accent-border, #91571d);
+  background: var(--theme-accent-soft, #503214);
 }
 
 .mobile-folders .folder-marker {
@@ -47,20 +47,11 @@
 .project-bar .site-folders .mobile-folders .site-folder.active {
   background: transparent;
   border-color: transparent;
-  color: #ffba62;
+  color: var(--theme-accent, #ffba62);
 }
 
 .project-bar .site-folders .site-folder.active svg:first-child {
   fill: currentColor;
-}
-
-:root[data-theme='light'] .folder-marker {
-  background: #ffe3bc;
-  border-color: #e69b43;
-}
-
-:root[data-theme='light'] .project-bar .site-folders .site-folder.active {
-  color: #873e05;
 }
 
 @media (prefers-reduced-motion: reduce) {

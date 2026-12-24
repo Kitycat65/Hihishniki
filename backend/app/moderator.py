@@ -801,7 +801,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             task = tasks._get_task_or_404(db, tid)
             current = status(task)
             require(task.status == "draft" and not forbidden(task.source_message)
-                    and not current["visual"] and not current["anchor"])
+                    and not current["visual"] and not current["visual_edits"] and not current["anchor"])
             answers = {current["question_labels"].get(q, q): current["answers"][q]
                        for q in task.questions if current["answers"].get(q, "").strip()}
             pending = [q for q in task.questions if not current["answers"].get(q, "").strip()]
@@ -829,7 +829,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             t = tasks._get_task_or_404(db, tid)
             current = status(t)
             require(t.status=="draft" and not forbidden(t.source_message)
-                    and not current["visual"] and not current["anchor"],
+                    and not current["visual"] and not current["visual_edits"] and not current["anchor"],
                     "Уточняйте задачу до выбора правки.")
             require(set(body.answers) <= set(t.questions))
             answers = {**current["answers"], **body.answers}

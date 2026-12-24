@@ -1159,15 +1159,9 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--mode-gap);
   max-width: 100%;
-  --mode-bg: #3a2615;
-  --mode-text: #ffb456;
-  --mode-border: #ff9d24;
-}
-
-:root[data-theme='light'] .request-mode-switch {
-  --mode-bg: #ffe5c2;
-  --mode-text: #843d05;
-  --mode-border: #d97706;
+  --mode-bg: var(--theme-accent-soft, #3a2615);
+  --mode-text: var(--theme-accent, #ffb456);
+  --mode-border: var(--theme-accent, #ff9d24);
 }
 
 /* Подложка занимает ту же ячейку, что и первая кнопка. */
@@ -1178,7 +1172,7 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
   border: 1px solid var(--mode-border);
   border-radius: 11px;
   background: var(--mode-bg);
-  box-shadow: 0 0 12px #ff9d2424;
+  box-shadow: 0 0 12px var(--theme-accent-shadow, #ff9d2424);
   pointer-events: none;
 }
 
@@ -1272,9 +1266,10 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
   }
 
   @supports (transition-behavior: allow-discrete) {
-    /* Оставляем диалог видимым, пока панель уезжает за край. */
+    /* Оставляем диалог видимым поверх шапки и контента, пока панель уезжает за край (включая Safari/Firefox без overlay). */
     dialog.tasks-drawer {
       --drawer-time: 240ms;
+      z-index: 1100;
       background-color: transparent;
       -webkit-backdrop-filter: blur(0);
       backdrop-filter: blur(0);
