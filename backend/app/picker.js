@@ -112,32 +112,58 @@
   }
   // Only the server's finite set of responsive layouts can be previewed.
   let drag, moving = false, original = false
+  const PIXEL_RE = /^Слева (-?\d{1,4})px, сверху (-?\d{1,4})px$/
+  const PERCENT_RE = /^Слева (\d{1,3}\.\d{2})%, сверху (\d{1,3}\.\d{2})%$/
+  function anchorOf(node, move) {
+    if (node.offsetParent && getComputedStyle(node).position === 'absolute') return node.offsetParent
+    return (move?.free?.anchor && document.querySelector(move.free.anchor)) || document.body
+  }
+  function measureBounds(node, move) {
+    const host = anchorOf(node, move)
+    const hostRect = host.getBoundingClientRect()
+    const originX = hostRect.left + host.clientLeft
+    const originY = hostRect.top + host.clientTop
+    const rect = node.getBoundingClientRect()
+    const bodyRect = document.body.getBoundingClientRect()
+    return {
+      originX, originY, rect,
+      minX: Math.round(bodyRect.left - originX),
+      maxX: Math.round(Math.max(bodyRect.right - originX - rect.width, hostRect.width - rect.width)),
+      minY: Math.round(bodyRect.top - originY),
+      maxY: Math.round(Math.max(bodyRect.bottom - originY - rect.height, hostRect.height - rect.height))
+    }
+  }
   function place(move, value) {
     restore()
     restore = () => {}
     preview.textContent = ''
-    const coords = /^Слева (\d{1,3}\.\d{2})%, сверху (\d{1,3}\.\d{2})%$/.exec(value)
+    const px = PIXEL_RE.exec(value)
+    const pct = PERCENT_RE.exec(value)
     const choice = move.choices.find(c=>c.value===value)
-    if (!choice && !coords) return
+    if (!choice && !px && !pct) return
     const saved = [document.querySelector('style[data-free="'+move.free.key+'"]')]
     if (choice) saved.push(document.querySelector('style[data-layout="'+move.key+'"]'))
     for (const style of saved) if (style) style.disabled = true
     restore = () => {for (const style of saved) if (style) style.disabled = false}
-    preview.textContent = coords ? move.free.template.replaceAll('@x',coords[1]).replaceAll('@y',coords[2]) : choice.css
+    if (px) preview.textContent = move.free.template.replaceAll('@x',px[1]).replaceAll('@y',px[2])
+    else if (pct) preview.textContent = (move.free.percentTemplate || move.free.template).replaceAll('@x',pct[1]).replaceAll('@y',pct[2])
+    else preview.textContent = choice.css
   }
   function freeDrag(x,y) {
     const {node,move,grabX,grabY} = drag
     if (!drag.floating) {
-      place(move,'Слева 0.00%, сверху 0.00%')
+      place(move,'Слева 0px, сверху 0px')
       drag.floating = true
     }
-    const rect=node.getBoundingClientRect(), body=document.body.getBoundingClientRect()
-    const percent=(offset,space)=>Math.min(100,Math.max(0,100*offset/Math.max(1,space))).toFixed(2)
-    const left=percent(x-body.left-(grabX>rect.width ? rect.width/2 : grabX),body.width-rect.width)
-    const top=percent(y-body.top-(grabY>rect.height ? rect.height/2 : grabY),body.height-rect.height)
-    const value='Слева '+left+'%, сверху '+top+'%'
+    const b = measureBounds(node, move)
+    const rawX = Math.round(x - b.originX - (grabX > b.rect.width ? b.rect.width / 2 : grabX))
+    const rawY = Math.round(y - b.originY - (grabY > b.rect.height ? b.rect.height / 2 : grabY))
+    const left = Math.min(b.maxX, Math.max(b.minX, rawX))
+    const top = Math.min(b.maxY, Math.max(b.minY, rawY))
+    const value = 'Слева ' + left + 'px, сверху ' + top + 'px'
     if (value!==drag.value) place(move,value)
     drag.value=value
+    drag.bounds={minX:b.minX,maxX:b.maxX,minY:b.minY,maxY:b.maxY}
     badge.textContent=value
     badge.style.background='#382310'
     badge.style.left=Math.max(4,Math.min(innerWidth-badge.offsetWidth-5,x+14))+'px'
@@ -161,7 +187,7 @@
   badge.style.cssText = 'position:fixed;pointer-events:none;z-index:10001;padding:6px 12px;border-radius:8px;color:white;background:#382310;box-shadow:0 3px 12px #0003;font:600 13px/1.5 Arial;white-space:nowrap'
   function finish(commit) {
     if (!drag) return
-    const {node, pointer, moved, value, id} = drag
+    const {node, pointer, moved, value, id, bounds} = drag
     const draggedOriginal=drag.move.value
     cancelAnimationFrame(drag.raf)
     drag = null
@@ -174,7 +200,7 @@
       if (commit && value !== undefined) {
         const position = value===draggedOriginal ? '' : value
         selection = {...selection,id,position}
-        send({id,position})
+        send({id,position,bounds})
       }
       renderSelection()
     } else if (commit) send({id})
@@ -324,6 +350,10 @@
     if (!entry) return
     entry.matches.forEach(n=>n.dataset.chosen='')
     if (moving && !original) place(entry.move,selection.position)
+    if (moving && entry.matches[0]) {
+      const b = measureBounds(entry.matches[0], entry.move)
+      send({bounds:{minX:b.minX,maxX:b.maxX,minY:b.minY,maxY:b.maxY}})
+    }
     if (scroll) entry.matches[0].scrollIntoView({block:'nearest',inline:'nearest'})
     if (moving) return
     if (selection.preview) {

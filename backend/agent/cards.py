@@ -7,7 +7,10 @@ class Blocked(ValueError):
 
 
 PERCENT = r"(?:100\.00|(?:0|[1-9][0-9]?)\.[0-9]{2})"
-FREE_POSITION = re.compile(rf"Слева ({PERCENT})%, сверху ({PERCENT})%")
+PIXEL = r"-?(?:0|[1-9][0-9]{0,3})"
+FREE_PIXEL = re.compile(rf"Слева ({PIXEL})px, сверху ({PIXEL})px")
+FREE_PERCENT = re.compile(rf"Слева ({PERCENT})%, сверху ({PERCENT})%")
+FREE_POSITION = re.compile(rf"(?:{FREE_PIXEL.pattern}|{FREE_PERCENT.pattern})")
 
 
 def filled(value):

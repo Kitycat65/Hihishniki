@@ -5,16 +5,21 @@ import {locate,type Choice} from './toolHints'
 import { blockError,layouts } from './blockText'
 import { SquarePlus, FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type } from 'lucide-react'
 import { api, pagePath, previewBase, uploadAsset, type Layout, type Edit, type Effect, type Task } from './api'
+import { PREVIEW_SIZES, readPreviewSize, savePreviewSize, scaleFrame } from './previewViewport'
 import { Window } from './Result'
 import { createPortal } from 'react-dom'
 
-const coordinates = /^Слева (\d{1,3}\.\d{2})%, сверху (\d{1,3}\.\d{2})%$/
+const pixelCoords = /^Слева (-?\d{1,4})px, сверху (-?\d{1,4})px$/
+const percentCoords = /^Слева (\d{1,3}\.\d{2})%, сверху (\d{1,3}\.\d{2})%$/
+const coordinates = { test: (v: string) => pixelCoords.test(v) || percentCoords.test(v) }
+type Bounds = {minX:number; maxX:number; minY:number; maxY:number}
 type Position = {slot:number; align:number; value:string}
 type Movement = Position & {menu:boolean; peers:string[]; choices:Position[]}
 type Target = {canInsert?:boolean; move?:Movement; id:string; selector:string; label:string; kind:string; group?:string; count?:number; text?:string; content?:string}
 type Page = {name:string; title:string; targets:Target[]; lessonId?:number}
 type Focus = 'label'|'filter'|'year'|'typo'
-type Mode = Focus|'block'|'image'|'style'|'content'|'move'
+export type PickerMode = Focus|'block'|'image'|'style'|'content'|'move'
+type Mode = PickerMode
 type Values = Pick<Edit,'page'|'before'|'after'|'title'|'operation'|'change'|'expected_result'|'acceptance_checks'>
 type Options = {layout:Layout;blockDraft?:boolean; images:string[]; revision:string; pages:Page[]; focus?:Focus; suggestion?:Focus; values?:Values}
 type Catalog = Omit<Options,'layout'> & {hint:Choice;movement?:string; tools:Record<Focus, {pages:Page[]; values:Values; error?:string}>}
@@ -29,7 +34,7 @@ const hints = {
   year:'Выберите подвал внизу страницы. Год изменится на всех четырёх страницах.',
   typo:'Выберите описание занятия. Изменится только слово с опечаткой.',
 }
-type Props = {recommended?:Choice;task:Task; prefix:string; form:Edit; close:()=>void; apply:(next:Edit)=>void}
+type Props = {recommended?:Choice;initialMode?:PickerMode;task:Task; prefix:string; form:Edit; close:()=>void; apply:(next:Edit)=>void}
 const effects = [
   {id:'background', title:'Фон', icon:PaintBucket},
   {id:'text', title:'Текст', icon:Type},
@@ -81,8 +86,8 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const specific=suggested==='style'||suggested==='content'||suggested==='image'||suggested==='move'
   const format=specific?undefined:suggested
   const text=[props.task.source_message,...props.task.dialogue.map(turn=>turn.message),...Object.values(form.answers)].join('\n')
-  const initial:Mode = form.visual ? (form.visual.effect==='block'?'block':form.visual.effect==='image'?'image':form.visual.effect==='move'?'move':form.visual.effect==='content'?'content':'style') :
-    form.anchor && (form.scope_change || data.suggestion) ? form.operation as Focus : data.suggestion || (specific?suggested:format?'block':'style')
+  const initial:Mode = props.initialMode || (form.visual ? (form.visual.effect==='block'?'block':form.visual.effect==='image'?'image':form.visual.effect==='move'?'move':form.visual.effect==='content'?'content':'style') :
+    form.anchor && (form.scope_change || data.suggestion) ? form.operation as Focus : data.suggestion || (specific?suggested:format?'block':'style'))
   const [layout,setLayout]=useState<Layout>(form.visual?.layout || format || 'note')
   const [mode,setMode]=useState<Mode>(initial)
   const [selection,setSelection]=useState(0)
@@ -95,7 +100,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const tool=focus && data.tools[focus]
   const options={layout,blockDraft:data.blockDraft,images:data.images,revision:data.revision,suggestion:data.suggestion,focus,values:tool?.values,pages:tool?.pages || data.pages}
   return <>
-    {!form.visual && !form.anchor && !data.suggestion && !props.uploading &&
+    {!props.initialMode && !form.visual && !form.anchor && !data.suggestion && !props.uploading &&
       <ToolChoice id={props.task.id} pages={data.pages} hint={choice || data.hint || 'ask'} local={!!data.blockDraft}
         text={text}
         choose={(next,format,location)=>{
@@ -145,6 +150,9 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
   const [lowContrast,setLowContrast] = useState(false)
   const [original,setOriginal] = useState(false)
   const [ready,setReady] = useState<string[]>()
+  const [bounds,setBounds] = useState<Bounds>({minX:-200, maxX:1100, minY:-120, maxY:1200})
+  const [viewSize,setViewSize] = useState<number>(readPreviewSize)
+  const viewport = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const target = page.targets.find(t=>t.id===id)
   const group = target?.count ? target : page.targets.find(t=>t.selector===target?.group)
@@ -168,10 +176,24 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
   const description = effect==='frame'?'Рамка 3 пикселя, цвет — '+shade:labels[effect]+' — '+shade
 
   useLayoutEffect(()=>{
+    const container = viewport.current
+    if(!container) return
+    const update = () => scaleFrame(container, viewSize)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(container)
+    return () => observer.disconnect()
+  },[viewSize, page.name])
+
+  useLayoutEffect(()=>{
     function receive(e:MessageEvent) {
       if(e.source!==frame.current?.contentWindow || e.origin!=='null' || e.data?.channel!=='visual')return
       if(typeof e.data.lowContrast==='boolean'){setLowContrast(e.data.lowContrast);return}
       if(e.data.cancel===true){close();return}
+      if(e.data.bounds && typeof e.data.bounds.minX==='number'){
+        setBounds(e.data.bounds)
+        if(!e.data.id) return
+      }
       if(Array.isArray(e.data.ready)){
         setReady(page.targets.filter(t=>e.data.ready.includes(t.id)).map(t=>t.id))
         return
@@ -299,18 +321,34 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
   return <div className="pick-layout">
     <div className="pick-canvas">
       <div className="pick-bar">
-        <label>Страница
-          <select aria-label="Страница сайта" value={page.name} onChange={e=>changePage(pages[e.target.selectedIndex])}>
-            {pages.map(p=><option key={p.name} value={p.name}>{p.title}</option>)}
-          </select>
-        </label>
+        <div className="pick-bar-controls">
+          <label>Страница
+            <select aria-label="Страница сайта" value={page.name} onChange={e=>changePage(pages[e.target.selectedIndex])}>
+              {pages.map(p=><option key={p.name} value={p.name}>{p.title}</option>)}
+            </select>
+          </label>
+          <label>Окно
+            <select aria-label="Ширина предпросмотра" value={viewSize} onChange={e=>{
+              const next = Number(e.target.value)
+              setViewSize(next)
+              savePreviewSize(next)
+            }}>
+              {PREVIEW_SIZES.map(([val,label])=><option key={val} value={val}>{label}</option>)}
+            </select>
+          </label>
+        </div>
         <button disabled={!target || !valid || (!block && !picture && !moving && !focus && !content && !color)} aria-pressed={original} onClick={()=>setOriginal(!original)}>
           <Eye size={16}/>{original?'Вернуть примерку':'Показать оригинал'}
         </button>
       </div>
       {!ready && <span className="pick-wait pick-loading" role="status">Готовим страницу для выбора…</span>}
-      <iframe style={{visibility:ready?'visible':'hidden'}} ref={frame} key={page.name} title="Выбор элемента" sandbox="allow-scripts" src={src}
-        onLoad={()=>frame.current?.contentWindow?.postMessage({channel:'visual',targets:page.targets,focus,moving},'*')}/>
+      <div className="pick-viewport" ref={viewport}>
+        <iframe style={{visibility:ready?'visible':'hidden'}} ref={frame} key={page.name} title="Выбор элемента" sandbox="allow-scripts" src={src}
+          onLoad={()=>{
+            if(viewport.current) scaleFrame(viewport.current, viewSize)
+            frame.current?.contentWindow?.postMessage({channel:'visual',targets:page.targets,focus,moving},'*')
+          }}/>
+      </div>
     </div>
     <aside className="pick-panel">
       <div className="pick-options">
@@ -360,7 +398,7 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
               </button>)}
             </div>
           </> : <p className="pick-warning">Добавьте первую картинку в библиотеку.</p> : <p className="pick-warning">Здесь нельзя вставить картинку. Выберите заголовок или абзац без вложенных элементов.</p> :
-          moving && target.move ? <MovePanel free={free} move={target.move} destination={destination} place={value=>{
+          moving && target.move ? <MovePanel free={free} move={target.move} bounds={bounds} destination={destination} place={value=>{
             setPosition(value)
             setOriginal(false)
           }}/> : content ? <div className="pick-details">
@@ -433,25 +471,42 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
   </div>
 }
 
-function MovePanel({move,destination,place,free}:{free:boolean; move:Movement; destination?:Position; place:(value:string)=>void}){
+function MovePanel({move,bounds,destination,place,free}:{free:boolean; move:Movement; bounds:Bounds; destination?:Position; place:(value:string)=>void}){
   const {slot,align}=destination || move
-  const offsets=coordinates.exec(destination?.value || move.value)
+  const activeValue = destination?.value || move.value
+  const pxMatch = pixelCoords.exec(activeValue)
+  const pctMatch = !pxMatch ? percentCoords.exec(activeValue) : null
   const count=move.peers.length
   const Previous=move.menu?ArrowLeft:ArrowUp
   const Next=move.menu?ArrowRight:ArrowDown
   function select(index:number,side:number){
     place(move.choices.find(c=>c.slot===index && c.align===side)?.value || '')
   }
+  const pxX = pxMatch ? Number(pxMatch[1]) : 0
+  const pxY = pxMatch ? Number(pxMatch[2]) : 0
+  const minX = Math.min(bounds.minX, pxX)
+  const maxX = Math.max(bounds.maxX, pxX, minX + 100)
+  const minY = Math.min(bounds.minY, pxY)
+  const maxY = Math.max(bounds.maxY, pxY, minY + 100)
   return <div className="move-panel">
     <h3>Расположение</h3>
     <div className="move-status" role="status">
       <small>Было · {move.value}</small>
       <strong>{destination ? destination.value : 'На исходном месте'}</strong>
     </div>
-    {free && offsets && <div className="move-sliders">
+    {free && pxMatch && <div className="move-sliders">
+      {([
+        ['По горизонтали (px)', pxX, minX, maxX, (val:number)=>`Слева ${val}px, сверху ${pxY}px`],
+        ['По вертикали (px)', pxY, minY, maxY, (val:number)=>`Слева ${pxX}px, сверху ${val}px`],
+      ] as const).map(([label,val,min,max,format])=><label key={label}>
+        <span className="move-slider-head"><span>{label}</span><strong>{val} px</strong></span>
+        <input type="range" min={min} max={max} step="1" value={val} onChange={e=>place(format(Math.round(Number(e.target.value))))}/>
+      </label>)}
+    </div>}
+    {free && pctMatch && <div className="move-sliders">
       {['По горизонтали','По вертикали'].map((label,i)=><label key={label}>{label}
-        <input type="range" min="0" max="100" step="0.01" value={offsets[i+1]} onChange={e=>{
-          const pair=offsets.slice(1)
+        <input type="range" min="0" max="100" step="0.01" value={pctMatch[i+1]} onChange={e=>{
+          const pair=pctMatch.slice(1)
           pair[i]=Number(e.target.value).toFixed(2)
           place('Слева '+pair[0]+'%, сверху '+pair[1]+'%')
         }}/>
@@ -466,7 +521,7 @@ function MovePanel({move,destination,place,free}:{free:boolean; move:Movement; d
       <button disabled={slot===count-1} onClick={()=>select(slot+1,align)}><Next size={16}/>{move.menu?'Правее':'Ниже'}</button>
     </div>}
     <button className="move-reset" disabled={!destination} onClick={()=>place('')}><RotateCcw size={15}/>Вернуть на место</button>
-    <p>{free?'Тяните элемент по всей странице. Проверьте, что при другой ширине окна он не закрывает текст или кнопки.':move.menu?'Перетащите ссылку на место другого пункта меню.':count===1?'Перетащите элемент влево, в центр или вправо в пределах строки.':'Двигайте элемент вверх или вниз между строками, влево или вправо для выравнивания.'}</p>
+    <p>{free?'Координаты задаются в пикселях относительно контейнера страницы и не разъезжаются в окнах предпросмотра.':move.menu?'Перетащите ссылку на место другого пункта меню.':count===1?'Перетащите элемент влево, в центр или вправо в пределах строки.':'Двигайте элемент вверх или вниз между строками, влево или вправо для выравнивания.'}</p>
     <p>Esc отменяет перетаскивание.</p>
   </div>
 }

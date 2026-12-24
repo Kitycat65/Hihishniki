@@ -1,7 +1,7 @@
 """Finite, responsive layouts for the training site's independent blocks."""
 import re
 
-from agent.cards import Blocked, FREE_POSITION
+from agent.cards import Blocked, FREE_PERCENT, FREE_PIXEL, FREE_POSITION
 
 ALIGN = ("слева", "по центру", "справа")
 
@@ -96,14 +96,32 @@ def layout(source, key, items):
     return order, aligns, previous
 
 
+def anchor_for(selector):
+    if selector.startswith(("body > main", "main", "#catalog", "#lesson")) or " > main" in selector:
+        return "main"
+    if selector.startswith(("body > header", "header")) or " > header" in selector:
+        return "header"
+    if selector.startswith(("body > footer", "footer")) or " > footer" in selector:
+        return "footer"
+    return "body"
+
+
 def floating(source, key, selector):
     # The identifier is a stable zone + original child index, independent of display order.
     saved = re.search(rf'  <style data-free="{key}" data-at="([^"]+)">[^<]*</style>\n', source)
-    template = ("body { position:relative; min-height:100vh; display:flow-root; } "
+    anchor = anchor_for(selector)
+    host = ("body { position:relative; min-height:100vh; display:flow-root; } "
+            if anchor == "body" else f"{anchor} {{ position:relative; }} ")
+    template = (host
                 + selector + " { position:absolute !important; z-index:2; margin:0 !important; "
-                "left:@x%; top:@y%; transform:translate(-@x%,-@y%); "
+                "left:@xpx; top:@ypx; "
                 "width:max-content; max-width:min(100%, 32rem); overflow-wrap:anywhere; }")
-    return dict(key=key, template=template, current=saved[1] if saved else ""), saved[0] if saved else ""
+    percent_template = ("body { position:relative; min-height:100vh; display:flow-root; } "
+                        + selector + " { position:absolute !important; z-index:2; margin:0 !important; "
+                        "left:@x%; top:@y%; transform:translate(-@x%,-@y%); "
+                        "width:max-content; max-width:min(100%, 32rem); overflow-wrap:anywhere; }")
+    return dict(key=key, anchor=anchor, unit="px", template=template,
+                percentTemplate=percent_template, current=saved[1] if saved else ""), saved[0] if saved else ""
 
 
 def placements(source, items, only=None):
@@ -158,12 +176,15 @@ def move_html(source, items, target, value):
     for _, move, previous, previous_free in placements(source, items, target):
         if previous_free:
             source = source.replace(previous_free, "")
-        coordinates = FREE_POSITION.fullmatch(value)
-        if coordinates:
+        px = FREE_PIXEL.fullmatch(value)
+        pct = FREE_PERCENT.fullmatch(value)
+        if px or pct:
             free = move["free"]
             if free["current"] == value:
                 raise Blocked("Элемент уже на этом месте.")
-            css = free["template"].replace("@x", coordinates[1]).replace("@y", coordinates[2])
+            match = px or pct
+            tpl = free["template"] if px else free["percentTemplate"]
+            css = tpl.replace("@x", match[1]).replace("@y", match[2])
             line = f'  <style data-free="{free["key"]}" data-at="{value}">{css}</style>\n'
             return source.replace("</head>", line + "</head>")
         choice = next((c for c in move["choices"] if c["value"] == value), None)

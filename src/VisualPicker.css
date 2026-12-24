@@ -13,11 +13,13 @@
 .pick-canvas,.pick-panel { min-height:0; display:flex; flex-direction:column; min-width:0 }
 .pick-loading { position:absolute; top:50%; align-self:center }
 .pick-canvas { position:relative; background:#211b14; padding:0 12px 12px }
-.pick-bar,.pick-bar label,.pick-bar button,.pick-panel h3,.pick-custom { display:flex; align-items:center; gap:8px }
+.pick-bar,.pick-bar-controls,.pick-bar label,.pick-bar button,.pick-panel h3,.pick-custom { display:flex; align-items:center; gap:8px }
 .pick-bar { padding:10px 2px; justify-content:space-between; color:#d5c6b5; font-size:13px; flex-wrap:wrap }
+.pick-bar-controls { flex-wrap:wrap; gap:12px }
 .pick-bar select { border:1px solid #57412d; background:#17120e; border-radius:8px; padding:7px 10px; color:#fff1df }
 .pick-bar button { padding:7px; color:#ffc27b }
-.pick-canvas iframe { background:white; border:0; width:100%; min-height:0; flex:1; border-radius:9px }
+.pick-viewport { position:relative; min-height:0; flex:1; overflow:hidden; border-radius:9px; background:#27201c }
+.pick-viewport iframe { position:absolute; left:50%; top:0; transform-origin:top center; transform:translateX(-50%); background:white; border:0; height:100%; max-width:none }
 .pick-panel { border-left:1px solid #423222 }
 .pick-options { overflow:auto; flex:1; padding:21px }
 .pick-panel p,.pick-panel small,.pick-wait { color:#c2b19d; font-size:13px; line-height:1.55 }
@@ -108,6 +110,8 @@
 .move-switch { margin-top:0 }
 .move-switch button { font-weight:600 }
 .move-sliders { display:grid; gap:12px; margin-top:18px; color:#e7d5c1; font-size:13px }
+.move-slider-head { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.move-slider-head strong { color:#ffbd75; font-variant-numeric:tabular-nums }
 .move-sliders input { width:100%; display:block; accent-color:#ffa638; margin:6px 0 0; cursor:pointer }
 .pick-options .photos button { color:#dfceba; border-radius:10px; padding:6px; border:1px solid #554331; overflow-wrap:anywhere; font-size:12px }
 .pick-bar label { min-width:0; max-width:100% }
