@@ -1,47 +1,49 @@
-# Общая сборка на своём ноутбуке
+# Запуск общей сборки (`main`) на своём ноутбуке
 
-Фронтенд и бэкенд лежат в одном репозитории. Запускается один сервер, он же отдаёт собранный интерфейс. Задачи, загруженные сайты и история у каждого свои. Установка новой версии кода не синхронизирует базы.
+Фронтенд и бэкенд лежат в одном репозитории. Актуальная ветка команды — **`main`**. Запускается один сервер, который раздаёт собранный интерфейс и API кабинета. Задачи, загруженные сайты и история хранятся локально у каждого пользователя и не синхронизируются через Git.
 
-## Сообщение для Codex после публикации ветки
+## Быстрый запуск в 1 клик (рекомендуется)
 
-> Открой https://github.com/Kitycat65/Hihishniki, ветку codex/unified-editor. Сохрани мою текущую работу. Склонируй эту ветку в отдельную папку, если в ней ещё нет копии. Проверь наличие TEAM_START.md и последний коммит. Собери кабинет по инструкции TEAM_START.md. Проверь Git, Node.js, Python и доступность локальной Ollama с qwen3:8b. Если модели нет, предупреди перед загрузкой. Запусти local --picker --running-ollama --open-browser, проверь, что кабинет открылся с Qwen. Не меняй main и ничего не отправляй в GitHub. Если моя машина не тянет модель, запусти test --picker и сообщи мне об этом.
+Нужны **Git** в `PATH`, **Python 3.10+** и **Node.js 20+** с `npm`. Лаунчер `run.py` сам проверит и соберёт `dist/`, создаст `backend/.venv`, поставит зависимости и откроет кабинет в браузере.
 
-## Первый запуск
-
-Если получили архив, распакуйте в отдельную папку и откройте терминал в ней. Готовая папка dist позволяет пропустить npm ci и npm run build. Для исходников из GitHub нужны обе команды. Нужны Git в PATH, Python 3.10+ и, для сборки из исходников, Node.js с npm. На Mac проверено с Node.js 24.
-
-Для GitHub после публикации используйте свободное имя каталога.
+### Клонирование актуального `main`
 
 ```sh
-git clone --branch codex/unified-editor --single-branch https://github.com/Kitycat65/Hihishniki.git Hihishniki-preview
-cd Hihishniki-preview
-git log -1 --oneline
+git clone --branch main https://github.com/Kitycat65/Hihishniki.git Hihishniki-main
+cd Hihishniki-main
 ```
 
-Запустите Ollama на своём компьютере. Проверьте `ollama list`. Если qwen3:8b нет, для её загрузки потребуется интернет и несколько гигабайт места. Команда загрузки — `ollama pull qwen3:8b`. Личный ключ Влада не нужен.
-
-### Windows PowerShell
-
-```powershell
-npm.cmd ci
-npm.cmd run build
-py -3 -m venv backend/.venv
-.\backend\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
-.\backend\.venv\Scripts\python.exe -B backend/start_mvp.py local --picker --running-ollama --open-browser
-```
+### Windows
+- **Двойной клик по `START.bat`** в корне репозитория и выбор режима в меню (`Enter` = режим `1` без ИИ и ключей).
+- Или одной командой в PowerShell:
+  ```powershell
+  py -3 run.py            # Тест без ИИ (порт 8787)
+  py -3 run.py local      # Локальный Qwen через Ollama (порт 8784)
+  py -3 run.py tusur      # Qwen ТУСУРа (порт 8785)
+  py -3 run.py defense    # Режим защиты — чистый учебный сайт (порт 8797)
+  py -3 run.py gemini     # Gemini API из локального backend/.env (порт 8786)
+  ```
 
 ### macOS и Linux
 
 ```sh
-npm ci
-npm run build
-python3 -m venv backend/.venv
-backend/.venv/bin/python -m pip install -r backend/requirements.txt
-backend/.venv/bin/python -B backend/start_mvp.py local --picker --running-ollama --open-browser
+./start.sh              # Тест без ИИ (порт 8787)
+./start.sh local        # Локальный Qwen через Ollama (порт 8784)
+./start.sh tusur        # Qwen ТУСУРа (порт 8785)
+./start.sh defense      # Режим защиты — чистый учебный сайт (порт 8797)
+./start.sh gemini       # Gemini API из локального backend/.env (порт 8786)
 ```
 
-При повторном запуске достаточно последней команды. Порт 8784, индикатор «Qwen3 8B · на Mac» на Mac или «Qwen3 8B · локально» в остальных системах. Для теста без Ollama замените `local --picker --running-ollama` на `test --picker` (8787). Для показа только учебного сайта добавьте `--defense` (8794 для локальной Qwen, 8797 для теста). В каждом профиле своя история. Личная ссылка на кабинет содержит временный код. Не пересылайте её.
+Для режима `local` предварительно запустите Ollama и проверьте `ollama list` (при отсутствии модели: `ollama pull qwen3:8b`).
+Для режима `gemini` добавьте `LLM_API_KEY=<ваш_ключ>` в локальный `backend/.env` (файл в `.gitignore`, в Git не попадает).
 
-## Обновление отдельной копии
+## Промпт для ИИ-агента при первом развёртывании
 
-Остановите сервер через Control + C. Проверьте `git status -sb`. В чистой копии ветки codex/unified-editor выполните `git pull --ff-only`, повторите установку зависимостей, сборку и запуск. При расхождении веток или несохранённых изменениях используйте другую папку. Для просмотра не требуется слияние в main.
+> Открой https://github.com/Kitycat65/Hihishniki, ветку `main`. Прочитай `AGENTS.md` и `TEAM_START.md`. Склонируй `main` в отдельную папку, если копии ещё нет. Проверь Git, Node.js, Python и наличие локальной Ollama с `qwen3:8b`. Запусти `python run.py local` (или `python run.py test`, если Ollama недоступна) и проверь, что кабинет открылся.
+
+## Как вносить изменения в команде
+
+1. Переключитесь на `main` и подтяните свежее состояние: `git checkout main && git pull --ff-only`.
+2. Создайте короткую feature-ветку от `main` под одну задачу (`git checkout -b fix/...` или `feat/...`).
+3. Перед пушем проверьте `npm run build` и бэкенд-тесты (`cd backend && python -m unittest discover -s tests -p "test_*.py"`).
+4. Откройте Pull Request в `main` — GitHub Actions автоматически проверит сборку и тесты; после мержа ветку можно удалить.
