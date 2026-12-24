@@ -180,7 +180,12 @@ class Workflow(unittest.TestCase):
     def test_symlink(self):
         path = self.root / "styles.css"
         path.rename(self.root / "other")
-        path.symlink_to(self.root / "other")
+        try:
+            path.symlink_to(self.root / "other")
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Создание symlink на Windows требует прав администратора или Developer Mode.")
+            raise
         with self.assertRaisesRegex(Blocked, "обычный файл"):
             Agent(self.root / "other.sqlite", self.editor).initialize(self.root)
 

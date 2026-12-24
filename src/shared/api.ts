@@ -110,6 +110,28 @@ if (hash) {
   sessionStorage.setItem('mvp',hash)
   history.replaceState(null,'','/')
 }
+function safeRandomId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16)
+    crypto.getRandomValues(bytes)
+    return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+async function readJsonSafe(res: Response) {
+  const text = await res.text()
+  if (!text.trim()) return {}
+  try {
+    return JSON.parse(text)
+  } catch {
+    return { detail: `Сервер вернул неожиданный ответ (HTTP ${res.status}).` }
+  }
+}
+
 export async function api<T>(path:string, body?:unknown):Promise<T> {
   const res = await fetch('/api/'+path, {
     headers:{'X-MVP':sessionStorage.getItem('mvp') || '', 'Content-Type':'application/json'},
@@ -118,10 +140,10 @@ export async function api<T>(path:string, body?:unknown):Promise<T> {
     cache:'no-store',
   })
   if (res.status===403) throw Error('Откройте личную ссылку из окна запуска MVP в Терминале.')
-  const result = await res.json()
+  const result = await readJsonSafe(res)
   if (!res.ok) throw Error(typeof result.detail==='string' ? result.detail :
     result.detail?.message || 'Проверьте все поля и комментарий.')
-  return result
+  return result as T
 }
 export const names:Record<string,string> = {
   draft:'Черновик',confirmed:'Подтверждена',in_progress:'Генерация',review:'На проверке',
@@ -166,7 +188,7 @@ export async function uploadSite(file: File, encoding?: ZipEncoding) {
   form.append('file', file)
   if (encoding) form.append('legacy_encoding', encoding)
   form.append('name', file.name.replace(/\.zip$/i, ''))
-  form.append('slug', `site-${crypto.randomUUID()}`)
+  form.append('slug', `site-${safeRandomId()}`)
 
   return upload('upload',form)
 }
@@ -186,7 +208,10 @@ async function upload(path:string,form:FormData){
     body: form
   })
 
-  const data = await response.json()
+  if (response.status === 403) {
+    throw new Error('Откройте личную ссылку из окна запуска MVP в Терминале.')
+  }
+  const data = await readJsonSafe(response)
 
   if (!response.ok) {
     if (path === 'upload' && response.status === 409 && data.detail?.code === 'zip_encoding') {

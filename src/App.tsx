@@ -234,7 +234,7 @@ function Landing({home,busy,create}:{
             onChange={e=>{setInput(e.target.value);setChosen('')}}
             onPaste={blocked ? undefined : photo.paste}
             onKeyDown={e=>{
-              if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){
+              if(e.key==='Enter' && !e.shiftKey && !e.repeat && !e.nativeEvent.isComposing){
                 e.preventDefault()
                 send()
               }
@@ -328,6 +328,9 @@ export default function App() {
     update()
     return () => screen.removeEventListener('change', update)
   }, [])
+  const busyRef = useRef(false)
+  const taskRef = useRef<Task | undefined>(undefined)
+  const [pollTick, setPollTick] = useState(0)
   const locked=!!busy
   const archivedChats=home?.archived_tasks || []
   const path='tasks/'+task?.id
@@ -335,6 +338,7 @@ export default function App() {
   const journal=(tab:'tree'|'events'='events')=>{setError('');setModal(undefined);setOverview(false);setJournalTab(tab)}
   const close=()=>{setOverview(false);setError('');setModal(undefined)}
   const show=(next?:Task)=>{
+    taskRef.current = next
     setTask(next)
     if(next && archivedChats.some(chat=>chat.id===next.id))setArchiveOpen(true)
     setJournalTab(null)
@@ -343,6 +347,10 @@ export default function App() {
     setNote('')
     close()
   }
+
+  useEffect(()=>{
+    taskRef.current = task
+  },[task])
 
   useEffect(()=>{
     let active=true
@@ -365,28 +373,35 @@ export default function App() {
         const t=await api<Task>(path)
         const h=await loadHome()
         if(active){setHome(h);setTask(t)}
-      }catch(e){if(active && e instanceof Error)setError(e.message)}
+      }catch(e){
+        if(active){
+          if(e instanceof Error)setError(e.message)
+          setPollTick(n=>n+1)
+        }
+      }
     },1600)
     return ()=>{active=false;clearTimeout(handle)}
-  },[task,busy,path])
+  },[task,busy,path,pollTick])
 
   async function act(work:()=>Promise<void>,message='Сохраняем…'){
-    if(locked)return
+    if(busyRef.current || locked)return
+    busyRef.current = true
     setBusy(message);setError('');setNote('')
     try{
       await work()
       setHome(await loadHome())
     }catch(e){
       setError(e instanceof Error?e.message:'Не удалось получить ответ сервера.')
-      if(task){
+      const current = taskRef.current
+      if(current){
         try{
-          const latest=await api<Task>(path)
+          const latest=await api<Task>('tasks/'+current.id)
           setTask(latest)
-          if(latest.status!==task.status || latest.attempts.length!==task.attempts.length)setModal(undefined)
+          if(latest.status!==current.status || latest.attempts.length!==current.attempts.length)setModal(undefined)
           setHome(await loadHome())
         }catch{ /* Keep the last known state if the local service is unavailable. */ }
       }
-    }finally{setBusy('')}
+    }finally{busyRef.current = false; setBusy('')}
   }
 
   function openChat(id: number) {

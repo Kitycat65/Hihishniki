@@ -208,6 +208,21 @@ class Flow(unittest.TestCase):
         self.assertEqual(merge_acceptance_checks(["Мой критерий"], ["Дефолт"]), ["Мой критерий"])
         self.assertEqual(merge_acceptance_checks([], ["Дефолт"]), ["Дефолт"])
 
+    def test_p0_security_guards_forbidden_and_catalog_braces(self):
+        from agent.cards import Blocked, forbidden
+        from app.services.visual import _update_catalog_js
+
+        # Expanded forbidden policy catches Russian inflections and deploy/command phrasing
+        for phrase in ("опубликовать сайт", "деплой на прод", "запусти команду ls", "выполни  команду"):
+            self.assertTrue(forbidden(phrase), phrase)
+        # /clarify rejects forbidden replies
+        created = self.send("", {"text": "Сделайте кнопку заметнее."})
+        self.send(f"/{created['id']}/clarify", {"message": "Опубликовать на продакшн"}, 409)
+        # Catalog JS update rejects curly braces so JSON/regex parsing cannot be corrupted
+        sample_js = 'const LESSONS = [{ id: 1, title: "Курс", date: "Пн", room: "Зал", price: 0 }];'
+        with self.assertRaises(Blocked):
+            _update_catalog_js(sample_js, [1], "title", "Курс } сломан")
+
     def test_visual_batch_keeps_target_after_inserting_section(self):
         from app.services.visual import compile_visual_batch, options
 

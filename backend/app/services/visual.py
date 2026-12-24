@@ -139,8 +139,8 @@ def _parse_catalog_lessons(js_source):
 def _update_catalog_js(js_source, lesson_ids, field, new_value):
     import json as _json
     raw = new_value.strip()
-    if not raw or any(c in raw for c in "<>\x00"):
-        raise Blocked("Введите обычный текст без HTML-разметки.")
+    if not raw or any(c in raw for c in "<>{}\x00"):
+        raise Blocked("Введите обычный текст без HTML-разметки и фигурных скобок.")
     target_ids = {int(i) for i in lesson_ids}
     updated = js_source
     need_str_format = False
@@ -389,7 +389,10 @@ def replace_literals(card, files, primary):
         import json as _json
         source = files["index.html"]
         lid = str(primary["lesson_id"])
-        safe_val = escape(card["after"].strip(), quote=False)
+        trimmed = card["after"].strip()
+        if any(c in trimmed for c in "<>{}\x00"):
+            raise Blocked("Введите обычный текст без HTML-разметки и фигурных скобок.")
+        safe_val = escape(trimmed, quote=False)
         map_re = re.compile(
             r"""(lesson\.id \+ "')>" \+ \(\((\{[^}]*\})\)\[lesson\.id\] \|\| ("[^"]+")\) \+ "</a>\""""
         )

@@ -84,7 +84,7 @@ export default function FreeChat({task:t,prefix,test,busy,ready,open,confirm,sub
       <div className="photo-composer-row">
         <textarea className="chat-textarea" rows={2} placeholder={ready?'Уточните правку или подтвердите карточку':'Ответьте своими словами…'} aria-label="Ответ агенту"
           value={message} maxLength={4000} disabled={!!busy} onChange={e=>setMessage(e.target.value)} onPaste={batch ? undefined : photo.paste}
-          onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/>
+          onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.repeat&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/>
         <button className="send-button" aria-label="Отправить ответ" disabled={!!busy||(!message.trim()&&!photo.file)} onClick={send}><SendHorizontal size={17}/></button>
       </div>
     </div>}

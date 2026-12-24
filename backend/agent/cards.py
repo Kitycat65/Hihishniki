@@ -18,7 +18,11 @@ def filled(value):
 
 
 def forbidden(text):
-    return bool(re.search(r"удал\w*|очист\w*|почист\w*|публику\w*|выполн\w* команд", text, re.I))
+    return bool(re.search(
+        r"удал\w*|очист\w*|почист\w*|публику\w*|опубликов\w*|публикац\w*|депло\w*|(?:выполн\w*|запуст\w*)\s+команд",
+        str(text or ""),
+        re.I,
+    ))
 
 
 def clarify(message):

@@ -86,8 +86,13 @@ def _read_members(archive, legacy_encoding):
     prefix = next(iter(files)).split("/")[0] + "/"
     strip_prefix = all(name.startswith(prefix) for name in files)
     snapshot = {}
+    actual_total = 0
     for path, member in files.items():
         name = path.removeprefix(prefix) if strip_prefix else path
         with archive.open(member) as source:
-            snapshot[name] = decode_file(name, source.read(file_limit(name) + 1))
+            raw = source.read(file_limit(name) + 1)
+        actual_total += len(raw)
+        if actual_total > MAX_EXPANDED_BYTES:
+            raise SandboxError("Распакованный ZIP превышает допустимый размер.", 413)
+        snapshot[name] = decode_file(name, raw)
     return snapshot

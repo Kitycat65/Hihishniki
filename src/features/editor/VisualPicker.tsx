@@ -356,12 +356,18 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   useEffect(()=>{
     if(!ctxMenu) return
     const hide = () => setCtxMenu(null)
-    const onKey = (e:KeyboardEvent) => { if(e.key==='Escape') setCtxMenu(null) }
+    const onKey = (e:KeyboardEvent) => {
+      if(e.key==='Escape'){
+        e.preventDefault()
+        e.stopPropagation()
+        setCtxMenu(null)
+      }
+    }
     window.addEventListener('pointerdown', hide)
-    window.addEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
     return () => {
       window.removeEventListener('pointerdown', hide)
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
     }
   },[ctxMenu])
 
@@ -525,7 +531,12 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
               remember(loc)
               if(actionMode===mode){
                 setId(chosen.id)
-                if(actionMode==='content') setCaption(chosen.content || '')
+                if(actionMode==='content'){
+                  setCaption(chosen.content || '')
+                  setCopies([])
+                  setHoverCopy('')
+                }
+                if(actionMode==='move') setPosition('')
                 setOriginal(false)
               }else{
                 switchMode(actionMode, loc)

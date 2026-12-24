@@ -47,8 +47,13 @@ def check_card(card, files):
     elif card.get("anchor") and card["questions"] and not card.get("structured"):
         raise Blocked("Пока отмечено только место. Выберите правку или снимите выделение.")
     validate(card, reference=reference)
-    if any(forbidden(s) for s in [card["title"], card["expected_result"],
-                                    *card["answers"].values(), *card["acceptance_checks"]]):
+    edit_texts = [
+        str(edit.get(k, ""))
+        for edit in (card.get("visual_edits") or [])
+        for k in ("page", "before", "after")
+    ]
+    if any(forbidden(s) for s in [card["title"], card["expected_result"], card.get("after", ""),
+                                    *card["answers"].values(), *card["acceptance_checks"], *edit_texts]):
         raise Blocked("Удаление, публикация и команды недоступны.")
     operation = card.get("operation")
     if operation == "visual":
