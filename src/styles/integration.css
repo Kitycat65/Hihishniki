@@ -1549,12 +1549,12 @@ button.welcome-logo {
     box-shadow 220ms ease;
 }
 
-/* Оранжевое свечение при фокусе */
+/* Свечение при фокусе (адаптивно под обе темы) */
 .welcome .chat-input:focus-within {
-  border-color: #ff9e24;
+  border-color: var(--theme-accent, #ff9e24);
   box-shadow:
-    0 0 0 3px #ff9e241c,
-    0 0 22px #ff980024;
+    0 0 0 3px var(--theme-accent-shadow, #ff9e241c),
+    0 0 22px var(--theme-accent-shadow, #ff980024);
 }
 
 /* Контейнер текстового поля */
@@ -1618,16 +1618,10 @@ button.welcome-logo {
 /* Активный микрофон */
 .welcome .chat-toolbar [data-listening="true"] {
   position: relative;
-  color: #ffaf45;
-  background: #42290d;
-  border-color: #ffa32b;
+  color: var(--theme-accent, #ffaf45);
+  background: var(--theme-accent-soft, #42290d);
+  border-color: var(--theme-accent-border, #ffa32b);
   border-radius: 50%;
-}
-
-/* Микрофон в светлой теме */
-:root[data-theme="light"] .welcome [data-listening="true"] {
-  color: #943d00;
-  background: #ffedd5;
 }
 
 /* Пульсирующие круги */
@@ -1638,7 +1632,7 @@ button.welcome-logo {
     content: "";
     position: absolute;
     inset: 0;
-    border: 1.5px solid #ff9d24;
+    border: 1.5px solid var(--theme-accent, #ff9d24);
     border-radius: 50%;
     pointer-events: none;
     animation: mic-wave 1.5s ease-out infinite;
