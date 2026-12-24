@@ -2,6 +2,7 @@
 ;(() => {
   const send = payload => parent.postMessage({channel:'visual', ...payload}, location.origin)
   const sheet = document.createElement('style')
+  const queuedStyle = document.createElement('style')
   const preview = document.createElement('style')
   sheet.textContent = `
     [data-pick] { cursor:crosshair !important; outline-offset:3px; }
@@ -22,7 +23,7 @@
       [data-pick] { transition:background-color .15s, color .15s, box-shadow .15s, outline-offset .15s }
       [data-pick]:hover { outline-offset:5px }
     }`
-  document.head.append(sheet, preview)
+  document.head.append(sheet, queuedStyle, preview)
   // Measure the solid colours of the training pages after transitions settle.
   function luminance(rgb) {
     const [r,g,b] = rgb.match(/\d+/g).slice(0,3).map(n=>{
@@ -43,7 +44,10 @@
   }
   let timer
   const nodes = new Map()
+  const allById = new Map()
   let restore = () => {}
+  let restoreQueued = () => {}
+  let lastQueuedKey = ''
   function illustrate(matches, {operation,before,after,layout}) {
     if (operation === 'block') {
       const section = document.createElement('section')
@@ -104,7 +108,8 @@
       checkbox.disabled = true
       control.append(checkbox, ' '+after)
       catalog.before(control)
-      const paid = [...catalog.children].filter((_,i)=>LESSONS[i]?.price !== 0)
+      const lessonsList = typeof LESSONS !== 'undefined' && Array.isArray(LESSONS) ? LESSONS : []
+      const paid = [...catalog.children].filter((_,i)=>lessonsList[i]?.price !== 0)
       const previous = paid.map(n=>n.style.display)
       paid.forEach(n=>n.style.display='none')
       return () => {
@@ -139,21 +144,31 @@
       maxY: Math.round(Math.max(bodyRect.bottom - originY - rect.height, hostRect.height - rect.height))
     }
   }
+  function buildMoveRule(move, value) {
+    if (!move || typeof value !== 'string') return null
+    const px = PIXEL_RE.exec(value)
+    const pct = PERCENT_RE.exec(value)
+    const choice = move.choices?.find(c=>c.value===value)
+    if (!choice && !px && !pct) return null
+    const saved = [move.free?.key ? document.querySelector('style[data-free="'+move.free.key+'"]') : null]
+    if (choice && move.key) saved.push(document.querySelector('style[data-layout="'+move.key+'"]'))
+    const css = px
+      ? move.free.template.replaceAll('@x',px[1]).replaceAll('@y',px[2])
+      : pct
+        ? (move.free.percentTemplate || move.free.template).replaceAll('@x',pct[1]).replaceAll('@y',pct[2])
+        : choice.css
+    return { css, saved }
+  }
   function place(move, value) {
     restore()
     restore = () => {}
     preview.textContent = ''
-    const px = PIXEL_RE.exec(value)
-    const pct = PERCENT_RE.exec(value)
-    const choice = move.choices.find(c=>c.value===value)
-    if (!choice && !px && !pct) return
-    const saved = [document.querySelector('style[data-free="'+move.free.key+'"]')]
-    if (choice) saved.push(document.querySelector('style[data-layout="'+move.key+'"]'))
-    for (const style of saved) if (style) style.disabled = true
-    restore = () => {for (const style of saved) if (style) style.disabled = false}
-    if (px) preview.textContent = move.free.template.replaceAll('@x',px[1]).replaceAll('@y',px[2])
-    else if (pct) preview.textContent = (move.free.percentTemplate || move.free.template).replaceAll('@x',pct[1]).replaceAll('@y',pct[2])
-    else preview.textContent = choice.css
+    const rule = buildMoveRule(move, value)
+    if (!rule) return
+    const prev = rule.saved.map(style => style ? style.disabled : false)
+    for (const style of rule.saved) if (style) style.disabled = true
+    restore = () => {rule.saved.forEach((style, i) => {if (style) style.disabled = prev[i]})}
+    preview.textContent = rule.css
   }
   function freeDrag(x,y) {
     const {node,move,grabX,grabY} = drag
@@ -418,13 +433,96 @@
     selection = e.data
     renderSelection(selection.scroll)
   })
+  function applyQueuedPreview(items) {
+    const cssParts = []
+    const cleanups = []
+    for (const item of items) {
+      if (!item || !item.id || !item.effect) continue
+      const entry = allById.get(item.id)
+      if (!entry) continue
+      const copyEntries = Array.isArray(item.copies)
+        ? item.copies.map(key => allById.get(key)).filter(Boolean)
+        : []
+      if (item.effect === 'background' || item.effect === 'text' || item.effect === 'frame') {
+        if (!/^#[a-f0-9]{6}$/i.test(item.after || '')) continue
+        if (item.wholePage && entry.selector === 'body' && item.effect === 'frame') {
+          document.body.setAttribute('data-page-frame', '')
+          cssParts.push(':where(body) { outline: 3px solid ' + item.after + ' !important; outline-offset: -3px !important; }')
+          continue
+        }
+        const css = {
+          background: 'background-color: ' + item.after,
+          text: 'color: ' + item.after,
+          frame: 'box-shadow: 0 0 0 3px ' + item.after,
+        }[item.effect]
+        const allSelectors = [entry.selector, ...copyEntries.map(it => it.selector)]
+        const selector = item.wholePage && entry.selector === 'body' && item.effect === 'text'
+          ? 'body, body *'
+          : allSelectors.join(', ')
+        if (css) cssParts.push(':where(' + selector + ') { ' + css + ' !important; }')
+        continue
+      }
+      if (item.effect === 'background-image') {
+        try {
+          const url = new URL(item.after, location.href)
+          if (url.origin === location.origin) {
+            cssParts.push(':where(' + entry.selector + ') { background-image: url(' + JSON.stringify(url.href)
+              + ') !important; background-size: cover !important; background-position: center !important; background-repeat: no-repeat !important; }')
+          }
+        } catch { /* ignore invalid preview url */ }
+        continue
+      }
+      if (item.effect === 'move') {
+        const rule = buildMoveRule(entry.move, item.after)
+        if (!rule) continue
+        const prev = rule.saved.map(style => style ? style.disabled : false)
+        for (const style of rule.saved) if (style) style.disabled = true
+        cleanups.push(() => {rule.saved.forEach((style, i) => {if (style) style.disabled = prev[i]})})
+        cssParts.push(rule.css)
+        continue
+      }
+      if (item.effect === 'content') {
+        const matched = [...entry.matches, ...copyEntries.flatMap(it => it.matches)]
+        for (const n of matched) {
+          rememberOrig(n)
+          n.textContent = item.after
+        }
+        cleanups.push(() => {
+          for (const n of matched) {
+            if (origText.has(n)) n.textContent = origText.get(n)
+          }
+        })
+        continue
+      }
+      if ((item.effect === 'block' || item.effect === 'image') && entry.matches[0]) {
+        const undo = illustrate(entry.matches, {operation: item.effect, after: item.after, layout: item.layout})
+        if (typeof undo === 'function') cleanups.push(undo)
+      }
+    }
+    queuedStyle.textContent = cssParts.join('\n')
+    restoreQueued = () => {
+      for (let i = cleanups.length - 1; i >= 0; i--) cleanups[i]()
+    }
+  }
   function renderSelection(scroll) {
     const {targets, id, effect, color, focus} = selection
-    const stayingInline = !targets && !selection.original && selection.preview?.operation === 'content' &&
+    const nextQueued = !selection.original && Array.isArray(selection.queuedPreview) ? selection.queuedPreview : []
+    const nextQueuedKey = nextQueued.length ? JSON.stringify(nextQueued) : ''
+    const stayingInline = !targets && !selection.original && nextQueuedKey === lastQueuedKey &&
+      selection.preview?.operation === 'content' &&
       inline && nodes.get(id)?.matches?.[0] === inline.node
-    if (!stayingInline) clearInline()
-    restore()
-    restore = () => {}
+    if (!stayingInline) {
+      clearInline()
+      restore()
+      restore = () => {}
+      restoreQueued()
+      restoreQueued = () => {}
+      queuedStyle.textContent = ''
+      lastQueuedKey = ''
+    } else {
+      restore()
+      restore = () => {}
+    }
     if (targets) {
       moving = !!selection.moving
       const insertOnly = !!selection.insertOnly
@@ -432,17 +530,25 @@
       document.body.toggleAttribute('data-insert-mode',insertOnly)
       nodes.clear()
       allTargets.clear()
+      allById.clear()
       document.querySelectorAll('[data-pick]').forEach(n=>{
         n.removeAttribute('data-pick')
         n.removeAttribute('data-scope')
       })
       for (const t of targets) {
-        const matches = [...document.querySelectorAll(t.selector)]
+        let matches
+        try {
+          matches = [...document.querySelectorAll(t.selector)]
+        } catch {
+          continue
+        }
         if (matches.length !== (t.count || 1)) continue
-        if (!t.count) allTargets.set(t.id, {matches, selector:t.selector, move:t.move})
+        const record = {matches, selector:t.selector, move:t.move}
+        allById.set(t.id, record)
+        if (!t.count) allTargets.set(t.id, record)
         if (moving && !t.move) continue
         if (insertOnly && !t.canInsert) continue
-        nodes.set(t.id,{matches, selector:t.selector, move:t.move})
+        nodes.set(t.id, record)
         if (focus || !t.count) for (const match of matches) {
           match.dataset.pick = t.id
           match.tabIndex = 0
@@ -456,20 +562,29 @@
     clearTimeout(timer)
     send({lowContrast:false})
     preview.textContent = ''
-    document.body.removeAttribute('data-page-frame')
+    document.body.toggleAttribute('data-page-frame', nextQueued.some(
+      it => it && it.wholePage && it.effect === 'frame' && allById.get(it.id)?.selector === 'body'
+    ))
+    if (!stayingInline && nextQueued.length) {
+      applyQueuedPreview(nextQueued)
+      lastQueuedKey = nextQueuedKey
+    }
     document.querySelectorAll('[data-chosen]').forEach(n=>n.removeAttribute('data-chosen'))
     document.querySelectorAll('[data-queued]').forEach(n=>n.removeAttribute('data-queued'))
     document.querySelectorAll('[data-copy-chosen]').forEach(n=>n.removeAttribute('data-copy-chosen'))
     document.querySelectorAll('[data-copy-hover]').forEach(n=>n.removeAttribute('data-copy-hover'))
     if (Array.isArray(selection.queuedIds)) {
       for (const qid of selection.queuedIds) {
-        if (nodes.has(qid)) nodes.get(qid).matches.forEach(n=>n.dataset.queued='')
+        const qEntry = allById.get(qid) || nodes.get(qid)
+        if (qEntry && qEntry.selector !== 'body') qEntry.matches.forEach(n=>n.dataset.queued='')
       }
     }
-    if (selection.hoverCopy && nodes.has(selection.hoverCopy)) {
-      const hovered = nodes.get(selection.hoverCopy).matches
-      hovered.forEach(n=>n.dataset.copyHover='')
-      if (hovered[0]) hovered[0].scrollIntoView({block:'nearest',inline:'nearest'})
+    if (selection.hoverCopy) {
+      const hoverEntry = nodes.get(selection.hoverCopy) || allById.get(selection.hoverCopy)
+      if (hoverEntry) {
+        hoverEntry.matches.forEach(n=>n.dataset.copyHover='')
+        if (hoverEntry.matches[0]) hoverEntry.matches[0].scrollIntoView({block:'nearest',inline:'nearest'})
+      }
     }
     const entry = nodes.get(id)
     if (!entry) return

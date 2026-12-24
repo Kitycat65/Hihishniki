@@ -47,7 +47,7 @@
 ## 3. Каналы `window.postMessage` (iframe ↔ React)
 
 - **`channel: 'visual'`** (`src/features/editor/VisualPicker.tsx` ↔ `backend/app/preview_scripts/picker.js`):
-  - Родитель → iframe: `{ channel: 'visual', targets, moving, insertOnly, id, effect, copies, hoverCopy, free, position, original, wholePage, color, scroll, preview }`.
+  - Родитель → iframe: `{ channel: 'visual', targets, moving, insertOnly, id, effect, copies, queuedIds, queuedPreview, hoverCopy, free, position, original, wholePage, color, scroll, preview }`.
   - iframe → родитель: `{ channel: 'visual', ready }`, `{ id }`, `{ id, caption }`, `{ id, position, bounds }`, `{ bounds }`, `{ cancel }`, `{ lowContrast }`, `{ contextMenu }`.
 - **`channel: 'compare'`** (`src/features/review/PreviewPair.tsx` ↔ `backend/app/preview_scripts/compare.js`):
   - Родитель → iframe: `{ channel: 'compare', type: 'init' | 'focus' | 'scroll', selectors, side, index, ratio }`.
