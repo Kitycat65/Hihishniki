@@ -1586,3 +1586,75 @@ button.welcome-logo {
     transition: none !important;
   }
 }
+
+/* Шапка и меню на телефоне */
+@media (max-width: 480px) {
+  .app-header:has(> .tasks-menu-button) {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) 42px;
+    padding: 8px 12px 2px;
+    gap: 8px;
+  }
+
+  .app-header > .header-logo {
+    justify-self: start;
+    max-width: 100%;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .app-header > .header-logo svg { flex: none; }
+  .app-header > .header-logo span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .app-header > .theme-toggle {
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border-radius: 12px;
+    color: var(--theme-accent, #ffad42);
+    background: var(--theme-surface-soft, #211a13);
+    border-color: var(--theme-border-strong, #49351e);
+  }
+
+  .app-header > .theme-toggle svg { width: 21px; height: 21px; }
+  .app-header > .header-right { grid-column: 1 / -1; }
+
+  .tasks-drawer .drawer-site-actions {
+    display: grid;
+    flex: none;
+    margin: 0 12px 14px;
+    border: 1px solid var(--theme-border-strong, #49351e);
+    border-radius: 12px;
+    background: var(--theme-surface-soft, #211a13);
+  }
+
+  .tasks-drawer .drawer-site-actions .drawer-overview {
+    margin: 0;
+    min-height: 44px;
+    padding: 10px 12px;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .drawer-site-actions .drawer-overview + .drawer-overview {
+    border-top: 1px solid var(--theme-border, #392e23);
+  }
+
+  .tasks-drawer .drawer-site-actions .drawer-overview:is(:active, .selected) {
+    background: var(--theme-accent-soft, #392811);
+    color: var(--theme-accent, #ffad42);
+  }
+
+  .drawer-site-actions .drawer-overview:focus-visible { outline-offset: -3px; }
+
+  @media (max-height: 530px) {
+    .tasks-drawer .sidebar { overflow-y: auto; }
+    .tasks-drawer .sidebar > * { flex: none; }
+    .tasks-drawer .chat-list { overflow: visible; }
+  }
+}
