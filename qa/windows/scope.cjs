@@ -85,12 +85,27 @@ with zipfile.ZipFile(sys.argv[1],"w") as z:
   await accept.click()
   const working=page.frameLocator('iframe[title="Рабочая версия"]')
   await working.getByText('Купить билет').nth(1).waitFor({state:'attached'})
+  async function checkPages(changed){
+    const src=await page.locator('iframe[title="Рабочая версия"]').getAttribute('src')
+    for(const [name,count] of [['index.html',2],['pages/фестивали.html',1],['other.html',0]]){
+      const response=await page.request.get(new URL(name,new URL(src,page.url())).href)
+      assert.equal(response.status(),200)
+      const html=await response.text()
+      const expected=changed?count:0
+      assert.equal(html.split('<p>Купить билет</p>').length-1,expected)
+      assert.equal(html.split('<p>Вход</p>').length-1,2-expected)
+      assert.ok(!html.includes('data-review-mark'))
+    }
+  }
+  await checkPages(true)
   assert.equal(await working.locator('[data-review-mark]').count(),0)
   await click('Откатить')
   await click('Подтвердить откат')
   await working.getByText('Вход',{exact:true}).nth(1).waitFor({state:'attached'})
+  await checkPages(false)
   await click('Отменить откат')
   await click('Подтвердить возврат')
   await working.getByText('Купить билет').nth(1).waitFor({state:'attached'})
+  await checkPages(true)
   console.log('OK 3 targets, 2 approved pages, untouched third, review, rollback and restore')
 })

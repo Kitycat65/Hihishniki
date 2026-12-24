@@ -15,7 +15,8 @@ require('./harness.cjs')(async({python,temp,page,frame,transfer,click,local})=>{
   const working=page.frameLocator('iframe[title="Рабочая версия"]')
   for(const [name,title,format,layout,copy,element,intent] of sites){
     const fixture=path.join(temp,name+'.zip')
-    execFileSync(python,['-c',`import sys,zipfile
+    if(name==='Музей')execFileSync(python,['-B','qa/windows/demo.py',fixture])
+    else execFileSync(python,['-c',`import sys,zipfile
 with zipfile.ZipFile(sys.argv[1],"w") as z:
  z.writestr("index.html","<html><body><h1>Главная</h1><a href='архив/лето.html'>Подробнее</a></body></html>")
  z.writestr("архив/лето.html",'<html><head><meta charset="utf-8"></head><body style="font:18px system-ui;color:#254030"><main><h1>'+sys.argv[2]+'</h1><p>Вход свободный</p></main></body></html>')`,fixture,title])
@@ -63,6 +64,12 @@ with zipfile.ZipFile(sys.argv[1],"w") as z:
     await before.locator('h1[data-review-current]').waitFor()
     await after.locator('section[data-review-current]').waitFor()
     assert.equal(await before.locator('section').count(),0)
+    if(name==='Музей'){
+      assert.equal(await after.locator('section').evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(219, 235, 228)')
+      await page.getByLabel('Ширина предпросмотра').selectOption('375')
+      await page.waitForFunction(()=>document.querySelector('iframe[title="Сайт после изменений"]').style.width==='375px')
+      assert.ok(await after.locator('html').evaluate(n=>n.scrollWidth<=n.clientWidth))
+    }
     if(layout==='faq'){
       await after.locator('summary').first().click()
       await after.getByText('Во дворе').waitFor()
