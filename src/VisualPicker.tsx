@@ -18,13 +18,13 @@ type Movement = Position & {menu:boolean; peers:string[]; choices:Position[]}
 type Target = {canInsert?:boolean; move?:Movement; id:string; selector:string; label:string; kind:string; group?:string; count?:number; text?:string; content?:string}
 type Page = {name:string; title:string; targets:Target[]; lessonId?:number}
 type Focus = 'label'|'filter'|'year'|'typo'
-export type PickerMode = Focus|'block'|'image'|'style'|'content'|'move'
+export type PickerMode = Focus|'block'|'image'|'background-image'|'style'|'content'|'move'
 type Mode = PickerMode
 type Values = Pick<Edit,'page'|'before'|'after'|'title'|'operation'|'change'|'expected_result'|'acceptance_checks'>
 type Options = {layout:Layout;blockDraft?:boolean; images:string[]; revision:string; pages:Page[]; focus?:Focus; suggestion?:Focus; values?:Values}
 type Catalog = Omit<Options,'layout'> & {hint:Choice;movement?:string; tools:Record<Focus, {pages:Page[]; values:Values; error?:string}>}
 const modes = [
-  ['style','Оформление',Palette],['move','Перемещение',Move],['content','Текст страницы',Type],['image','Картинка',FileImage],['block','Новый блок',SquarePlus],
+  ['style','Оформление',Palette],['move','Перемещение',Move],['content','Текст страницы',Type],['image','Картинка',FileImage],['background-image','Фото на фон',FileImage],['block','Новый блок',SquarePlus],
   ['label','Подписи кнопок',CaseSensitive],
   ['filter','Фильтр',ListFilter],['year','Год в подвале',CalendarDays],['typo','Опечатка',SpellCheck],
 ] as const
@@ -46,7 +46,7 @@ const colors = [
   ['#0F766E','Бирюзовый'],['#15803D','Зелёный'],['#FBBF24','Жёлтый'],
   ['#FFFFFF','Белый'],['#64748B','Серый'],['#111827','Графитовый'],
 ]
-const labels = {block:'Новый блок',image:'Картинка',move:'Перемещение',content:'Текст страницы',background:'Цвет фона',text:'Цвет текста',frame:'Рамка толщиной 3 пикселя'}
+const labels = {block:'Новый блок',image:'Картинка','background-image':'Фото на фон',move:'Перемещение',content:'Текст страницы',background:'Цвет фона',text:'Цвет текста',frame:'Рамка толщиной 3 пикселя'}
 
 export default function VisualPicker(props:Props) {
   const [data,setData] = useState<Catalog>()
@@ -86,7 +86,10 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const specific=suggested==='style'||suggested==='content'||suggested==='image'||suggested==='move'
   const format=specific?undefined:suggested
   const text=[props.task.source_message,...props.task.dialogue.map(turn=>turn.message),...Object.values(form.answers)].join('\n')
-  const initial:Mode = props.initialMode || (form.visual ? (form.visual.effect==='block'?'block':form.visual.effect==='image'?'image':form.visual.effect==='move'?'move':form.visual.effect==='content'?'content':'style') :
+  const initialEffect = form.visual?.effect
+  const initial:Mode = props.initialMode || (initialEffect ?
+    initialEffect==='background' || initialEffect==='text' || initialEffect==='frame' ? 'style' : initialEffect :
+    props.task.photo ? props.task.photo_effect || 'image' :
     form.anchor && (form.scope_change || data.suggestion) ? form.operation as Focus : data.suggestion || (specific?suggested:format?'block':'style'))
   const [layout,setLayout]=useState<Layout>(form.visual?.layout || format || 'note')
   const [mode,setMode]=useState<Mode>(initial)
@@ -96,11 +99,11 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
     toolbar.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({inline:'nearest',block:'nearest'})
   },[mode])
   const [carry,setCarry]=useState<{page:string; selector:string}|undefined>(()=>suggested?locate(data.pages,text,suggested):undefined)
-  const focus=mode==='block' || mode==='image' || mode==='content' || mode==='style' || mode==='move' ? undefined : mode
+  const focus=mode==='block' || mode==='image' || mode==='background-image' || mode==='content' || mode==='style' || mode==='move' ? undefined : mode
   const tool=focus && data.tools[focus]
   const options={layout,blockDraft:data.blockDraft,images:data.images,revision:data.revision,suggestion:data.suggestion,focus,values:tool?.values,pages:tool?.pages || data.pages}
   return <>
-    {!props.initialMode && !form.visual && !form.anchor && !data.suggestion && !props.uploading &&
+    {!props.initialMode && !props.task.photo && !form.visual && !form.anchor && !data.suggestion && !props.uploading &&
       <ToolChoice id={props.task.id} pages={data.pages} hint={choice || data.hint || 'ask'} local={!!data.blockDraft}
         text={text}
         choose={(next,format,location)=>{
@@ -111,7 +114,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
         }}/>}
     <div ref={toolbar} className="editor-tools" role="group" aria-label="Инструменты редактора">
       {modes.filter(([key])=>{
-        if(['style','move','content','image','block'].includes(key)) return true
+        if(['style','move','content','image','background-image','block'].includes(key)) return true
         if(!props.task.training) return false
         if(key==='filter') return true
         return key===data.suggestion || key===mode
@@ -133,7 +136,9 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
 }) {
   const {layout,revision,pages,focus,values,suggestion} = options
   const block=mode==='block'
-  const picture=mode==='image'
+  const pictureBackground=mode==='background-image'
+  const picture=mode==='image' || pictureBackground
+  const pictureEffect=pictureBackground?'background-image':'image'
   const content=mode==='content'
   const moving=mode==='move'
   const saved = form.visual?.revision===revision ? form.visual : undefined
@@ -142,23 +147,28 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     pages.find(p=>p.targets.some(t=>t.id===selected?.target)) || pages[0])
   const carried = page.targets.find(t=>t.selector===carry?.selector || (focus==='label' && carry?.selector.endsWith(' > a.button')))
   const candidate = carried || page.targets.find(t=>t.id===selected?.target)
-  const insertMode = block || picture
+  const insertMode = block || (picture && !pictureBackground)
   const firstInsert = insertMode ? page.targets.find(t=>t.canInsert) : undefined
-  const initialTarget = moving && !candidate?.move ? undefined : insertMode && !candidate?.canInsert ? firstInsert : candidate
+  const initialTarget = pictureBackground && (!candidate || candidate.kind==='Изображение') ? page.targets.find(t=>t.selector==='body') :
+    moving && !candidate?.move ? undefined : insertMode && !candidate?.canInsert ? firstInsert : candidate
   const [ctxMenu,setCtxMenu] = useState<{target:Target; left:number; top:number} | null>(null)
   const [copies,setCopies]=useState<string[]>(saved?.effect==='content'?saved.copies || []:[])
   const [id,setId] = useState(initialTarget?.id)
-  const [caption,setCaption] = useState(block ? (saved?.effect==='block'?form.after:'') : picture ? (saved?.effect==='image'?form.after:'') : content ?
+  const [caption,setCaption] = useState(block ? (saved?.effect==='block'?form.after:'') : picture ?
+    (saved?.effect==='image' || saved?.effect==='background-image' ? form.after : task.photo || '') : content ?
     (saved?.effect==='content' && saved.target===id ? form.after : initialTarget?.content || '') :
     focus && focus===form.operation && (form.anchor || suggestion===focus) ? form.after : values?.after || '')
   const [position,setPosition] = useState(moving && saved?.effect==='move' && saved.target===id ? form.after : '')
   const [free,setFree] = useState(!position || coordinates.test(position))
-  const [effect,setEffect] = useState<Effect>(saved && saved.effect!=='block' && saved.effect!=='image' && saved.effect!=='content' && saved.effect!=='move' ? saved.effect : 'background')
-  const [color,setColor] = useState(saved && saved.effect!=='block' && saved.effect!=='image' && saved.effect!=='content' && saved.effect!=='move' ? form.after : '')
+  const savedColorEffect = saved?.effect==='background' || saved?.effect==='text' || saved?.effect==='frame' ? saved.effect : undefined
+  const [effect,setEffect] = useState<Effect>(savedColorEffect || 'background')
+  const [color,setColor] = useState(savedColorEffect ? form.after : '')
   const [agreed,setAgreed] = useState(false)
   const changedScope=focus ? focus!==suggestion || (focus==='year' && caption!==values?.after) : !!suggestion
   const replacing=!!form.change && (form.operation!==(focus || 'visual') ||
-    (focus==='year' && caption!==form.after) || (form.visual && (block!==(form.visual.effect==='block') || picture!==(form.visual.effect==='image') || moving!==(form.visual.effect==='move') || content!==(form.visual.effect==='content'))))
+    (focus==='year' && caption!==form.after) || (form.visual && (block!==(form.visual.effect==='block') ||
+      picture!==(form.visual.effect==='image' || form.visual.effect==='background-image') ||
+      (picture && form.visual.effect!==pictureEffect) || moving!==(form.visual.effect==='move') || content!==(form.visual.effect==='content'))))
   const [lowContrast,setLowContrast] = useState(false)
   const [original,setOriginal] = useState(false)
   const [ready,setReady] = useState<string[]>()
@@ -178,7 +188,8 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   const available = !!target && ready?.includes(target.id)
   const destination = free && moving && coordinates.test(position) && position!==target?.move?.value ?
     {slot:0,align:0,value:position} : target?.move?.choices.find(c=>c.value===position)
-  const valid = block ? !!target?.canInsert && !blockError(caption,layout) : picture ? !!target?.canInsert && options.images.includes(caption) : moving ? !!destination : content ? !!target?.content && !!caption.trim() && !/[<>]/.test(caption) && caption.trim()!==target.content.trim() :
+  const valid = block ? !!target?.canInsert && !blockError(caption,layout) : picture ?
+    !!target && (pictureBackground ? target.kind!=='Изображение' : !!target.canInsert) && options.images.includes(caption) : moving ? !!destination : content ? !!target?.content && !!caption.trim() && !/[<>]/.test(caption) && caption.trim()!==target.content.trim() :
     focus==='year' ? /^[0-9]{4}$/.test(caption) && caption!==target?.text :
     focus==='label' ? caption.trim()!==target?.text && !!caption.trim() :
     focus ? !!caption : !!color
@@ -234,7 +245,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
       }
       setCtxMenu(null)
       const item=page.targets.find(t=>t.id===e.data.id && (focus || !t.count))
-      if(!item || (moving && !item.move))return
+      if(!item || (moving && !item.move) || (pictureBackground && item.kind==='Изображение'))return
       if(moving){
         if(typeof e.data.position==='string')setPosition(free && coordinates.test(e.data.position) ? e.data.position : item.move?.choices.find(c=>c.value===e.data.position)?.value || '')
         else if(id!==item.id)setPosition('')
@@ -250,7 +261,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     }
     window.addEventListener('message',receive)
     return ()=>window.removeEventListener('message',receive)
-  },[page,close,id,focus,content,moving,free,remember])
+  },[page,close,id,focus,content,moving,free,remember,insertMode,pictureBackground])
 
   useEffect(()=>{
     if(!ctxMenu) return
@@ -269,16 +280,16 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     frame.current?.contentWindow?.postMessage({channel:'visual',id,effect,
       copies,free,position,original,color:original || block || picture || content || moving?'':color,scroll:scroll.current,
       preview:original ? null : block && valid ? {operation:'block',after:caption,layout} : picture && valid ?
-        {operation:'image',after:base+pagePath(caption)} : content && target?.content ?
+        {operation:pictureEffect,after:base+pagePath(caption)} : content && target?.content ?
         {operation:'content',before:target.content,after:caption} :
         focus ? {operation:focus,before:target?.text,after:caption.trim()} : null},'*')
     scroll.current=false
-  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,valid,layout,copies])
+  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,pictureEffect,valid,layout,copies])
 
   function changePage(next:Page) {
     remember({page:next.name,selector:""})
     setPage(next)
-    setId(undefined)
+    setId(pictureBackground ? next.targets.find(t=>t.selector==='body')?.id : undefined)
     setCopies([])
     setReady(undefined)
     setColor('')
@@ -292,7 +303,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     const answers={...form.answers}
     if(form.visual || (form.anchor && !form.scope_change)){
       const previous=form.visual?.target || form.anchor?.target
-      if(previous!==target.id || form.visual?.effect!==(block?'block':picture?'image':moving?'move':content?'content':effect) || form.after!==(moving?position:block || picture?caption:content?caption.trim():color)){
+      if(previous!==target.id || form.visual?.effect!==(block?'block':picture?pictureEffect:moving?'move':content?'content':effect) || form.after!==(moving?position:block || picture?caption:content?caption.trim():color)){
         for(const q of Object.keys(answers)){
           if([form.before,form.anchor?.label,form.expected_result,form.page+'. '+form.change].includes(answers[q]) ||
             (answers[q]===form.page && form.page!==page.title))delete answers[q]
@@ -341,9 +352,10 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     }
     if(picture){
       apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
-        visual:{revision,target:target.id,effect:'image'},title:'Добавить картинку · '+target.label,
-        change:'Разместить '+caption+' после «'+target.label+'».',expected_result:'Картинка видна сразу под выбранным элементом.',
-        acceptance_checks:['Изображение видно целиком.','Текст и ссылки сохранены.']})
+        visual:{revision,target:target.id,effect:pictureEffect},title:labels[pictureEffect]+' · '+target.label,
+        change:pictureBackground?'Установить '+caption+' фоном для «'+target.label+'».':'Разместить '+caption+' после «'+target.label+'».',
+        expected_result:pictureBackground?'На выбранном фоне видна фотография.':'Картинка видна сразу под выбранным элементом.',
+        acceptance_checks:[pictureBackground?'Фото заполняет фон, текст остаётся читаемым.':'Изображение видно целиком.','Текст и ссылки сохранены.']})
       return
     }
     if(content){
@@ -440,7 +452,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         {focus && ready?.length===1 && !target && <button className="pick-locate"
           onClick={()=>{scroll.current=true;setId(ready[0]);remember({page:page.name,selector:page.targets[0].selector})}}>Выделить на странице</button>}
         {picture && <div className="picture-upload">
-          <p>Картинка появится под заголовком или абзацем. Нажмите на текст на странице и выберите изображение.</p>
+          <p>{pictureBackground?'Выберите изображение для фона страницы или нажмите на нужный элемент.':'Картинка появится под заголовком или абзацем. Нажмите на текст на странице и выберите изображение.'}</p>
           <label className="upload-site-button">
             <FileImage size={16}/>{uploading?'Загружаем…':'Добавить изображение'}
             <input type="file" hidden accept=".jpg,.jpeg,.png,.gif,.webp,.svg" disabled={uploading} onChange={event=>{
@@ -467,7 +479,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
           {block ? target.canInsert ? <BlockEditor layout={layout} select={next=>{selectLayout(next);setOriginal(false)}} taskId={task.id} local={!!options.blockDraft} value={caption}
             change={value=>{setCaption(value);setOriginal(false)}}/> :
             <p className="pick-warning">Для вставки выберите простой заголовок или абзац без вложенных элементов.</p> :
-          picture ? target.canInsert ? options.images.length ? <>
+          picture ? (pictureBackground || target.canInsert) ? options.images.length ? <>
             <h3>Выберите картинку</h3>
             <div className="photos">
               {options.images.map(file=><button key={file} aria-pressed={file===caption}

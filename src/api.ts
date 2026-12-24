@@ -1,4 +1,4 @@
-export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'|'block'
+export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'|'background-image'|'block'
 export type Layout = 'note'|'list'|'table'|'cards'|'faq'
 export type Visual = {copies?:string[];layout?:Layout; target:string; revision:string; effect:Effect}
 export type Edit = {
@@ -55,7 +55,10 @@ export type ScopeClarification = {
 }
 export type Task = Item & Card & {
   auto_planned?:boolean
-  dialogue:{message:string;response:string;mode:string;key:string;tool?:import("./toolHints").Choice}[]
+  dialogue:{message:string;response:string;mode:string;key:string;photo?:string;tool?:import("./toolHints").Choice}[]
+  request_photo?: string | null
+  photo?: string | null
+  photo_effect?: 'image' | 'background-image' | null
   locations?:Record<string,string[]>
   scope_clarification?: ScopeClarification
   structured:boolean; has_suggestions:boolean; training:boolean; request_mode:'strict'|'free'; helper_reply:string; question_labels:Record<string,string>

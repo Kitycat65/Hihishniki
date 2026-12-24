@@ -1,4 +1,5 @@
 """Integration with isolated SQLite and Git. No network model or user data."""
+import base64
 import json
 import os
 import tempfile
@@ -67,6 +68,48 @@ class Flow(unittest.TestCase):
         lists = self.client.get(home_url).json()
         self.assertIn(tid, [task["id"] for task in lists["tasks"]])
         self.assertEqual(lists["archived_tasks"], [])
+
+    def test_chat_photo_can_be_placed_or_used_as_background(self):
+        image = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6e8sAAAAASUVORK5CYII="
+        )
+        cabinet = self.client.get("/api/home").json()
+        project = cabinet["active_project_id"]
+        upload = self.client.post(f"/api/projects/{project}/assets", files={"file": ("photo.png", image, "image/png")})
+        self.assertEqual(upload.status_code, 201, upload.text)
+        photo = upload.json()["path"]
+        self.send("", {"photo": "assets/missing.png"}, 409)
+
+        background = self.send("", {"photo": photo})
+        self.assertEqual(background["request_photo"], photo)
+        self.assertEqual(background["request_mode"], "free")
+        route = f"/{background['id']}"
+        initial = self.send(route + "/dialogue", {"message": ""})
+        self.assertIn("Куда поставить фото", initial["dialogue"][-1]["response"])
+        background = self.send(route + "/dialogue", {"message": "На фон главной страницы"})
+        self.assertEqual(background["visual"]["effect"], "background-image")
+        self.assertEqual(background["after"], photo)
+        self.assertEqual(background["unresolved_critical_questions"], [])
+
+        keys = ("title", "page", "change", "expected_result", "acceptance_checks", "answers", "before", "after",
+                "operation", "visual", "scope_change")
+        self.send(route + "/confirm", {key: background[key] for key in keys})
+        preview = self.send(route + "/run", {})
+        self.assertEqual(preview["status"], "review")
+        change = preview["attempts"][-1]["file_diffs"][0]
+        self.assertIn(f'background-image: url("{photo}")', change["after"])
+        self.assertNotIn(photo, change["before"])
+        self.assertNotIn(photo, self.client.get(cabinet["preview"] + background["live_preview_url"]).text)
+
+        placed = self.send("", {"text": "Вставь фото под заголовком «Каталог занятий»", "request_mode": "free"})
+        route = f"/{placed['id']}"
+        placed = self.send(route + "/dialogue", {"photo": photo, "message": ""})
+        self.assertEqual(placed["dialogue"][-1]["photo"], photo)
+        self.assertEqual(placed["visual"]["effect"], "image")
+        self.send(route + "/confirm", {key: placed[key] for key in keys})
+        inserted = self.send(route + "/run", {})
+        self.assertEqual(inserted["status"], "review")
+        self.assertIn(f'</h1><img src="{photo}"', inserted["attempts"][-1]["file_diffs"][0]["after"])
 
     def test_conversation_order_and_gates(self):
         for phrase,new in [('На главной вместо далее хочу видеть открыть карточку','открыть карточку'),

@@ -465,6 +465,14 @@
     if (scroll) entry.matches[0].scrollIntoView({block:'nearest',inline:'nearest'})
     if (moving) return
     if (selection.preview) {
+      if (selection.preview.operation === 'background-image') {
+        const url = new URL(selection.preview.after, location.href)
+        if (url.origin === location.origin) {
+          preview.textContent = ':where(' + entry.selector + ') { background-image: url(' + JSON.stringify(url.href)
+            + ') !important; background-size: cover !important; background-position: center !important; background-repeat: no-repeat !important; }'
+        }
+        return
+      }
       const extra=selection.preview.operation==='content' && Array.isArray(selection.copies)
         ? selection.copies.flatMap(key=>nodes.get(key)?.matches || []) : []
       extra.forEach(n=>n.dataset.chosen='')

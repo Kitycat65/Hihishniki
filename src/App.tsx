@@ -10,6 +10,8 @@ import logo from './assets/logo_01.png'
 import { api, names, previewUrl, type Home, type Item, type Task, type Review, type Undo } from './api'
 import Journal from './Journal'
 import TaskBoard from './TaskBoard'
+import { PastedPhoto } from './ChatPhoto'
+import { uploadChatPhoto, usePastedPhoto } from './usePastedPhoto'
 import Result, { Window, type Comparison } from './Result'
 import './App.css'
 import './Integration.css'
@@ -40,13 +42,14 @@ function ChatRow({chat, current, locked, archived = false, open, changeArchive}:
 function Landing({home,busy,create}:{
   home: Home
   busy: boolean
-  create: (text: string, mode: 'free' | 'strict') => void
+  create: (text: string, mode: 'free' | 'strict', photo?: File) => void
 }) {
   const [input,setInput]=useState('')
   const [chosen,setChosen]=useState('')
   const [voiceOpen,setVoiceOpen]=useState(false)
   const voice=useDictation(busy,input,text=>{setInput(text);setChosen('')})
   const blocked=busy || voice.active
+  const photo=usePastedPhoto()
   const [requestMode, setRequestMode] = useState<'free' | 'strict'>(
     () => localStorage.getItem('request-mode') === 'free'
       ? 'free'
@@ -56,6 +59,10 @@ function Landing({home,busy,create}:{
   function changeRequestMode(mode: 'free' | 'strict') {
     setRequestMode(mode)
     localStorage.setItem('request-mode', mode)
+  }
+  const canSend = !blocked && (!!input.trim() || !!photo.file)
+  function send() {
+    if(canSend)create(input,requestMode,photo.file)
   }
   return <div className="workspace">
     <section className="chat-panel welcome">
@@ -103,12 +110,14 @@ function Landing({home,busy,create}:{
           <textarea className="chat-textarea" placeholder="Напишите пожелание заказчика или надиктуйте голосом" aria-label="Исходное сообщение"
             rows={3} maxLength={4000} value={voice.preview || input} disabled={busy} readOnly={voice.active}
             onChange={e=>{setInput(e.target.value);setChosen('')}}
+            onPaste={blocked ? undefined : photo.paste}
             onKeyDown={e=>{
               if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){
                 e.preventDefault()
-                if(input.trim() && !blocked)create(input, requestMode)
+                send()
               }
             }}/>
+          <PastedPhoto draft={photo} disabled={blocked}/>
           <div className="chat-toolbar">
             {home.messages.length>0 && <span>Примеры</span>}
             <div className="examples">{home.messages.map(m=><button key={m.id}
@@ -119,7 +128,7 @@ function Landing({home,busy,create}:{
               title={voice.active?'Отменить диктовку':'Голосовой ввод'} disabled={busy}
               onClick={()=>{voice.cancel();setVoiceOpen(!voiceOpen)}}>{voice.active?<X size={16}/>:<Mic size={16}/>}</button>
             <button className="send-button" aria-label="Создать карточку" title="Создать карточку"
-              disabled={blocked || !input.trim()} onClick={()=>create(input, requestMode)}><SendHorizontal size={18}/></button>
+              disabled={!canSend} onClick={send}><SendHorizontal size={18}/></button>
           </div>
           {voiceOpen && <div className="voice-panel">
             <span role="status">{!voice.supported
@@ -311,8 +320,9 @@ export default function App() {
     setTask(await api<Task>(path))
     setModal({kind:'rollback',undo:result})
   },restoring?'Готовим возврат правки…':'Готовим откат…')
-  function submit(action:string,body:object={}){
+  function submit(action:string,body:object={},photo?:File){
     void act(async()=>{
+      if(photo && task)body={...body,photo:await uploadChatPhoto(task.project_id,photo)}
       if(action==='confirm-preview'){
         const confirmed=await api<Task>(path+'/confirm',body)
         show(confirmed)
@@ -507,17 +517,18 @@ export default function App() {
             key={reset}
             home={home}
             busy={locked || overview}
-            create={(text, mode) =>
+            create={(text, mode, photo) =>
               act(async () => {
                 const newTask = await api<Task>('tasks', {
                   text,
                   project_id: activeSite.id,
-                  request_mode: mode
+                  request_mode: mode,
+                  photo: photo ? await uploadChatPhoto(activeSite.id,photo) : undefined
                 })
 
                 setExpanded(undefined)
                 show(newTask)
-                if(mode==='free' && !newTask.forbidden && newTask.questions.length){
+                if(newTask.request_mode==='free' && !newTask.forbidden && newTask.questions.length){
                   setBusy('Уточняем задачу…')
                   show(await api<Task>('tasks/'+newTask.id+'/dialogue',{message:''}))
                 }

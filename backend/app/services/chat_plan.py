@@ -130,6 +130,45 @@ def block_value(tool, request, raw, generate):
     return value
 
 
+def plan_photo(files, path, location):
+    """Resolve the placement of an asset selected by the operator."""
+    catalog = options(files)
+    pages = catalog["pages"]
+    background = bool(re.search(r"\b(?:фон(?:а|е|ом|ов(?:ый|ое|ую))?|подложк\w*)\b", location, re.I))
+    effect = "background-image" if background else "image"
+    result = dict(tool="image", photo_location=location, photo_effect=effect)
+
+    if background:
+        selected_pages = [p for p in pages if contains(location, p["name"]) or contains(location, p["title"])]
+        if not selected_pages and re.search(r"\b(?:главн\w*|каталог\w*)\b", location, re.I):
+            selected_pages = [p for p in pages if p["name"] == "index.html"]
+        if re.search(r"\b(?:блок\w*|элемент\w*|карточк\w*|секци\w*|шапк\w*|подвал\w*|заголов\w*|абзац\w*|кнопк\w*|меню)\b", location, re.I):
+            found, question = find_target(selected_pages or pages, "style", location, {})
+            if not found:
+                question = "Как называется элемент, которому нужен фон? Можно выбрать его на сайте."
+        else:
+            choices = selected_pages or pages
+            found = (choices[0], next(t for t in choices[0]["targets"] if t["selector"] == "body")) if len(choices) == 1 else None
+            question = "На какой странице поставить фото фоном? Например, «на фоне главной страницы»."
+    elif re.search(r"\b(?:после|под|заголов\w*|абзац\w*)\b", location, re.I) or re.search(QUOTES, location):
+        found, question = find_target(pages, "image", location, {})
+    else:
+        found = None
+        question = "Куда поставить фото? Напишите «под заголовком „Каталог занятий“» или «на фон главной страницы»."
+
+    if not found or found[1]["kind"] == "Изображение":
+        return dict(result, need="location", question=question or "Выберите место для фотографии в редакторе.")
+    page, item = found
+    title = "Установить фото как фон" if background else "Вставить фото"
+    change = title + (" · «" if background else " после «") + item["label"] + "»."
+    return dict(result, need="location", card=dict(
+        operation="visual", visual=dict(target=item["id"], revision=catalog["revision"], effect=effect),
+        page=page["title"], files=[page["name"]], title=title,
+        before=item["kind"] + " · " + item["label"], after=path, change=change, expected_result=change,
+        acceptance_checks=["Проверьте фото на странице «" + page["title"] + "».", "Проверьте читаемость текста и сохранность ссылок."],
+    ))
+
+
 def plan(files, tool, request, reply, prior, facts, generate=None):
     """Carry unresolved location and value separately across clarification turns."""
     if re.search(r'\b(?:и|заодно|также)\s+(?:добав|замен|перенес|измен|помен|переимен|сдела|передвин)',request,re.I):

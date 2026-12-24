@@ -1,16 +1,20 @@
 import {useEffect,useRef,useState} from 'react'
 import {Bot,ClipboardList,SendHorizontal} from 'lucide-react'
 import {toolNames} from './toolHints'
-import type {Task} from './api'
+import {previewBase,type Task} from './api'
+import {ChatPhoto,PastedPhoto} from './ChatPhoto'
+import {usePastedPhoto} from './usePastedPhoto'
 
 type Props={
-  task:Task; test:boolean; busy:string; ready:boolean; open:()=>void; confirm:(preview:boolean)=>void
+  task:Task; prefix:string; test:boolean; busy:string; ready:boolean; open:()=>void; confirm:(preview:boolean)=>void
   scope:React.ReactNode; pick:()=>void; answer:(message:string)=>void
-  submit:(action:string,body?:object)=>void
+  submit:(action:string,body?:object,photo?:File)=>void
 }
 
-export default function FreeChat({task:t,test,busy,ready,open,confirm,submit,scope,pick,answer}:Props){
+export default function FreeChat({task:t,prefix,test,busy,ready,open,confirm,submit,scope,pick,answer}:Props){
   const [message,setMessage]=useState('')
+  const photo=usePastedPhoto()
+  const photosBase=prefix+previewBase(t.live_preview_url)
   const end=useRef<HTMLDivElement>(null)
   useEffect(()=>{end.current?.scrollIntoView({block:'nearest'})},[busy])
   const turns=t.dialogue || []
@@ -23,9 +27,10 @@ export default function FreeChat({task:t,test,busy,ready,open,confirm,submit,sco
   const talk=pending && (t.auto_planned || (chosen?!!missing:t.questions.length>0 ||
     (t.training && ['label','color'].includes(t.operation))))
   const send=()=>{
-    if(busy || !message.trim())return
-    if(chosen && !t.auto_planned)answer(message.trim())
-    else submit('dialogue',{message:message.trim()})
+    const text=message.trim()
+    if(busy || (!text && !photo.file))return
+    if(!photo.file && chosen && !t.auto_planned)answer(text)
+    else submit('dialogue',{message:text},photo.file)
   }
   return <section className="free-chat">
     <div className="free-head">
@@ -33,9 +38,9 @@ export default function FreeChat({task:t,test,busy,ready,open,confirm,submit,sco
       <button className="header-button" disabled={!!busy} onClick={open}><ClipboardList/>Открыть карточку</button>
     </div>
     <div className="free-thread" role="log">
-      <p className="user-message">{t.source_message}</p>
+      <div className="user-message">{t.source_message}<ChatPhoto base={photosBase} path={t.request_photo}/></div>
       {turns.map((turn,i)=><div key={i}>
-        {turn.message && <p className="user-message">{turn.message}</p>}
+        {(turn.message || turn.photo) && <div className="user-message">{turn.message}<ChatPhoto base={photosBase} path={turn.photo}/></div>}
         <p className="assistant-message">{turn.response}</p>
       </div>)}
       {last?.mode==='fallback' && <small>Qwen не ответила. Использованы правила сервиса.</small>}
@@ -70,11 +75,14 @@ export default function FreeChat({task:t,test,busy,ready,open,confirm,submit,sco
       {busy && <small>{busy}</small>}
       <div ref={end}/>
     </div>
-    {talk && <div className="chat-input">
-      <textarea className="chat-textarea" rows={2} placeholder={ready?'Уточните правку или подтвердите карточку':'Ответьте своими словами…'} aria-label="Ответ агенту"
-        value={message} maxLength={4000} disabled={!!busy} onChange={e=>setMessage(e.target.value)}
-        onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/>
-      <button className="send-button" aria-label="Отправить ответ" disabled={!!busy||!message.trim()} onClick={send}><SendHorizontal size={17}/></button>
+    {talk && <div className="chat-input photo-composer">
+      <PastedPhoto draft={photo} disabled={!!busy}/>
+      <div className="photo-composer-row">
+        <textarea className="chat-textarea" rows={2} placeholder={ready?'Уточните правку или подтвердите карточку':'Ответьте своими словами…'} aria-label="Ответ агенту"
+          value={message} maxLength={4000} disabled={!!busy} onChange={e=>setMessage(e.target.value)} onPaste={photo.paste}
+          onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/>
+        <button className="send-button" aria-label="Отправить ответ" disabled={!!busy||(!message.trim()&&!photo.file)} onClick={send}><SendHorizontal size={17}/></button>
+      </div>
     </div>}
   </section>
 }

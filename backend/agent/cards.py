@@ -134,7 +134,7 @@ def validate(card, *, reference=None):
             from agent.blocks import parse_block
             parse_block(card.get("after"), card["visual"].get("layout","note"))
             return
-        if effect == "image":
+        if effect in ("image", "background-image"):
             if not filled(card.get("after")):
                 raise Blocked("Укажите картинку из проекта.")
             return

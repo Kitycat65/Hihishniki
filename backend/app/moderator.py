@@ -19,7 +19,7 @@ from agent.routing import classify, quick_tool
 from agent.blocks import suggest_block
 from agent.cards import Blocked, draft, forbidden, normalize_page
 from app.config import REPO_DIR, BACKEND_DIR
-from app.services.visual import review_locations, task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
+from app.services.visual import images, review_locations, task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
 from app.database import Base, SessionLocal, engine
 from app.main import PREVIEW_HEADERS, serve_live_project_preview, serve_staging_preview
 from app.models import ArchivedChat, Task, Attempt, Project, utc_now
@@ -27,7 +27,7 @@ from app.routers import projects as project_api
 from app.routers import tasks
 from app.schemas import AttemptRejectRequest, RollbackConfirmRequest, TaskCreate, TaskDeclineRequest
 from app.seed import seed_initial_data, load_case_messages
-from app.services.chat_plan import plan as plan_visual
+from app.services.chat_plan import plan as plan_visual, plan_photo
 from app.services.review import automatic_checks, examine
 from app.services.checked import check_card, checked_generator, live
 from app.services.fsm import log_audit
@@ -54,9 +54,10 @@ from app.services.scope_extension import (
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    text: str = Field(min_length=1, max_length=4000)
+    text: str = Field(default="", max_length=4000)
     project_id: int | None = Field(default=None, gt=0)
     request_mode: Literal["free", "strict"] = "strict"
+    photo: str | None = Field(default=None, max_length=180)
 
 
 class ArchiveInput(BaseModel):
@@ -78,7 +79,7 @@ class BlockRequest(BaseModel):
 class Visual(Selection):
     copies: list[str] | None = Field(default=None, max_length=15)
     layout: Literal["note", "list", "table", "cards", "faq"] | None = None
-    effect: Literal["text", "background", "frame", "content", "move", "image", "block"]
+    effect: Literal["text", "background", "frame", "content", "move", "image", "background-image", "block"]
 
 
 class Anchor(Selection):
@@ -109,6 +110,10 @@ class Clarification(BaseModel):
     mode: Literal["auto", "mock"] = "auto"
     message: str = Field(default="", max_length=4000)
     answers: dict[str, str] = Field(default_factory=dict)
+
+
+class DialogueInput(Clarification):
+    photo: str | None = Field(default=None, max_length=180)
 
 
 class Decision(BaseModel):
@@ -158,6 +163,9 @@ def status(task):
             labels.update(entry.details["labels"])
     labels = distinct_labels(task.questions, labels)
     out["dialogue"] = [e.details for e in task.audit_logs if e.event_type=="dialogue"]
+    out["request_photo"] = request.get("photo")
+    out["photo"] = next((turn["photo"] for turn in reversed(out["dialogue"]) if turn.get("photo")), request.get("photo"))
+    out["photo_effect"] = (card.get("chat_plan") or {}).get("photo_effect")
     out.update(structured=not task.questions or not initial_card(task.project, task.source_message, task.source_message_id)["questions"],
                has_suggestions=any(e.event_type=="questions_suggested" for e in task.audit_logs),
                question_labels=labels, request_mode=request.get("mode","strict"), helper_reply=reply,
@@ -246,7 +254,7 @@ def prepare(t, body, db, *, confirming=False):
                     "Подтвердите выбранные элементы и дополнительные файлы.")
             if not is_catalog_field:
                 card["files"] = list(dict.fromkeys(item.rsplit("/", 1)[0] for item in selection))
-        if body.visual.effect in ("move","image","block") or body.visual.copies or is_catalog_field:
+        if body.visual.effect in ("move","image","background-image","block") or body.visual.copies or is_catalog_field:
             visual_html(card, site)
     if body.operation == "label":
         card.pop("operation")
@@ -470,7 +478,7 @@ def create_app(editor, access, port=8765, *, defense=False):
             db.commit()
         return {"archived": body.archived}
 
-    def _create_draft(db, text: str, project_id: int | None, request_mode: str) -> Task:
+    def _create_draft(db, text: str, project_id: int | None, request_mode: str, photo: str | None = None) -> Task:
         mid = next((
             m["id"] for m in load_case_messages()
             if m["message"].strip().casefold() == text.strip().casefold()
@@ -479,7 +487,13 @@ def create_app(editor, access, port=8765, *, defense=False):
         c = initial_card(project, text, mid)
         reply = ""
         automatic = None
-        if project.slug == "open-city" and not c["title"] and not forbidden(text):
+        if photo:
+            require(photo in images(live(project.slug)), "Фото не найдено в библиотеке этого сайта.")
+            if not forbidden(text):
+                questions = ["Где и что изменить?", "Как проверить результат?"]
+                c.update(title="Фото для сайта", page="", files=[], change="", expected_result="",
+                         acceptance_checks=[], questions=questions, unresolved_critical_questions=questions)
+        if not photo and project.slug == "open-city" and not c["title"] and not forbidden(text):
             automatic = catalog_edit(text, catalog_caption())
             if automatic:
                 missing = [] if c["page"] == "Каталог" else ["На какой странице находится кнопка?"]
@@ -487,7 +501,7 @@ def create_app(editor, access, port=8765, *, defense=False):
                 c.update(questions=missing, unresolved_critical_questions=missing)
                 if missing:
                     c.update(page="", files=[])
-        if request_mode == "free" and not forbidden(text) and not c["title"]:
+        if not photo and request_mode == "free" and not forbidden(text) and not c["title"]:
             result = run_clarifier_agent(source_message=text, current_card=c,
                 requested_mode="mock", available_files=tracked_files(Path(project.repo_path)))
             # Keep specific questions. Never assume that the first HTML file is the intended page.
@@ -505,31 +519,35 @@ def create_app(editor, access, port=8765, *, defense=False):
         )
         task = db.get(Task, out.id)
         event(db, task, "request_mode", "Свободный режим" if request_mode=="free" else "Строгий режим",
-              mode=request_mode, reply=reply)
+              mode=request_mode, reply=reply, **({"photo": photo} if photo else {}))
         if automatic:
             event(db, task, "draft_saved", "Подписи определены по заявке и каталогу.", card=c)
         return task
 
     @app.post("/api/tasks")
     def create(body: Input):
+        require(body.text.strip() or body.photo, "Напишите пожелание или прикрепите фото.")
         with write, SessionLocal() as db:
-            task = _create_draft(db, body.text, body.project_id, body.request_mode)
+            task = _create_draft(db, body.text if body.text.strip() else "Прикреплено фото.", body.project_id,
+                                 "free" if body.photo else body.request_mode, body.photo)
             db.commit()
             return status(task)
 
     @app.post("/api/tasks/{tid}/dialogue")
-    def dialogue(tid:int, body:Clarification):
+    def dialogue(tid:int, body:DialogueInput):
         with SessionLocal() as db:
             task=tasks._get_task_or_404(db,tid)
             state=status(task)
+            photo = body.photo or state["photo"]
             require(state["request_mode"]=="free" and task.status=="draft" and not state["forbidden"]
-                    and (not state["visual"] or state["auto_planned"]) and not state["anchor"] and (task.questions or
+                    and (body.photo or ((not state["visual"] or state["auto_planned"]) and not state["anchor"]))
+                    and (photo or task.questions or
                     (body.message.strip() and state["training"] and state["operation"] in ("label","color"))))
             version=state["journal"][-1]["id"]
             history=state["dialogue"]
             reply=body.message.strip()
             require(not forbidden(reply), "Удаление, команды и публикация недоступны.")
-            require(reply or not history)
+            require(reply or body.photo or not history)
             if reply and not re.search(r"[a-zA-Zа-яА-ЯёЁ0-9#]", reply):
                 require(False, "Напишите осмысленный ответ (текст, название элемента или цвет), а не знак препинания.")
             if state["after"] and reply.casefold().strip(" .!") in ("да","ок","окей","подтверждаю","согласен","сделай","запускай"):
@@ -549,7 +567,7 @@ def create_app(editor, access, port=8765, *, defense=False):
                        and not any("заметность" in q for q in task.questions))
         facts, suggestion, mode={}, "", "rules"
         tool = chat_tool(turns)
-        if editor.mode!="test":
+        if not photo and editor.mode!="test":
             try:
                 facts,suggestion,tool=extract(editor.generate,[turns[0],*turns[1:][-10:]])
                 mode=editor.mode
@@ -559,7 +577,13 @@ def create_app(editor, access, port=8765, *, defense=False):
         if prior:
             tool = prior["tool"]
         planned = None
-        if generic and tool!="ask" and not (state["training"] and tool in ("style","content")
+        if photo:
+            files = live(slug)
+            require(photo in images(files), "Фото не найдено в библиотеке этого сайта.")
+            location = " ".join(filter(None, (prior.get("photo_location") or prior.get("location") or turns[0], reply)))
+            planned = plan_photo(files, photo, location)
+            tool = "image"
+        elif generic and tool!="ask" and not (state["training"] and tool in ("style","content")
                 and any("кноп" in m.casefold() or "далее" in m.casefold() for m in turns)
                 and not any(re.search(r"перв\w*|основ\w*|python|вёрстк|скетчинг|нейросет|фото|робот", m, re.I) for m in turns)):
             files = live(slug)
@@ -582,18 +606,21 @@ def create_app(editor, access, port=8765, *, defense=False):
                 question=planned.pop("question","")
                 if proposal:
                     card.update(proposal)
-                    answers={q:{"page":card["page"],"element":card["before"],
-                                "place":card["page"]+" · "+card["before"],
-                                "goal":card["expected_result"]}[topic(q)] for q in t.questions}
-                    pending=[]
-                    response="Проверьте выбранное место и результат. Если нужно, напишите новое значение."
+                    if photo and (state["structured"] or state["scope_change"]):
+                        card["scope_change"] = True
+                    standard = {"page":card["page"], "element":card["before"],
+                                "place":card["page"]+" · "+card["before"], "goal":card["expected_result"]}
+                    answers={q:standard[topic(q)] for q in t.questions if topic(q) in standard}
+                    pending=[q for q in t.questions if q not in answers]
+                    response=("Проверьте место для фото. Его можно изменить в редакторе."
+                              if photo else "Проверьте выбранное место и результат. Если нужно, напишите новое значение.")
                 else:
                     answers={}
                     pending=list(t.questions)
                     response=question
                     prev_resp = history[-1]["response"] if history else ""
                     user_asked_meta = bool(reply and "?" in reply)
-                    if (response == prev_resp or user_asked_meta) and editor.mode != "test":
+                    if not photo and (response == prev_resp or user_asked_meta) and editor.mode != "test":
                         try:
                             sample_labels = [
                                 item["label"]
@@ -626,7 +653,7 @@ def create_app(editor, access, port=8765, *, defense=False):
                                     "Напишите, например, «фон всей страницы», точную надпись кнопки/заголовка, "
                                     "или выберите элемент кликом в редакторе."
                                 )
-                    elif response == prev_resp:
+                    elif not photo and response == prev_resp:
                         response = (
                             "Не удалось автоматически сопоставить элемент. "
                             "Напишите, например, «фон всей страницы», точную надпись кнопки/заголовка, "
@@ -634,11 +661,12 @@ def create_app(editor, access, port=8765, *, defense=False):
                         )
                 card.update(chat_plan=planned,answers=answers,questions=t.questions,
                             unresolved_critical_questions=pending,question_labels=state["question_labels"])
-                if proposal:
+                if proposal and not pending:
                     check_card(card,files)
                 for name in ("title","page","change","expected_result","files","acceptance_checks","unresolved_critical_questions"):
                     setattr(t,name,card[name])
-                event(db,t,"dialogue","Выбор инструмента по диалогу.",message=reply,key="",response=response,mode=mode,tool=tool)
+                event(db,t,"dialogue","Выбор инструмента по диалогу.",message=reply,key="",response=response,mode=mode,tool=tool,
+                      **({"photo": body.photo} if body.photo else {}))
                 event(db,t,"draft_saved","Подготовка карточки по диалогу.",card=card)
                 db.commit()
                 return status(t)

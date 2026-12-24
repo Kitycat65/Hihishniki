@@ -1,0 +1,28 @@
+.chat-photo-draft { display: flex; align-items: center; gap: 10px; margin-block: 4px }
+.chat-photo-draft small { color: var(--theme-text-muted, #b9a997); font-size: 12px }
+.chat-photo-error { color: var(--theme-danger, #ffb9ab); font-size: 12px }
+.chat-photo-thumbnail { position: relative; flex: none }
+.chat-photo-thumbnail img {
+  display: block;
+  width: 76px;
+  height: 64px;
+  object-fit: cover;
+  border: 1px solid var(--theme-border, #493726);
+  border-radius: 8px;
+}
+.chat-photo-thumbnail button {
+  position: absolute;
+  inset: 3px 3px auto auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--theme-surface, #1b1712);
+  color: var(--theme-text, #fff1df);
+}
+.chat-photo { display: block; width: fit-content; max-width: 100%; margin-top: 8px }
+.chat-photo img { display: block; max-width: min(230px, 100%); max-height: 170px; border-radius: 7px }
+.free-chat .chat-input.photo-composer { flex-direction: column; align-items: stretch }
+.photo-composer-row { display: flex; align-items: center; gap: 8px; width: 100% }
+.photo-composer-row > textarea { flex: 1 }

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from './api'
 import { CardSummary } from './Journal'
+import { ChatPhoto } from './ChatPhoto'
 
 const QUICK_TOOLS: readonly [PickerMode, string, typeof Palette][] = [
   ['style', 'Оформление', Palette],
@@ -26,6 +27,7 @@ const EFFECT_TITLES: Record<string, string> = {
   move: 'Перемещение',
   content: 'Текст',
   image: 'Картинка',
+  'background-image': 'Фото на фон',
   block: 'Новый блок',
   label: 'Подписи кнопок',
   color: 'Цвет кнопок',
@@ -37,7 +39,7 @@ const EFFECT_TITLES: Record<string, string> = {
 function activeModeOf(form: Edit): PickerMode | undefined {
   if (form.visual) {
     const e = form.visual.effect
-    if (e === 'move' || e === 'content' || e === 'image' || e === 'block') return e
+    if (e === 'move' || e === 'content' || e === 'image' || e === 'background-image' || e === 'block') return e
     return 'style'
   }
   if (!form.after.trim()) return undefined
@@ -164,7 +166,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
       submit('save',{...next,answers})
     }
     return <>
-      <FreeChat task={t} test={home.mode==='test'} busy={busy} ready={canConfirm}
+      <FreeChat task={t} prefix={home.preview} test={home.mode==='test'} busy={busy} ready={canConfirm}
         scope={scope} pick={()=>setPicking(true)} open={toggleCard}
         confirm={preview=>submit(preview?'confirm-preview':'confirm',{...card,approved_targets:targets})} submit={submit}
         answer={message=>submit('save',{...card,answers:{...form.answers,[missing[0]]:message}})}/>
@@ -190,7 +192,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     : hasConcreteEdit ? (EFFECT_TITLES[form.operation] || 'Правка')
     : marked ? 'Не выбрано действие' : ''
   const isHexColor=/^#[0-9a-f]{6}$/i.test(form.after.trim())
-  const isImageEdit=form.visual?.effect==='image' && Boolean(form.after.trim())
+  const isImageEdit=(form.visual?.effect==='image' || form.visual?.effect==='background-image') && Boolean(form.after.trim())
   const isPixelMove=form.visual?.effect==='move'
   const effectiveAnswers=hasConcreteEdit ? autoFillAnswers(form) : form.answers
   const unresolvedQuestions=t.questions.filter(q=>!effectiveAnswers[q]?.trim())
@@ -228,6 +230,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
         <div className="user-message">
           <div className="message-author">Заказчик · {t.source_message_id || 'Заявка №'+t.id} · {time(t.created_at)}</div>
           <p>{t.source_message}</p>
+          <ChatPhoto base={previewPrefix} path={t.request_photo}/>
         </div>
         <div className="assistant-message">
           <div className="message-author"><Bot size={16}/>ХИХИШНИКИ · Задача №{t.id}</div>

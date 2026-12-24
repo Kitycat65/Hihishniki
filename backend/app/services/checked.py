@@ -6,7 +6,7 @@ import ssl
 import time
 
 from agent.cards import Blocked, corrected_description, expected_html, validate, forbidden
-from agent.editors import BLOCK_LINES, Ollama, EditorHTTPError, IncompleteReply, instruction
+from agent.editors import BLOCK_LINES, LITERAL_VISUAL_EFFECTS, Ollama, EditorHTTPError, IncompleteReply, instruction
 from app.services.visual import visual_html, preset, verify_anchor
 from app.services.agent_bridge import sandbox, stage_changes
 from app.services.git_sandbox import SandboxError, site_contents, snapshot_hash
@@ -76,7 +76,7 @@ def materialize(card, files, answer, snapshot=None):
         raise invalid
     if card.get("operation") == "visual":
         expected = dict(target=card["visual"]["target"], effect=card["visual"]["effect"], color=card["after"])
-        if card["visual"]["effect"] in ("content", "move", "image", "block"):
+        if card["visual"]["effect"] in LITERAL_VISUAL_EFFECTS:
             expected["value"] = expected.pop("color")
         if answer != expected:
             raise invalid

@@ -409,17 +409,18 @@ def visual_html(card, files):
         if source[index:].lstrip().startswith(html):
             raise Blocked("Такой блок уже стоит под выбранным элементом.")
         return {name: source[:index] + html + source[index:]}
-    if effect == "image":
+    if effect in ("image", "background-image"):
         path = card["after"]
         if card["files"] != [name] or path not in images(files):
             raise Blocked("Выберите изображение этого сайта.")
+        image_url = quote(posixpath.relpath(path, posixpath.dirname(name) or "."))
+    if effect == "image":
         parser = Elements(files[name])
         parser.feed(files[name])
         index = next((x.get("insert") for x in parser.items if x["selector"]==target["selector"]), None)
         if not index:
             raise Blocked("Выберите обычный заголовок или абзац.")
-        url = quote(posixpath.relpath(path, posixpath.dirname(name) or "."))
-        html = f'<img src="{url}" alt="" style="display:block;max-width:100%;height:auto">'
+        html = f'<img src="{image_url}" alt="" style="display:block;max-width:100%;height:auto">'
         return {name:files[name][:index]+html+files[name][index:]}
     if effect == "move":
         if card["files"] != [name]:
@@ -427,15 +428,20 @@ def visual_html(card, files):
         return {name: move_html(files[name], targets(files, name), target, card["after"])}
     if effect == "content":
         return replace_literals(card, files, target)
-    prop, value = {"background": ("background-color", color), "text": ("color", color),
-                   "frame": ("box-shadow", f"0 0 0 3px {color}")}[effect]
+    if effect == "background-image":
+        declarations = (f'background-image: url("{image_url}") !important; background-size: cover !important; '
+                        'background-position: center !important; background-repeat: no-repeat !important;')
+    else:
+        prop, value = {"background": ("background-color", color), "text": ("color", color),
+                       "frame": ("box-shadow", f"0 0 0 3px {color}")}[effect]
+        declarations = f"{prop}: {value} !important;"
     source = files[name]
     if "</head>" not in source:
         source = re.sub(r"^(\s*(?:<!doctype[^>]*>\s*)?(?:<html[^>]*>\s*)?)", r"\1<head></head>",source,count=1,flags=re.I)
     if source.count("</head>") != 1 or card["files"] != [name]:
         raise Blocked("Проверьте структуру страницы и область правки.")
     # Equal specificity lets a later group change supersede an earlier single choice.
-    rule = f':where({target["selector"]}) {{ {prop}: {value} !important; }}'
+    rule = f':where({target["selector"]}) {{ {declarations} }}'
     line = f'  <style data-visual>{rule}</style>\n'
     if line + "</head>" in source:
         raise Blocked("Этот стиль уже применён.")
