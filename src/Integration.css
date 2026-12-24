@@ -692,3 +692,97 @@ blockquote { border-left:2px solid #ffa239; color:#ffe2bf; background:#2d2216; m
 .report-text { margin-top:14px; white-space:pre-wrap; max-height:42vh; overflow:auto }
 .measure-frame { position:absolute; width:0; height:0; overflow:hidden; visibility:hidden; pointer-events:none }
 .measure-frame iframe { width:375px; height:812px; max-width:none; border:none }
+
+/* Мобильная версия главного экрана */
+@media (max-width: 480px) {
+
+  /* Расположение всего блока */
+  .chat-panel.welcome {
+    justify-content: flex-start;
+    align-items: center;
+    padding: clamp(16px, 7dvh, 72px) 5% 24px;
+    gap: 12px;
+  }
+
+  /* Логотип */
+  .welcome .welcome-logo {
+    position: relative;
+    flex: none;
+    width: min(100%, 300px);
+    aspect-ratio: 300 / 96;
+    overflow: hidden;
+  }
+
+  .welcome .welcome-logo img {
+    position: absolute;
+    top: 0;
+    height: auto;
+    transform: translateY(-26%);
+  }
+
+  /* Блок с заголовком и полем ввода */
+  .welcome .compose {
+    flex: none;
+    margin: 0;
+  }
+
+  /* Заголовок */
+  .welcome .compose h2 {
+    font-size: clamp(18px, 5vw, 22px);
+    margin: 0 0 14px;
+  }
+
+  /* Переключатель режимов и подсказка */
+  .welcome .request-mode-container {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  /* Поле ввода */
+  .welcome .chat-input {
+    padding: 14px 12px;
+    gap: 12px;
+  }
+
+  .welcome .chat-textarea {
+    min-height: 94px;
+  }
+
+  /* Нижняя панель кнопок */
+  .welcome .chat-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 34px 36px;
+    align-items: end;
+    gap: 6px;
+  }
+
+  /* Примеры T1–T8 */
+  .welcome .examples {
+    max-width: none;
+    gap: 3px;
+  }
+
+  .welcome .examples .tool-button {
+    width: 24px;
+    height: 34px;
+    padding: 0;
+  }
+
+  /* Микрофон */
+  .welcome .chat-toolbar > .tool-button {
+    height: 36px;
+    padding: 0;
+  }
+}
+
+/* Для совсем узких телефонов */
+@media (max-width: 359px) {
+  .welcome .examples {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .welcome .examples .tool-button {
+    width: 100%;
+  }
+}
