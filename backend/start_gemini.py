@@ -1,0 +1,162 @@
+"""Run the Open City cabinet backed by Gemini's OpenAI-compatible API.
+
+Reads GEMINI_API_KEY or LLM_API_KEY from environment or local backend/.env
+(never stored in Git). Supports --defense and --open-browser.
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import sys
+import threading
+import time
+import webbrowser
+
+import httpx
+import uvicorn
+
+ROOT = Path(__file__).resolve().parents[1]
+BACKEND = Path(__file__).resolve().parent
+HOST = "127.0.0.1"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
+
+def load_env_config() -> tuple[str, str]:
+    api_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("LLM_API_KEY") or "").strip()
+    model = (os.environ.get("GEMINI_MODEL") or os.environ.get("LLM_MODEL") or "").strip()
+    env_file = BACKEND / ".env"
+    if env_file.is_file():
+        for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key, val = key.strip(), val.strip().strip('"').strip("'")
+            if not api_key and key in ("GEMINI_API_KEY", "LLM_API_KEY") and val:
+                api_key = val
+            elif not model and key in ("GEMINI_MODEL", "LLM_MODEL") and val:
+                model = val
+    if not api_key and sys.stdin.isatty():
+        api_key = getpass.getpass("Gemini API key (ввод скрыт, можно сохранить в backend/.env как LLM_API_KEY=...) > ").strip()
+    if not api_key:
+        raise SystemExit(
+            "Не найден ключ Gemini API.\n"
+            "Добавьте строку LLM_API_KEY=<ваш_ключ> в файл backend/.env (он в .gitignore) и повторите запуск."
+        )
+    return api_key, model or DEFAULT_MODEL
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Запуск кабинета с Gemini API (из backend/.env).")
+    parser.add_argument("--defense", action="store_true", help="Отдельный чистый профиль только с учебным сайтом.")
+    parser.add_argument("--open-browser", action="store_true", help="Открыть личную ссылку в браузере.")
+    args = parser.parse_args()
+
+    if not (ROOT / "dist/index.html").is_file():
+        raise SystemExit("Сначала соберите фронтенд командой npm run build.")
+
+    api_key, model_name = load_env_config()
+    port = 8796 if args.defense else 8786
+    storage = Path.home() / ".open-city-mvp" / ("defense-gemini" if args.defense else "unified-gemini")
+    storage.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    os.environ.update(
+        STORAGE_DIR=str(storage),
+        CASE_ZIP_PATH=str(storage / "unused.zip"),
+        PYTHON_DOTENV_DISABLED="1",
+    )
+
+    if str(BACKEND) not in sys.path:
+        sys.path.insert(0, str(BACKEND))
+
+    from agent.editors import EditorHTTPError, Ollama, parse_proposal, unique_keys
+    from agent.examples import demo_messages
+    from app.config import CASE_DATA_DIR
+    from app.moderator import create_app
+
+    class GeminiEditor(Ollama):
+        mode = "qwen-api"
+        model = model_name
+        attempt_limit = 3
+
+        def __init__(self, key: str):
+            self._key = key
+
+        def generate(self, system, data, keys):
+            payload = {
+                "model": self.model,
+                "temperature": 0,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
+                ],
+            }
+            headers = {
+                "Authorization": f"Bearer {self._key}",
+                "Content-Type": "application/json",
+            }
+            last_status = 500
+            for attempt in range(3):
+                with httpx.Client(timeout=90.0) as client:
+                    resp = client.post(GEMINI_URL, headers=headers, json=payload)
+                last_status = resp.status_code
+                if last_status in (429, 500, 502, 503, 504) and attempt < 2:
+                    time.sleep(1.2 * (attempt + 1))
+                    continue
+                if last_status != 200:
+                    raise EditorHTTPError(last_status)
+                body = json.loads(resp.text, object_pairs_hook=unique_keys)
+                choice = body["choices"][0]
+                if choice.get("finish_reason") not in (None, "stop"):
+                    raise ValueError("Генерация Gemini не завершена.")
+                result = parse_proposal(choice["message"]["content"])
+                if (not isinstance(result, dict) or set(result) != set(keys)
+                        or not all(isinstance(s, str) for s in result.values())):
+                    raise ValueError("Проверьте поля ответа Gemini.")
+                return result
+            raise EditorHTTPError(last_status)
+
+    examples = CASE_DATA_DIR / "messages.json"
+    if not examples.is_file():
+        examples.write_text(json.dumps(demo_messages(), ensure_ascii=False), encoding="utf-8")
+
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((HOST, port))
+        except OSError:
+            raise SystemExit(f"Порт {port} занят. Остановите предыдущий запуск через Ctrl+C.")
+
+        access = secrets.token_urlsafe(32)
+        app = create_app(GeminiEditor(api_key), access, port, defense=args.defense)
+        url = f"http://{HOST}:{port}/#{access}"
+        print(f"Редактор — Gemini API ({model_name})", flush=True)
+        print("Личная ссылка на кабинет. Не пересылайте её и не показывайте на записи.", flush=True)
+        print(url, flush=True)
+        print("Для остановки нажмите Control + C в этом окне.", flush=True)
+
+        server = uvicorn.Server(
+            uvicorn.Config(app, host=HOST, port=port, proxy_headers=False, access_log=False, log_level="warning")
+        )
+        if args.open_browser:
+            def open_when_ready():
+                for _ in range(80):
+                    if server.started:
+                        webbrowser.open(url)
+                        return
+                    time.sleep(0.1)
+            threading.Thread(target=open_when_ready, daemon=True).start()
+        server.run(sockets=[sock])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

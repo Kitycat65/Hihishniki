@@ -99,8 +99,8 @@ def main() -> None:
         "mode",
         nargs="?",
         default="test",
-        choices=("test", "local", "tusur", "defense"),
-        help="Режим запуска: test (по умолчанию), local (Ollama), tusur (Qwen ТУСУР), defense (защита).",
+        choices=("test", "local", "tusur", "defense", "gemini"),
+        help="Режим запуска: test (по умолчанию), local (Ollama), tusur (Qwen ТУСУР), defense (защита), gemini (Gemini API из backend/.env).",
     )
     parser.add_argument("--defense", action="store_true", help="Отдельный чистый профиль только с учебным сайтом.")
     parser.add_argument("--rebuild", action="store_true", help="Принудительно пересобрать фронтенд перед запуском.")
@@ -118,12 +118,13 @@ def main() -> None:
         print("  [2] Локальный Qwen через Ollama (порт 8784)")
         print("  [3] Qwen ТУСУРа (порт 8785)")
         print("  [4] Режим защиты — чистый учебный сайт (порт 8797)")
+        print("  [5] Gemini API из backend/.env (порт 8786)")
         print("=====================================================")
         try:
-            choice = input("Выберите режим [1-4, Enter = 1]: ").strip() or "1"
+            choice = input("Выберите режим [1-5, Enter = 1]: ").strip() or "1"
         except EOFError:
             choice = "1"
-        mode = {"1": "test", "2": "local", "3": "tusur", "4": "defense"}.get(choice, "test")
+        mode = {"1": "test", "2": "local", "3": "tusur", "4": "defense", "5": "gemini"}.get(choice, "test")
 
     defense = args.defense or mode == "defense"
     mvp_mode = "test" if mode == "defense" else mode
@@ -136,9 +137,9 @@ def main() -> None:
         return
 
     port_table = (
-        {"local": 8794, "tusur": 8795, "test": 8797}
+        {"local": 8794, "tusur": 8795, "gemini": 8796, "test": 8797}
         if defense
-        else {"local": 8784, "tusur": 8785, "test": 8787}
+        else {"local": 8784, "tusur": 8785, "gemini": 8786, "test": 8787}
     )
     port = port_table[mvp_mode]
     if port_in_use(port):
@@ -147,7 +148,10 @@ def main() -> None:
             f"Закройте предыдущее окно сервера (Ctrl+C) и запустите снова."
         )
 
-    cmd = [str(py), "-B", str(BACKEND / "start_mvp.py"), mvp_mode, "--picker"]
+    if mvp_mode == "gemini":
+        cmd = [str(py), "-B", str(BACKEND / "start_gemini.py")]
+    else:
+        cmd = [str(py), "-B", str(BACKEND / "start_mvp.py"), mvp_mode, "--picker"]
     if defense:
         cmd.append("--defense")
     if mvp_mode == "local" and ollama_running():
