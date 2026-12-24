@@ -1,10 +1,10 @@
 .review-checks .page-check {
-  border-top: 1px solid #493726;
+  border-top: 1px solid var(--theme-border, #493726);
   margin-top: 14px;
   padding-top: 12px;
 }
-.review-checks .page-check h4 { color: #ffba69; font-size: 14px; margin: 0 }
+.review-checks .page-check h4 { color: var(--theme-accent, #ffba69); font-size: 14px; margin: 0 }
 .review-checks .page-check p { margin: 6px 0 10px }
 .review-checks .page-check small { display: block; font-size: 13px }
-.review-checks .page-check .mismatch { color: #ffb9ab }
-.review-checks .page-check .unavailable { color: #ffd196 }
+.review-checks .page-check .mismatch { color: var(--theme-danger, #ffb9ab) }
+.review-checks .page-check .unavailable { color: var(--theme-accent, #ffd196) }

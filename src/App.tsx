@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useLayoutEffect } from 'react'
 import { loadHome, uploadSite, ZipEncodingRequired, type ZipEncoding } from './api'
 import { motion } from 'framer-motion'
 import ProjectPanel from './ProjectPanel'
 import { ChartColumn } from 'lucide-react'
 import SiteFolders from './SiteFolders'
-import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch } from 'lucide-react'
+import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun } from 'lucide-react'
 import { useDictation } from './useDictation'
 import logo from './assets/logo_01.png'
 import { api, names, previewUrl, type Home, type Task, type Review, type Undo } from './api'
@@ -120,6 +120,23 @@ function Landing({home,busy,create}:{
 }
 
 export default function App() {
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem('cabinet-theme') === 'light' ? 'light' : 'dark'
+    } catch {
+      return 'dark'
+    }
+  })
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try {
+      localStorage.setItem('cabinet-theme', theme)
+    } catch {
+      // The switch still works for this page when browser storage is unavailable.
+    }
+  }, [theme])
+
   const [home,setHome]=useState<Home>()
   const [task,setTask]=useState<Task>()
   const [busy,setBusy]=useState('')
@@ -326,11 +343,18 @@ export default function App() {
           </span>
         </div>
 
-        {task && <div className="header-right">
-          <button className="header-button" disabled={locked || !last} onClick={review}><Eye/><span className="wide-action">Открыть последнюю правку</span><span className="compact-action">Правка</span></button>
-          <button className={'header-button '+(journalTab==='task'?'selected':'')} disabled={locked} onClick={()=>journalTab==='task'?setJournalTab(null):journal('task')}><Clock/>Журнал задачи</button>
-          <button className="header-button" disabled={locked || (!restoring && task?.status!=='accepted')} onClick={undo}><Undo2/>{restoring?'Отменить откат':'Откатить'}</button>
-        </div>}
+        <div className="header-right">
+          {task && <>
+            <button className="header-button" disabled={locked || !last} onClick={review}><Eye/><span className="wide-action">Открыть последнюю правку</span><span className="compact-action">Правка</span></button>
+            <button className={'header-button '+(journalTab==='task'?'selected':'')} disabled={locked} onClick={()=>journalTab==='task'?setJournalTab(null):journal('task')}><Clock/>Журнал задачи</button>
+            <button className="header-button" disabled={locked || (!restoring && task?.status!=='accepted')} onClick={undo}><Undo2/>{restoring?'Отменить откат':'Откатить'}</button>
+          </>}
+          <button type="button" className="header-button theme-toggle"
+            onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')}>
+            {theme === 'light' ? <Moon aria-hidden="true"/> : <Sun aria-hidden="true"/>}
+            {theme === 'light' ? 'Тёмная тема' : 'Светлая тема'}
+          </button>
+        </div>
       </header>
       <nav className="project-bar" aria-label="Сайты">
         {home && home.sites.length > 0 && (

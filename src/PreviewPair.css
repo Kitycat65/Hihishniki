@@ -1,10 +1,10 @@
 .pair-tools,.pair-tools div,.pair-tools button {display:flex;align-items:center;gap:6px}
-.pair-tools {padding:6px 12px 0;flex-wrap:wrap;font-size:13px;color:#dacdbd}
-.pair-tools button,.pair-tools select {border:1px solid #49372b;border-radius:8px;color:inherit;background:#211b16;padding:7px 10px;font:inherit}
-.pair-tools button[aria-pressed=true] {border-color:#85562d;color:#ffc581;background:#362515}
-.pair-tools button:not(:disabled):hover {border-color:#ffaf65}
+.pair-tools {padding:6px 12px 0;flex-wrap:wrap;font-size:13px;color:var(--theme-text, #dacdbd)}
+.pair-tools button,.pair-tools select {border:1px solid var(--theme-border, #49372b);border-radius:8px;color:inherit;background:var(--theme-surface, #211b16);padding:7px 10px;font:inherit}
+.pair-tools button[aria-pressed=true] {border-color:var(--theme-border-strong, #85562d);color:var(--theme-accent, #ffc581);background:var(--theme-accent-soft, #362515)}
+.pair-tools button:not(:disabled):hover {border-color:var(--theme-accent, #ffaf65)}
 .pair-tools div {margin-left:auto;gap:2px}
-.pair-viewport {position:relative;min-height:0;flex:1;overflow:hidden;background:#27201c}
+.pair-viewport {position:relative;min-height:0;flex:1;overflow:hidden;background:var(--theme-surface, #27201c)}
 .pair-viewport iframe {position:absolute;left:50%;top:0;transform-origin:top center;transform:translateX(-50%);height:100%;max-width:none}
 @media (max-width:680px){
   .pair-tools {font-size:11px;gap:4px;padding:4px 8px}

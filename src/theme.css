@@ -1,0 +1,58 @@
+:root[data-theme='light'] {
+  color-scheme: light;
+  --theme-page: #f5fafa;
+  --theme-surface: #fff;
+  --theme-surface-soft: #edf5f5;
+  --theme-surface-hover: #e4efef;
+  --theme-text: #14283a;
+  --theme-text-muted: #455e6a;
+  --theme-border: #cadbde;
+  --theme-border-strong: #94b5b8;
+  --theme-accent: #07695f;
+  --theme-accent-fill: #08786d;
+  --theme-accent-hover: #075e56;
+  --theme-accent-soft: #daf5ed;
+  --theme-accent-border: #80beb6;
+  --theme-on-accent: #fff;
+  --theme-success: #16603c;
+  --theme-success-soft: #e4f5ea;
+  --theme-success-border: #a4d5b6;
+  --theme-danger: #9c302f;
+  --theme-danger-soft: #fcebea;
+  --theme-danger-border: #e5afac;
+  --theme-info: #145e83;
+  --theme-warning: #85520a;
+  --theme-warning-soft: #fff4dc;
+  --theme-shadow: #14283a22;
+  --theme-accent-shadow: #08786d30;
+  --theme-backdrop: #14283a70;
+  --theme-grid-line: #08786d26;
+  /* Match the spacing of the 48px grid in the dark theme's 1536 × 690 background. */
+  --theme-grid-step: max(3.125vw, 6.957dvh);
+}
+
+:root[data-theme='light'] body {
+  color: var(--theme-text);
+  background:
+    repeating-linear-gradient(90deg, var(--theme-grid-line) 0 1px, transparent 1px var(--theme-grid-step)),
+    repeating-linear-gradient(180deg, var(--theme-grid-line) 0 1px, transparent 1px var(--theme-grid-step)),
+    radial-gradient(ellipse at 86% 88%, #dff9f0, transparent 53%),
+    radial-gradient(ellipse at 35% 12%, #e8f6fc, transparent 54%),
+    var(--theme-page);
+}
+
+:root[data-theme='light'] .task-panel {
+  background-color: color-mix(in srgb, var(--theme-page) 62%, transparent);
+}
+
+:root[data-theme='light'] .welcome-logo img {
+  filter: invert(1) hue-rotate(-38deg) saturate(.85);
+}
+
+:root[data-theme='light'] dialog.result-modal::backdrop {
+  background: #14283a70;
+}
+
+.app-header .theme-toggle {
+  white-space: nowrap;
+}

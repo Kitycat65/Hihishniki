@@ -4,9 +4,9 @@
   padding: clamp(10px, 2vw, 16px);
   display: grid;
   gap: 8px;
-  border: 1px solid #624328;
+  border: 1px solid var(--theme-border-strong, #624328);
   border-radius: 12px;
-  background: #211a13;
+  background: var(--theme-surface, #211a13);
   overflow-wrap: anywhere;
 }
 
@@ -18,13 +18,13 @@
 
 .attempt-comparison h3,
 .attempt-comparison summary {
-  color: #ffba68;
+  color: var(--theme-accent, #ffba68);
   font-size: .9rem;
   font-weight: 650;
 }
 
 .attempt-comparison .attempt-change-meta {
-  color: #cabbab;
+  color: var(--theme-text-muted, #cabbab);
   font-size: .78rem;
 }
 
@@ -36,8 +36,8 @@
 .attempt-comparison .attempt-change-status[data-status="same"],
 .attempt-comparison .attempt-change-status[data-status="incomplete"] {
   padding: 8px 10px;
-  background: #342619;
-  border-inline-start: 3px solid #ff9d24;
+  background: var(--theme-surface-hover, #342619);
+  border-inline-start: 3px solid var(--theme-accent, #ff9d24);
   border-radius: 6px;
 }
 
@@ -45,8 +45,8 @@
   max-block-size: 7rem;
   overflow: auto;
   padding: 6px 10px;
-  border-inline-start: 2px solid #674632;
-  color: #f0dfcd;
+  border-inline-start: 2px solid var(--theme-border-strong, #674632);
+  color: var(--theme-text, #f0dfcd);
   white-space: pre-wrap;
 }
 
@@ -60,8 +60,8 @@
 
 .attempt-comparison select {
   color: inherit;
-  background: #2e231a;
-  border: 1px solid #74543b;
+  background: var(--theme-surface-hover, #2e231a);
+  border: 1px solid var(--theme-border-strong, #74543b);
   border-radius: 7px;
   padding: 5px 8px;
   max-width: 100%;
@@ -74,7 +74,7 @@
 }
 
 .attempt-comparison :is(summary, select, button, blockquote):focus-visible {
-  outline: 2px solid #ffba68;
+  outline: 2px solid var(--theme-accent, #ffba68);
   outline-offset: 2px;
 }
 
@@ -93,7 +93,7 @@
 .attempt-comparison .attempt-change-lines {
   max-block-size: 22rem;
   overflow: auto;
-  border: 1px solid #523d2d;
+  border: 1px solid var(--theme-border-strong, #523d2d);
   border-radius: 8px;
 }
 
@@ -102,18 +102,18 @@
   grid-template-columns: repeat(2, 4ch) 2ch minmax(0, 1fr);
   gap: .3ch;
   padding: 2px 6px;
-  background: #1b1612;
+  background: var(--theme-surface, #1b1612);
   font: .78rem/1.5 ui-monospace, monospace;
 }
 
-.attempt-comparison .attempt-change-lines > div.added { background: #193024 }
-.attempt-comparison .attempt-change-lines > div.removed { background: #3a211d }
+.attempt-comparison .attempt-change-lines > div.added { background: var(--theme-success-soft, #193024) }
+.attempt-comparison .attempt-change-lines > div.removed { background: var(--theme-danger-soft, #3a211d) }
 
-.attempt-comparison .attempt-change-lines :is(span, small) { color: #d3bda5 }
+.attempt-comparison .attempt-change-lines :is(span, small) { color: var(--theme-text-muted, #d3bda5) }
 .attempt-comparison .attempt-change-lines code { white-space: break-spaces }
 .attempt-comparison .attempt-change-lines small {
   margin-inline-start: .5ch;
   padding-inline: .5ch;
-  border: 1px solid #6c5845;
+  border: 1px solid var(--theme-border-strong, #6c5845);
   border-radius: 3px;
 }

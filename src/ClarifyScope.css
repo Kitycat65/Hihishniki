@@ -13,8 +13,8 @@
   flex-wrap: wrap;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid rgba(255, 157, 36, 0.28);
-  background: rgba(255, 157, 36, 0.08);
+  border: 1px solid var(--theme-accent, rgba(255, 157, 36, 0.28));
+  background: var(--theme-accent-soft, rgba(255, 157, 36, 0.08));
   font-size: 0.88rem;
 }
 
@@ -22,7 +22,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #f3ede4;
+  color: var(--theme-text, #f3ede4);
   min-width: 0;
 }
 
@@ -32,8 +32,8 @@
   gap: 12px;
   padding: 14px;
   border-radius: 14px;
-  border: 1px solid rgba(255, 157, 36, 0.35);
-  background: rgba(25, 22, 19, 0.92);
+  border: 1px solid var(--theme-accent, rgba(255, 157, 36, 0.35));
+  background: var(--theme-surface, rgba(25, 22, 19, 0.92));
 }
 
 .clarify-scope-head {
@@ -41,7 +41,7 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  color: #ffb65c;
+  color: var(--theme-accent, #ffb65c);
   font-size: 0.95rem;
 }
 
@@ -49,16 +49,16 @@
   margin-left: auto;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(255, 157, 36, 0.16);
-  border: 1px solid rgba(255, 157, 36, 0.4);
-  color: #ffc87d;
+  background: var(--theme-accent-soft, rgba(255, 157, 36, 0.16));
+  border: 1px solid var(--theme-accent, rgba(255, 157, 36, 0.4));
+  color: var(--theme-accent, #ffc87d);
   font-size: 0.76rem;
   font-weight: 600;
 }
 
 .clarify-scope-reason {
   margin: 0;
-  color: #f5efe7;
+  color: var(--theme-text, #f5efe7);
   line-height: 1.45;
   font-size: 0.9rem;
 }
@@ -66,8 +66,8 @@
 .clarify-scope-question {
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--theme-surface-soft, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--theme-border, rgba(255, 255, 255, 0.08));
 }
 
 .clarify-scope-question > span {
@@ -75,13 +75,13 @@
   font-size: 0.76rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #ffad47;
+  color: var(--theme-accent, #ffad47);
   margin-bottom: 4px;
 }
 
 .clarify-scope-question > p {
   margin: 0;
-  color: #fff8ee;
+  color: var(--theme-text, #fff8ee);
   font-size: 0.92rem;
   line-height: 1.4;
 }
@@ -94,12 +94,12 @@
 
 .clarify-scope-form label {
   font-size: 0.85rem;
-  color: #e8dfd4;
+  color: var(--theme-text, #e8dfd4);
   font-weight: 500;
 }
 
 .clarify-scope-time {
-  color: #a99d90;
+  color: var(--theme-text-muted, #a99d90);
   font-weight: 400;
 }
 
@@ -107,9 +107,9 @@
   width: 100%;
   box-sizing: border-box;
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(12, 11, 10, 0.85);
-  color: #fff8ee;
+  border: 1px solid var(--theme-border, rgba(255, 255, 255, 0.14));
+  background: var(--theme-page, rgba(12, 11, 10, 0.85));
+  color: var(--theme-text, #fff8ee);
   padding: 10px 12px;
   font: inherit;
   resize: vertical;
@@ -119,12 +119,12 @@
 .clarify-scope-form textarea:focus-visible,
 .clarify-scope-primary:focus-visible,
 .clarify-scope-link:focus-visible {
-  outline: 2px solid #ff9d24;
+  outline: 2px solid var(--theme-accent, #ff9d24);
   outline-offset: 2px;
 }
 
 .clarify-scope-error {
-  color: #ffb4a2;
+  color: var(--theme-danger, #ffb4a2);
   font-size: 0.84rem;
 }
 
@@ -136,7 +136,7 @@
 }
 
 .clarify-scope-actions small {
-  color: #a99d90;
+  color: var(--theme-text-muted, #a99d90);
   font-size: 0.8rem;
   line-height: 1.35;
 }
@@ -147,9 +147,9 @@
   gap: 7px;
   padding: 9px 14px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 157, 36, 0.55);
-  background: linear-gradient(180deg, #ffab3d 0%, #f08911 100%);
-  color: #16110c;
+  border: 1px solid var(--theme-accent, rgba(255, 157, 36, 0.55));
+  background: linear-gradient(180deg, var(--theme-accent-fill, #ffab3d) 0%, var(--theme-accent-hover, #f08911) 100%);
+  color: var(--theme-on-accent, #16110c);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -176,9 +176,9 @@
   gap: 5px;
   padding: 5px 10px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 157, 36, 0.35);
-  background: rgba(255, 157, 36, 0.12);
-  color: #ffc576;
+  border: 1px solid var(--theme-accent, rgba(255, 157, 36, 0.35));
+  background: var(--theme-accent-soft, rgba(255, 157, 36, 0.12));
+  color: var(--theme-accent, #ffc576);
   font: inherit;
   font-size: 0.82rem;
   cursor: pointer;
@@ -186,7 +186,7 @@
 }
 
 .clarify-scope-link:hover:not(:disabled) {
-  background: rgba(255, 157, 36, 0.22);
+  background: var(--theme-accent-soft, rgba(255, 157, 36, 0.22));
   transform: translateY(-1px);
 }
 
@@ -200,14 +200,14 @@
   flex-direction: column;
   gap: 8px;
   padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--theme-border, rgba(255, 255, 255, 0.08));
 }
 
 .clarify-scope-children > span {
   font-size: 0.78rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #b7aa9a;
+  color: var(--theme-text-muted, #b7aa9a);
 }
 
 .clarify-scope-children ul {
@@ -227,8 +227,8 @@
   flex-wrap: wrap;
   padding: 8px 10px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--theme-surface-soft, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--theme-border, rgba(255, 255, 255, 0.07));
 }
 
 .clarify-scope-child-meta {
@@ -237,7 +237,7 @@
   gap: 6px;
   flex-wrap: wrap;
   font-size: 0.85rem;
-  color: #f3ede4;
+  color: var(--theme-text, #f3ede4);
 }
 
 @media (max-width: 640px) {

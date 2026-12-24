@@ -230,7 +230,7 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
                 {entries.length === 0 && <span className="head-pill">ТЕКУЩАЯ · HEAD</span>}
               </div>
               <div className="tree-card-title">Исходное состояние сайта «{site.name}»</div>
-              {entries.length === 0 && <small style={{color: '#a89683'}}>Принятые правки и откаты появятся здесь в виде древа версий.</small>}
+              {entries.length === 0 && <small style={{color: 'var(--theme-text-muted, #a89683)'}}>Принятые правки и откаты появятся здесь в виде древа версий.</small>}
             </div>
           </div>
         </div>}
@@ -241,10 +241,10 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
           <div className="inspector-head">
             <div>
               <h3>
-                <GitCommitHorizontal size={16} style={{verticalAlign: '-3px', marginRight: 6, color: '#ffa239'}}/>
+                <GitCommitHorizontal size={16} style={{verticalAlign: '-3px', marginRight: 6, color: 'var(--theme-accent, #ffa239)'}}/>
                 Версия v{versionMap.get(selectedEntry.commit_hash)} · #{selectedEntry.short_commit}
               </h3>
-              <small style={{color: '#b8a590'}}>{selectedEntry.source_origin} · {time(selectedEntry.created_at)}</small>
+              <small style={{color: 'var(--theme-text-muted, #b8a590)'}}>{selectedEntry.source_origin} · {time(selectedEntry.created_at)}</small>
             </div>
             <div className="buttons" style={{marginTop: 0}}>
               {selectedEntry.task_numeric_id !== null && (
@@ -270,7 +270,7 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
             </div>
           ) : <>
             <div className="inspector-files">
-              <span style={{fontSize: 12, color: '#b7a38e'}}>Изменения относительно HEAD (#{diffData.short_head}):</span>
+              <span style={{fontSize: 12, color: 'var(--theme-text-muted, #b7a38e)'}}>Изменения относительно HEAD (#{diffData.short_head}):</span>
               {diffData.changed_files.map(file => <span key={file} className="inspector-file-pill">{file}</span>)}
             </div>
             <div className="diff-box" aria-label="Отличия выбранной версии от текущей">
@@ -294,18 +294,18 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
             <span className="tree-stat">Задача <strong>№{task.id}</strong></span>
             <span className={'state ' + task.status}>{names[task.status]}</span>
           </div>
-          <small style={{color: '#9e8c79'}}>{Intl.DateTimeFormat().resolvedOptions().timeZone}</small>
+          <small style={{color: 'var(--theme-text-muted, #9e8c79)'}}>{Intl.DateTimeFormat().resolvedOptions().timeZone}</small>
         </div>
 
         <div className="inspector-card" style={{marginBottom: 16}}>
-          <h3 style={{margin: 0, fontSize: 14, color: '#ffd196', display: 'flex', alignItems: 'center', gap: 7}}>
+          <h3 style={{margin: 0, fontSize: 14, color: 'var(--theme-accent, #ffd196)', display: 'flex', alignItems: 'center', gap: 7}}>
             <MessagesSquare size={15}/>Исходное сообщение {task.source_message_id}
           </h3>
-          <small style={{color: '#9e8c79'}}>{time(task.created_at)}</small>
+          <small style={{color: 'var(--theme-text-muted, #9e8c79)'}}>{time(task.created_at)}</small>
           <p style={{margin: 0, whiteSpace: 'pre-wrap'}}>{task.source_message}</p>
         </div>
 
-        <h3 style={{margin: '0 0 12px', fontSize: 14, color: '#ffd196', display: 'flex', alignItems: 'center', gap: 7}}>
+        <h3 style={{margin: '0 0 12px', fontSize: 14, color: 'var(--theme-accent, #ffd196)', display: 'flex', alignItems: 'center', gap: 7}}>
           <Clock size={15}/>Хронология событий ({task.journal.length})
         </h3>
         <div className="task-timeline">
@@ -324,12 +324,12 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
       <div className="inspector-pane">
         <div className="inspector-card" style={{marginBottom: 16}}>
           <div className="row-between">
-            <h3 style={{margin: 0, fontSize: 14, color: '#ffd196', display: 'flex', alignItems: 'center', gap: 7}}>
+            <h3 style={{margin: 0, fontSize: 14, color: 'var(--theme-accent, #ffd196)', display: 'flex', alignItems: 'center', gap: 7}}>
               <History size={15}/>Попытки агента ({task.attempts.length})
             </h3>
           </div>
-          {!task.attempts.length && <p style={{margin: 0, color: '#a89683', fontSize: 13}}>Агент ещё не запускался по этой задаче.</p>}
-          {task.attempts.map(a => <article key={a.id} style={{borderTop: '1px solid #2f251b', paddingTop: 12}}>
+          {!task.attempts.length && <p style={{margin: 0, color: 'var(--theme-text-muted, #a89683)', fontSize: 13}}>Агент ещё не запускался по этой задаче.</p>}
+          {task.attempts.map(a => <article key={a.id} style={{borderTop: '1px solid var(--theme-border, #2f251b)', paddingTop: 12}}>
             <div className="row-between">
               <strong>Попытка №{a.number}</strong>
               <span className={'state ' + a.decision}>{names[a.decision] || a.decision}</span>
@@ -342,7 +342,7 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
         </div>
 
         <div className="inspector-card">
-          <h3 style={{margin: 0, fontSize: 14, color: '#ffd196', display: 'flex', alignItems: 'center', gap: 7}}>
+          <h3 style={{margin: 0, fontSize: 14, color: 'var(--theme-accent, #ffd196)', display: 'flex', alignItems: 'center', gap: 7}}>
             <FileCheck2 size={15}/>Карточка задачи и версии ({task.versions.length})
           </h3>
           <CardSummary card={task}/>

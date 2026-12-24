@@ -12,7 +12,7 @@
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #3d3d7a #12122a;
+  scrollbar-color: var(--theme-border-strong, #3d3d7a) var(--theme-surface-soft, #12122a);
 }
 
 *::-webkit-scrollbar {
@@ -20,11 +20,11 @@
 }
 
 *::-webkit-scrollbar-track {
-  background: #12122a;
+  background: var(--theme-surface-soft, #12122a);
 }
 
 *::-webkit-scrollbar-thumb {
-  background: #3d3d7a;
+  background: var(--theme-border-strong, #3d3d7a);
   border-radius: 3px;
 }
 
@@ -32,7 +32,7 @@ body {
   background-image: url('./assets/fon.png');
   background-repeat: no-repeat;
   background-size: cover;
-  color: #e0e0e0;
+  color: var(--theme-text, #e0e0e0);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
@@ -55,8 +55,8 @@ body {
 }
 
 .code-block {
-  background: #1e1e2e;
-  border: 1px solid #313244;
+  background: var(--theme-surface-soft, #1e1e2e);
+  border: 1px solid var(--theme-border, #313244);
   border-radius: 8px;
   padding: 16px;
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
@@ -69,7 +69,7 @@ body {
   position: absolute;
   width: 2px;
   height: 2px;
-  background: rgba(107, 92, 231, 0.5);
+  background: var(--theme-accent-shadow, rgba(107, 92, 231, 0.5));
   border-radius: 50%;
   animation: float 6s infinite;
 }
