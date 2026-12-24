@@ -1,0 +1,49 @@
+.cr-entry { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 16px; margin:14px 0 }
+.cr-entry .customer-report { margin:0; flex:1 1 235px; min-width:0 }
+.cr-entry .customer-report[open] { flex-basis:100%; order:1 }
+.cr-entry > button,.cr-work button { display:inline-flex; align-items:center; gap:6px; justify-content:center }
+.cr-work {
+  display:flex; flex-direction:column; gap:12px; flex:1; min-height:0;
+  padding:clamp(12px,2vw,24px); color:#f6ebdd; font-size:14px; line-height:1.45; overflow-wrap:anywhere;
+}
+.cr-work .cr-scroll { border:0; min-width:0; margin:0; overflow:auto; padding:5px; flex:1 }
+.cr-work .cr-bar,.cr-work .cr-actions { display:flex; align-items:center; gap:9px; flex-wrap:wrap }
+.cr-work .cr-bar { justify-content:space-between; padding:0 5px }
+.cr-work .cr-bar strong,.cr-work h2 { font-size:17px; color:#ffd196 }
+.cr-work h2 { margin:0 0 14px }
+.cr-work .cr-primary { color:#23160c; background:#ffab4a; border:1px solid #ffab4a; font-weight:650 }
+.cr-work .cr-primary:disabled { opacity:.55 }
+.cr-work .cr-setup { display:grid; grid-template-columns:minmax(245px,1fr) minmax(0,2fr); gap:18px; align-items:start }
+.cr-work .cr-config,.cr-work .cr-list {
+  border-radius:14px; background:#1b1712; border:1px solid #493726; padding:clamp(12px,2vw,22px); min-width:0
+}
+.cr-work .cr-config label,.cr-work .cr-fields label { display:grid; gap:6px; margin:0 0 12px }
+.cr-work :is(input:not([type=checkbox]),textarea,select) {
+  padding:9px 10px; background:#110e0b; border:1px solid #634c35; border-radius:9px;
+  color:#fff2df; width:100%; font:inherit; min-width:0; overflow-wrap:anywhere;
+}
+.cr-work textarea { resize:vertical; max-height:40vh }
+.cr-work :is(button,input,textarea,select,summary):focus-visible {
+  outline:2px solid #ffab4a; outline-offset:2px
+}
+.cr-work .cr-filter,.cr-work .cr-values { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.cr-work .cr-filter { grid-template-columns:minmax(0,3fr) minmax(0,2fr); margin-bottom:12px }
+.cr-work .cr-filter label { display:flex; align-items:center; position:relative }
+.cr-work .cr-filter svg { position:absolute; left:10px; color:#e4b780 }
+.cr-work .cr-filter input { padding-left:34px }
+.cr-work .cr-group h3 { margin:20px 0 6px; font-size:15px; color:#ffb563 }
+.cr-work .cr-task { border-top:1px solid #493726; padding:12px 0 }
+.cr-work .cr-check,.cr-work .cr-config .cr-check { display:flex; gap:9px; align-items:flex-start; cursor:pointer }
+.cr-work .cr-check input { flex:none; margin:2px 0 0; width:17px; height:17px; accent-color:#ffab4a }
+.cr-work summary { cursor:pointer; padding:4px 0; margin-left:26px; font-size:13px; color:#dfc4a4 }
+.cr-work p { margin:0; white-space:pre-wrap; color:#cfbfab }
+.cr-work details p,.cr-work .cr-fields { margin-top:12px }
+.cr-work > p { padding:0 6px; max-height:18vh; overflow:auto }
+.cr-work > p[role] { color:#ffcb90 }
+.cr-work iframe { border:0; background:white; border-radius:10px; width:100%; max-width:860px; margin:auto; flex:1; min-height:0 }
+@media (max-width:860px) {
+  .cr-work .cr-setup,.cr-work .cr-values,.cr-work .cr-filter { grid-template-columns:minmax(0,1fr) }
+  .cr-work button { font-size:13px; padding:8px }
+  .cr-work .cr-bar,.cr-work .cr-actions { gap:8px }
+  .cr-work .cr-values { gap:0 }
+}
