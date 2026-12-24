@@ -1,0 +1,16 @@
+#conversation-demo {
+  display:flex; flex-direction:column; gap:12px; height:100dvh; padding:16px;
+  color:#ffe7c9; font-size:14px; background:#0f0d0a;
+}
+#conversation-demo .demo-controls { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+#conversation-demo .demo-controls strong { color:#ffb257; margin-right:auto }
+#conversation-demo .demo-controls :is(button,select) {
+  border-radius:8px; border:1px solid #55422c; padding:7px 10px; background:#211b14;
+}
+#conversation-demo .demo-controls label { display:flex; align-items:center; gap:6px; accent-color:#ffab4a }
+#conversation-demo .demo-controls output { color:#ffba69 }
+@media (max-width:680px) {
+  #conversation-demo { padding:6px; gap:6px }
+  #conversation-demo .demo-controls { font-size:12px; gap:6px }
+  #conversation-demo .demo-controls :is(button,select) { padding:5px }
+}

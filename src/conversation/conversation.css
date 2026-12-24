@@ -1,0 +1,107 @@
+.conversation-ui {
+  container:conversation / inline-size;
+  height:100%; min-height:0; width:100%; min-width:0;
+  color:#f6ebdd; background:#14110e; font-size:14px; line-height:1.5;
+  overflow-wrap:anywhere; color-scheme:dark;
+  --cv-border:#413326; --cv-muted:#c6b5a1; --cv-orange:#ffb257;
+}
+.conversation-ui :is(button,input,textarea) { font:inherit; color:inherit; min-width:0 }
+.conversation-ui button {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  padding:8px 12px; background:transparent; border:1px solid transparent; border-radius:10px;
+  cursor:pointer; font-weight:550; line-height:1.35;
+}
+.conversation-ui button:disabled { opacity:.5; cursor:not-allowed }
+.conversation-ui :is(button,input,textarea,[tabindex]):focus-visible {
+  outline:2px solid #ffab4a; outline-offset:2px;
+}
+.conversation-ui svg { width:18px; height:18px; flex:none }
+.conversation-ui :is(h2,p) { margin:0 }
+.conversation-ui h2 { font-size:17px; font-weight:650; line-height:1.35 }
+.conversation-ui .cv-layout { display:flex; height:100%; min-height:0; border:1px solid var(--cv-border); border-radius:16px; overflow:hidden }
+.conversation-ui .cv-side {
+  display:flex; flex-direction:column; gap:14px; flex:0 0 clamp(235px,26%,310px);
+  padding:22px 16px 12px; min-width:0; background:#1b1712; border-right:1px solid var(--cv-border);
+}
+.conversation-ui .cv-row,.conversation-ui .cv-header { display:flex; gap:12px; align-items:center }
+.conversation-ui .cv-row { justify-content:space-between; padding:0 4px }
+.conversation-ui .cv-toggle { display:none; border-color:var(--cv-border); padding:9px }
+.conversation-ui .cv-primary,.conversation-ui .cv-new {
+  background:#ffab4a; color:#261708; border-color:#ffb15c; font-weight:650; padding:11px 15px;
+}
+.conversation-ui .cv-search,.conversation-ui .cv-box {
+  display:flex; align-items:center; gap:10px; padding:10px 12px;
+  background:#100e0b; border:1px solid #493827; border-radius:10px; color:var(--cv-muted);
+}
+.conversation-ui :is(.cv-search,.cv-box):focus-within { border-color:var(--cv-orange); box-shadow:0 0 0 2px #ffa84424 }
+.conversation-ui :is(.cv-search input,.cv-box textarea) {
+  flex:1; background:transparent; border:0; padding:0; color:#f8eddf; outline:none;
+}
+.conversation-ui .cv-list { flex:1; overflow:auto; padding:4px; margin:0 -4px; color:var(--cv-muted) }
+.conversation-ui .cv-list button {
+  width:100%; margin-bottom:5px; padding:12px 10px; text-align:left; justify-content:flex-start;
+  align-items:flex-start; gap:11px; color:#f1dfca;
+}
+.conversation-ui .cv-list button[aria-current] { color:#ffbd75; background:#382817; border-color:#805326 }
+.conversation-ui time { color:var(--cv-muted); font-weight:400; font-size:12px }
+.conversation-ui .cv-list time { display:block; margin-top:5px }
+.conversation-ui .cv-main { display:flex; flex-direction:column; min-width:0; flex:1 }
+.conversation-ui .cv-header { padding:17px clamp(16px,3cqw,36px); border-bottom:1px solid var(--cv-border) }
+.conversation-ui .cv-header small { display:block; color:var(--cv-orange); font-size:13px; margin-bottom:3px }
+.conversation-ui .cv-header > div { min-width:0; max-height:16vh; overflow:auto }
+.conversation-ui .cv-thread { position:relative; flex:1; min-height:0 }
+.conversation-ui .cv-feed { height:100%; overflow:auto; overflow-anchor:none; overscroll-behavior:contain }
+.conversation-ui .cv-feed:focus-visible { outline-offset:-3px }
+.conversation-ui .cv-stream,.conversation-ui .cv-compose {
+  width:min(100%,850px); box-sizing:border-box; margin:auto; padding:20px clamp(14px,3cqw,32px);
+}
+.conversation-ui .cv-stream { display:flex; flex-direction:column; gap:18px; min-height:100% }
+.conversation-ui .cv-empty {
+  margin:auto; text-align:center; display:grid; justify-items:center; gap:8px; max-width:330px; color:var(--cv-muted);
+}
+.conversation-ui .cv-empty strong { font-size:20px; color:#fff1dc }
+.conversation-ui .cv-empty svg { width:38px; height:38px; color:var(--cv-orange); margin-bottom:6px }
+.conversation-ui .cv-bubble {
+  align-self:flex-start; max-width:88%; padding:10px 17px 15px;
+  background:#211c16; border:1px solid #48392b; border-radius:16px 16px 16px 4px;
+}
+.conversation-ui .cv-bubble.cv-mine { align-self:flex-end; background:#302311; border-color:#79501b; border-radius:16px 16px 4px 16px }
+.conversation-ui .cv-question { border-left:3px solid #ffae50 }
+.conversation-ui .cv-bubble p { white-space:pre-wrap; font-size:15px; line-height:1.55 }
+.conversation-ui .cv-meta { display:flex; align-items:center; gap:7px; color:#ffc480; margin-bottom:5px; font-size:13px; flex-wrap:wrap }
+.conversation-ui .cv-meta time { margin-left:auto }
+.conversation-ui .cv-meta button { color:var(--cv-muted); padding:6px }
+.conversation-ui .cv-meta button svg { width:15px; height:15px }
+.conversation-ui .cv-bubble [role=status] { font-size:12px; color:#ffcf96 }
+.conversation-ui .cv-task,.conversation-ui .cv-older { border-color:#674727; background:#281d10; color:#ffbc70; font-size:13px }
+.conversation-ui .cv-task { margin-top:10px }
+.conversation-ui .cv-older { align-self:center }
+.conversation-ui .cv-new { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); width:max-content; max-width:95%; box-shadow:0 5px 16px #0008 }
+.conversation-ui .cv-compose { padding-top:10px; padding-bottom:12px }
+.conversation-ui .cv-box { background:#211a14; align-items:flex-end; border-radius:16px; padding:10px 12px 10px 17px }
+.conversation-ui .cv-box textarea { resize:none; max-height:min(160px,24vh); line-height:22px; margin:9px 0; font-size:15px }
+.conversation-ui .cv-box button { padding:10px }
+.conversation-ui .cv-compose p { margin:0 0 8px; color:#f4c38e }
+.conversation-ui .cv-compose [role=alert] { color:#ffb7a2 }
+.conversation-ui .cv-hint { display:flex; justify-content:space-between; color:var(--cv-muted); font-size:12px; margin:6px 3px 0; gap:6px }
+@container conversation (max-width:680px) {
+  .conversation-ui .cv-side { flex:1; border:none; padding:14px }
+  .conversation-ui .cv-layout[data-expanded=false] .cv-side,
+  .conversation-ui .cv-layout[data-expanded=true] .cv-main { display:none }
+  .conversation-ui .cv-toggle { display:inline-flex }
+  .conversation-ui .cv-bubble { max-width:96%; padding:9px 12px 12px }
+  .conversation-ui .cv-header { padding:12px }
+  .conversation-ui .cv-box { padding:8px 10px }
+  .conversation-ui .cv-meta { gap:5px }
+  .conversation-ui .cv-meta time { font-size:11px }
+  .conversation-ui .cv-hint { font-size:11px }
+}
+@media (hover:hover) {
+  .conversation-ui button:enabled:hover { background:#45311d; color:#ffcb90 }
+  .conversation-ui .cv-primary:enabled:hover,.conversation-ui .cv-new:enabled:hover { background:#ffbf75; color:#261708 }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .conversation-ui button { transition:scale 320ms cubic-bezier(.22,1.65,.35,1),background-color 160ms ease }
+  .conversation-ui button:enabled:hover { scale:1.02 }
+  .conversation-ui button:enabled:active { scale:.97; transition-duration:85ms }
+}
