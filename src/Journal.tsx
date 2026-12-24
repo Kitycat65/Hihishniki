@@ -15,7 +15,7 @@ export function CardSummary({card}:{card:Card}) {
     <div key={k}><dt>{k}</dt><dd>{v || 'Не заполнено'}</dd></div>)}</dl>
 }
 
-export default function Journal({task,compare}:{task:Task; compare:(attempt:Attempt)=>void}) {
+export default function Journal({task,compare,openTask}:{task:Task; compare:(attempt:Attempt)=>void; openTask?:(id:number)=>void}) {
   return <div className="journal">
     <div className="journal-left">
       <section>
@@ -58,6 +58,11 @@ export default function Journal({task,compare}:{task:Task; compare:(attempt:Atte
         <small>Часовой пояс · {Intl.DateTimeFormat().resolvedOptions().timeZone}</small>
         <ol>{task.journal.slice().reverse().map(e=><li key={e.id}>
           <time>{time(e.at)}</time><span>{e.text}</span>
+          {e.linked_task_id && openTask && (
+            <button type="button" className="quiet" onClick={()=>openTask(e.linked_task_id!)}>
+              Открыть заявку №{e.linked_task_id}
+            </button>
+          )}
         </li>)}</ol>
       </section>
     </div>

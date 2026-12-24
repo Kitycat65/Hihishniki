@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import VisualPicker from './VisualPicker'
+import ClarifyScope from './ClarifyScope'
 import { MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save } from 'lucide-react'
 import { names, previewUrl, time, type Edit, type Home, type Task } from './api'
 import { CardSummary } from './Journal'
 
 type Props={
   task:Task; home:Home; busy:string; submit:(action:string,body?:object)=>void
-  review:()=>void; undo:()=>void; journal:()=>void
+  review:()=>void; undo:()=>void; journal:()=>void; openTask?:(id:number)=>void
 }
 
 function fields(t:Task):Edit {
@@ -14,7 +15,7 @@ function fields(t:Task):Edit {
   return {title,page,change,expected_result,acceptance_checks,answers,before,after,operation,visual,anchor,scope_change}
 }
 
-export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:Props){
+export default function TaskBoard({task:t,home,busy,submit,review,undo,journal,openTask}:Props){
   const [form,setForm]=useState(()=>fields(t))
   const [picking,setPicking]=useState(false)
   const [manual,setManual]=useState<Edit | null>(null)
@@ -60,7 +61,7 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
   const dirty=editingQuestions || JSON.stringify(form)!==JSON.stringify(fields(t))
   const locked=Boolean(busy)
   const statusText:Record<string,string>={
-    draft: t.forbidden?'Запрос запрещён. Удаление, публикация и команды недоступны.':
+    draft: t.forbidden?(t.scope_clarification?.forbidden_reason || 'Запрос запрещён. Удаление, публикация и команды недоступны.'):
       missing.length?'Уточните детали у заказчика и внесите ответы ниже.':
       !t.training && !visual?'Укажите место правки через «Выбрать на сайте».':'Проверьте объём правки и подтвердите карточку.',
     confirmed:'Карточка подтверждена. Можно передать её агенту.',
@@ -89,6 +90,7 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
         <div className="assistant-message">
           <div className="message-author"><Bot size={16}/>ХИХИШНИКИ · Задача №{t.id}</div>
           <p>{statusText[t.status]}</p>
+          <ClarifyScope task={t} busy={busy} submit={submit} openTask={openTask}/>
           {editable && !visual && !form.anchor && t.questions.length>0 && <>
             <small>{aiQuestions ? 'Вопросы уточнителя Qwen' : 'Уточнения к заявке'}
               {t.page==='Каталог' && ' · Главная страница — каталог'}
