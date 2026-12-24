@@ -1,10 +1,12 @@
 import { useState } from 'react'
+import FreeChat from './FreeChat'
 import VisualPicker from './VisualPicker'
 import { MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save } from 'lucide-react'
 import { names, previewUrl, time, type Edit, type Home, type Task } from './api'
 import { CardSummary } from './Journal'
 
 type Props={
+  expanded:boolean; toggleCard:()=>void
   task:Task; home:Home; busy:string; submit:(action:string,body?:object)=>void
   review:()=>void; undo:()=>void; journal:()=>void
 }
@@ -14,7 +16,7 @@ function fields(t:Task):Edit {
   return {title,page,change,expected_result,acceptance_checks,answers,before,after,operation,visual,anchor,scope_change}
 }
 
-export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:Props){
+export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,review,undo,journal}:Props){
   const [form,setForm]=useState(()=>fields(t))
   const [picking,setPicking]=useState(false)
   const [manual,setManual]=useState<Edit | null>(null)
@@ -56,9 +58,11 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
     (!color || /^#[0-9a-f]{6}$/i.test(form.after))
   const dirty=editingQuestions || JSON.stringify(form)!==JSON.stringify(fields(t))
   const locked=Boolean(busy)
+  const rebuild=editable && t.training && !visual && !form.anchor && !missing.length && !form.after && !!t.questions.length
   const statusText:Record<string,string>={
     draft: t.forbidden?'Запрос запрещён. Удаление, публикация и команды недоступны.':
       missing.length?'Уточните детали у заказчика и внесите ответы ниже.':
+      !canConfirm && t.training && !visual?'Ещё не определена точная правка. Уточните результат или выберите элемент на сайте.':
       !t.training && !visual?'Укажите место правки через «Выбрать на сайте».':'Проверьте объём правки и подтвердите карточку.',
     confirmed:'Карточка подтверждена. Можно передать её агенту.',
     rejected:'Попытка возвращена. При повторном запуске агент получит ваш комментарий.',
@@ -76,6 +80,9 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
       {lines?<textarea id={key} rows={lines} {...props}/>:<input id={key} {...props}/>}
     </div>
   }
+  const chat=t.request_mode==='free' && !t.forbidden && (pending || t.status==='confirmed')
+  if(chat && !expanded)return <FreeChat task={t} test={home.mode==='test'} busy={busy} ready={canConfirm}
+    open={toggleCard} confirm={()=>submit('confirm',card)} submit={submit}/>
   return <div className="workspace workspace-active">
     <section className="chat-panel">
       <div className="discussion">
@@ -86,10 +93,13 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
         <div className="assistant-message">
           <div className="message-author"><Bot size={16}/>ХИХИШНИКИ · Задача №{t.id}</div>
           <p>{statusText[t.status]}</p>
+          {editable && canConfirm && !visual && !fixed && <blockquote>{form.change}</blockquote>}
+          {rebuild && !dirty && <button className="header-button" disabled={locked}
+            onClick={()=>submit('clarify',{answers:t.answers})}>Собрать карточку заново</button>}
           {editable && !visual && !form.anchor && t.questions.length>0 && <>
             <small>{aiQuestions ? 'Вопросы уточнителя Qwen' : 'Уточнения к заявке'}
               {t.page==='Каталог' && ' · Главная страница — каталог'}
-              {t.before && ' · Кнопка «'+t.before+'»'}
+              {t.before && !fixed && ' · Кнопка «'+t.before+'»'}
             </small>
             {home.mode!=='test' && missing.length>0 && <>
               <button className="header-button" disabled={locked || dirty}
@@ -131,7 +141,8 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
       </div>
     </section>
     <section className="task-panel">
-      <div className="task-header row-between">Карточка задачи и уточнения
+      <div className="task-header row-between">{chat?
+        <button className="header-button" disabled={dirty || locked} onClick={toggleCard}>Вернуться в чат</button>:'Карточка задачи и уточнения'}
         <span className={'state '+t.status}>{names[t.status]}</span>
       </div>
       <div className="task-form">

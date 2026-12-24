@@ -12,7 +12,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent.questions import known_details, suggest_questions
+from agent.dialogue import extract, interpret, topic, matches_topic
+from agent.questions import known_details, suggest_questions, distinct_labels, catalog_edit
 from agent.cards import Blocked, draft, forbidden, normalize_page
 from app.config import REPO_DIR, BACKEND_DIR
 from app.services.visual import task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
@@ -91,6 +92,12 @@ def snapshot(task):
     return next((e.details for e in reversed(task.audit_logs) if e.event_type == "scope"), None)
 
 
+def catalog_caption():
+    labels = [x["caption"] for x in targets(live("open-city"), "index.html")
+              if x.get("count") and x["kind"] == "Кнопка"]
+    return labels[0] if len(labels)==1 else ""
+
+
 def initial_card(project, message, source_id=""):
     training = project.slug == "open-city"
     card = draft(message, source_id if training else "")
@@ -115,7 +122,9 @@ def status(task):
     for entry in task.audit_logs:
         if entry.event_type in ("questions_suggested", "questions_edited"):
             labels.update(entry.details["labels"])
-    out.update(structured=not initial_card(task.project, task.source_message, task.source_message_id)["questions"],
+    labels = distinct_labels(task.questions, labels)
+    out["dialogue"] = [e.details for e in task.audit_logs if e.event_type=="dialogue"]
+    out.update(structured=not task.questions or not initial_card(task.project, task.source_message, task.source_message_id)["questions"],
                has_suggestions=any(e.event_type=="questions_suggested" for e in task.audit_logs),
                question_labels=labels, request_mode=request.get("mode","strict"), helper_reply=reply,
                training=task.project.slug=="open-city")
@@ -147,7 +156,7 @@ def prepare(t, body, db, *, confirming=False):
     original = initial_card(t.project, t.source_message, t.source_message_id)
     if t.project.slug != "open-city":
         require(not body.anchor and (body.visual or not confirming), "Для загруженного сайта выберите правку в редакторе.")
-    structured = not original["questions"]
+    structured = not t.questions or not original["questions"]
     original["questions"] = list(t.questions)
     card = original.copy()
     require(not forbidden(t.source_message), "Запрос запрещён.")
@@ -385,6 +394,15 @@ def create_app(editor, access, port=8765, *, defense=False):
             project = tasks._get_project_or_default(db, body.project_id)
             c = initial_card(project, body.text, mid)
             reply = ""
+            automatic = None
+            if project.slug == "open-city" and not c["title"] and not forbidden(body.text):
+                automatic = catalog_edit(body.text, catalog_caption())
+                if automatic:
+                    missing = [] if c["page"] == "Каталог" else ["На какой странице находится кнопка?"]
+                    c.update(automatic)
+                    c.update(questions=missing, unresolved_critical_questions=missing)
+                    if missing:
+                        c.update(page="", files=[])
             if body.request_mode == "free" and not forbidden(body.text) and not c["title"]:
                 result = run_clarifier_agent(source_message=body.text, current_card=c,
                     requested_mode="mock", available_files=tracked_files(Path(project.repo_path)))
@@ -404,8 +422,92 @@ def create_app(editor, access, port=8765, *, defense=False):
             task = db.get(Task, out.id)
             event(db, task, "request_mode", "Свободный режим" if body.request_mode=="free" else "Строгий режим",
                   mode=body.request_mode, reply=reply)
+            if automatic:
+                event(db, task, "draft_saved", "Подписи определены по заявке и каталогу.", card=c)
             db.commit()
             return status(task)
+
+    @app.post("/api/tasks/{tid}/dialogue")
+    def dialogue(tid:int, body:Clarification):
+        with SessionLocal() as db:
+            task=tasks._get_task_or_404(db,tid)
+            state=status(task)
+            require(state["request_mode"]=="free" and task.status=="draft" and not state["forbidden"]
+                    and not state["visual"] and not state["anchor"] and (task.questions or
+                    (body.message.strip() and state["training"] and state["operation"] in ("label","color"))))
+            version=state["journal"][-1]["id"]
+            history=state["dialogue"]
+            reply=body.message.strip()
+            require(not forbidden(reply), "Удаление, команды и публикация недоступны.")
+            require(reply or not history)
+            turns=[task.source_message]+[e["message"] for e in history if e["message"]]
+            if reply:
+                turns.append(reply)
+            previous=history[-1]["key"] if history else ""
+            custom=any(e.event_type=="questions_edited" for e in task.audit_logs)
+        facts, suggestion, mode={}, "", "rules"
+        if editor.mode!="test":
+            try:
+                facts,suggestion=extract(editor.generate,[turns[0],*turns[1:][-10:]])
+                mode=editor.mode
+            except Exception:
+                mode="fallback"
+        with write, SessionLocal() as db:
+            t=tasks._get_task_or_404(db,tid)
+            require(t.status=="draft" and status(t)["journal"][-1]["id"]==version)
+            answers=state["answers"].copy()
+            if previous and reply and reply.casefold() not in ("не знаю","не уверен","не понял","?"):
+                answers[previous]=reply
+            training=state["training"]
+            page,element,goal,proposal=interpret(turns,facts,catalog_caption() if training else "",
+                                                  previous,reply,answers,t.page)
+            if not previous and reply and state["after"] and training and state["operation"] in ("label","color"):
+                proposal = catalog_edit(reply,catalog_caption()) or catalog_edit("",catalog_caption(),state["before"],reply)
+                if not proposal and goal and (facts.get("label","") or facts.get("background","")) in reply:
+                    proposal = catalog_edit("",catalog_caption(),state["before"],goal)
+                require(proposal, "Укажите новую подпись в кавычках или цвет фона. Для смены элемента откройте карточку.")
+            if custom or any(topic(q)=="other" for q in t.questions):
+                proposal=None
+            if not custom and training:
+                for q in t.questions:
+                    value={"page":page,"element":element,"goal":goal if proposal else "",
+                           "place":(page+" · "+element) if proposal else ""}.get(topic(q))
+                    if value and not answers.get(q):
+                        answers[q]=value
+            pending=[q for q in t.questions if not answers.get(q,"").strip()]
+            key=pending[0] if pending else ""
+            card=initial_card(t.project,t.source_message,t.source_message_id)
+            for k in ("title","page","change","expected_result","acceptance_checks","files","before","after","operation"):
+                card[k]=state[k]
+            if proposal and not pending:
+                card.update(proposal)
+                response=proposal["change"]+" Ссылки останутся прежними. Подтверждаете?"
+            else:
+                if not custom:
+                    if training and element and element==catalog_caption():
+                        card["before"]=element
+                    card["page"]=page or next((v for q,v in answers.items() if topic(q)=="page"),"")
+                    if element:
+                        card["title"]=element[:160]
+                    if goal:
+                        card.update(change=" · ".join(filter(None,[element,goal])),expected_result=goal,
+                                    acceptance_checks=[goal])
+                if key:
+                    response=state["question_labels"].get(key,key)
+                    if (not custom and matches_topic(suggestion,key) and suggestion.endswith("?") and len(suggestion)<=220
+                            and suggestion.count("?")==1 and not forbidden(suggestion)
+                            and not any(e["response"].casefold()==suggestion.casefold() for e in history)):
+                        response=suggestion
+                else:
+                    response="Уточните новую надпись или цвет фона. Для другого элемента откройте карточку и выберите его на сайте."
+            card.update(answers=answers,questions=t.questions,unresolved_critical_questions=pending,
+                        question_labels=state["question_labels"])
+            for name in ("title","page","change","expected_result","files","acceptance_checks","unresolved_critical_questions"):
+                setattr(t,name,card[name])
+            event(db,t,"dialogue","Уточнение в свободном режиме.",message=reply,key=key,response=response,mode=mode)
+            event(db,t,"draft_saved","Карточка обновлена по диалогу.",card=card)
+            db.commit()
+            return status(t)
 
     @app.post("/api/tasks/{tid}/questions")
     def questions(tid: int):
@@ -430,6 +532,7 @@ def create_app(editor, access, port=8765, *, defense=False):
         with write, SessionLocal() as db:
             task = tasks._get_task_or_404(db, tid)
             require(task.status == "draft" and status(task)["journal"][-1]["id"] == version)
+            labels = distinct_labels(task.questions, {**current["question_labels"], **labels})
             event(db, task, "questions_suggested", "Qwen предложила вопросы. " + " ".join(labels.values()),
                   mode=editor.mode, labels=labels)
             db.commit()
@@ -454,6 +557,7 @@ def create_app(editor, access, port=8765, *, defense=False):
                 current_card={k:current[k] for k in ("title","page","files","change","expected_result","acceptance_checks","questions")},
                 user_reply=reply,requested_mode="mock",available_files=tracked_files(Path(t.project.repo_path)))
             card = initial_card(t.project, t.source_message, t.source_message_id)
+            automatic = None
             if not card["title"]:
                 # A description is useful to a human, but does not authorize file access.
                 # A visual choice below will bind the actual file and exact edit.
@@ -476,7 +580,13 @@ def create_app(editor, access, port=8765, *, defense=False):
                     labels = [x["caption"] for x in targets(live(t.project.slug), "index.html")
                               if x.get("count") and x["kind"] == "Кнопка"]
                     current["before"] = next((x for x in labels if x.casefold() == element.strip(' «»"').casefold()), "")
-                if goal:
+                if t.project.slug=="open-city" and t.page=="Каталог" and not pending:
+                    automatic = catalog_edit(t.source_message, catalog_caption(), element or current["before"], goal)
+                if automatic:
+                    current.update(automatic)
+                    for key in ("title","page","files","change","expected_result","acceptance_checks"):
+                        setattr(t, key, automatic[key])
+                elif goal and goal.casefold() not in ("кнопка", "кнопку", "текст", "заголовок"):
                     t.expected_result = goal
                     t.acceptance_checks = [goal]
             card.update({k:getattr(t,k) for k in ("title","page","files","change","expected_result","acceptance_checks")})
@@ -484,6 +594,8 @@ def create_app(editor, access, port=8765, *, defense=False):
             card.update(question_labels=current["question_labels"],answers=answers,questions=t.questions,unresolved_critical_questions=pending,
                         before=current["before"],after=current["after"],operation=current["operation"])
             message = pending[0] if pending else "Ответы учтены. Проверьте карточку и выберите точную правку."
+            if automatic:
+                message = "Ответы учтены. Карточка заполнена. Проверьте правку перед подтверждением."
             event(db,t,"task_clarified","Уточнения сохранены.",mode=result.mode,reply=message)
             event(db,t,"draft_saved","Сохранена карточка с ответами.",card=card)
             db.commit()

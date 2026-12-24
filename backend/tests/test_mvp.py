@@ -47,6 +47,97 @@ class Flow(unittest.TestCase):
         fields=('title','page','change','expected_result','acceptance_checks','answers','before','after','operation')
         return {key:task[key] for key in fields}
 
+    def test_conversation_order_and_gates(self):
+        for phrase,new in [('На главной вместо далее хочу видеть открыть карточку','открыть карточку'),
+                           ('Кнопку Далее на главной переименуй в Подробнее','Подробнее')]:
+            t=self.send('',dict(text=phrase,request_mode='free'))
+            path='/'+str(t['id'])
+            result=dict(page='на главной',element='Далее',label=new,background='',question='')
+            with patch.object(self.editor,'mode','local-qwen3:8b'), patch.object(
+                    self.editor,'generate',create=True,return_value=result) as generate, patch.object(
+                    self.editor,'propose') as edit:
+                t=self.send(path+'/dialogue',dict(message=''))
+                self.assertEqual(generate.call_args.args[1],{'messages':[phrase]})
+                self.assertEqual((t['before'],t['after']),('Далее',new[0].upper()+new[1:]))
+                self.assertEqual(t['unresolved_critical_questions'],[])
+                self.send(path+'/run',{},409)
+                edit.assert_not_called()
+        self.create()
+        self.send(self.path+'/dialogue',dict(message='любой'),409)
+
+    def test_free_offline_word_and_answer_order(self):
+        for phrase in ('На главной вместо далее хочу видеть открыть карточку',
+                       'Кнопку Далее на главной переименуй в открыть карточку'):
+            t=self.send('',dict(text=phrase,request_mode='free'))
+            t=self.send('/'+str(t['id'])+'/dialogue',dict(message=''))
+            self.assertEqual(t['after'],'Открыть карточку')
+        t=self.send('',dict(text='Можно сделать кнопку заметнее?',request_mode='free'))
+        path='/'+str(t['id'])+'/dialogue'
+        self.send(path,dict(message=''))
+        t=self.send(path,dict(message='Синий фон кнопки Далее'))
+        self.assertFalse(t['page'])
+        self.assertTrue(t['unresolved_critical_questions'])
+        t=self.send(path,dict(message='на главной'))
+        self.assertEqual((t['page'],t['after']),('Каталог','#1D4ED8'))
+        self.assertFalse(t['unresolved_critical_questions'])
+
+    def test_free_conversation_persists(self):
+        t=self.send('',dict(text='Можно сделать кнопку заметнее?',request_mode='free'))
+        path='/'+str(t['id'])
+        for message in ('','на главной','Далее','синий фон','красный фон'):
+            t=self.send(path+'/dialogue',dict(message=message))
+        self.assertEqual((t['page'],t['after'],len(t['dialogue'])),('Каталог','#B91C1C',5))
+        self.assertEqual(self.client.get('/api/tasks'+path).json()['dialogue'],t['dialogue'])
+        self.send(path+'/dialogue',dict(message='Удали страницу'),409)
+        keys=('title','page','change','expected_result','acceptance_checks','answers','before','after','operation')
+        self.send(path+'/confirm',{k:t[k] for k in keys})
+        self.send(path+'/dialogue',dict(message='синий фон'),409)
+
+    def test_catalog_request_in_plain_russian(self):
+        message = 'сделай далее на открыть карточку на главной странице'
+        with patch.object(self.editor,'propose') as editor:
+            for mode in ('strict','free'):
+                t = self.send('',dict(text=message,request_mode=mode))
+                self.assertEqual((t['questions'],t['page'],t['before'],t['after']),
+                                 ([], 'Каталог', 'Далее', 'Открыть карточку'))
+                self.assertEqual(t['source_message'],message)
+                self.assertTrue(t['acceptance_checks'])
+                self.send('/'+str(t['id'])+'/run',{},409)
+            editor.assert_not_called()
+        for ambiguous in ('Сделай далее на открыть карточку на главной или в форме',
+                          'На главной замени Далее на Подробнее и поменяй цвет',
+                          'На главной замени Другое на Подробнее'):
+            self.assertTrue(self.send('',dict(text=ambiguous))['questions'])
+
+    def test_rebuild_old_draft_and_repeated_question(self):
+        source='сделай далее на открыть карточку на главной странице'
+        with patch('app.moderator.catalog_edit',return_value=None):
+            t=self.send('',dict(text=source,request_mode='free'))
+        path='/'+str(t['id'])
+        q1,q2=t['questions']
+        duplicate='Какой элемент нужно изменить?'
+        with patch.object(self.editor,'mode','local-qwen3:8b'), patch.object(
+                self.editor,'generate',create=True,return_value={'q0':duplicate,'q1':'Какой результат нужен?'} ) as generate:
+            self.send(path+'/questions',{})
+            self.send(path+'/clarify',dict(message='кнопку далее'))
+            generate.return_value={'q0':duplicate}
+            labels=self.send(path+'/questions',{})['question_labels']
+            self.assertNotEqual(labels[q1],labels[q2])
+        t=self.send(path+'/clarify',dict(message='кнопку'))['task']
+        self.assertEqual((t['before'],t['after']),('Далее','Открыть карточку'))
+        self.assertEqual(t['answers'],{q1:'кнопку далее',q2:'кнопку'})
+        self.assertNotIn('кнопку',t['acceptance_checks'])
+
+    def test_answers_fill_missing_catalog_fields(self):
+        for goal,op,new in [('Синий фон','color','#1D4ED8'),('открыть карточку','label','Открыть карточку')]:
+            t=self.send('',dict(text='Сделайте кнопку заметнее',request_mode='free'))
+            path='/'+str(t['id'])
+            for reply in ['Главная','кнопку далее',goal]:
+                t=self.send(path+'/clarify',dict(message=reply))['task']
+            self.assertEqual((t['operation'],t['after']),(op,new))
+            keys=('title','page','change','expected_result','acceptance_checks','answers','before','after','operation')
+            self.send(path+'/confirm',{k:t[k] for k in keys})
+
     def test_manual_question_edits_keep_confirmation_gate(self):
         card = self.create('На главной сделайте кнопку „Далее“ заметнее')
         saved = self.client.get('/api/tasks'+self.path).json()

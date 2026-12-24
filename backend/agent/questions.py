@@ -14,6 +14,8 @@ TOPICS = {
     "На какой странице находится кнопка?": "На какой странице сейчас видна кнопка",
     "Какую кнопку изменить?": "Текущая надпись на кнопке",
     "Что именно изменить и как проверить её заметность?": "Что конкретно изменить во внешнем виде кнопки, чтобы её было проще заметить",
+    "Какой конкретно элемент изменить?": "Как называется элемент, который нужно изменить",
+    "Какой точный результат вы ожидаете?": "Новая подпись или конкретное изменение внешнего вида. Не спрашивай снова про элемент",
     "Где и что изменить?": "Что именно в запросе неясно для выполнения одной правки",
     "Как проверить результат?": "Конкретный признак успеха для посетителя",
     "На какой именно странице сайта нужно внести изменения?": "Где посетитель видит проблему",
@@ -43,9 +45,7 @@ def suggest_questions(generate, message, answers, pending):
         if not isinstance(value, str) or not re.fullmatch(r'[^<>\x00-\x1f?`]{5,239}\?', value.strip()):
             raise ValueError("Ожидался один вопрос.")
         questions[topic] = value.strip()
-    if len(set(questions.values())) != len(questions):
-        raise ValueError("Повторяющиеся вопросы.")
-    return questions
+    return distinct_labels(pending, questions)
 
 
 def known_details(card, training):
@@ -67,3 +67,72 @@ def known_details(card, training):
         questions = ["Какой конкретно элемент изменить?", "Какой точный результат вы ожидаете?"]
     card["questions"] = questions
     card["unresolved_critical_questions"] = questions.copy()
+
+
+def distinct_labels(questions, labels):
+    """Keep canonical topics even when a later model turn repeats an earlier label."""
+    seen = set()
+    result = {}
+    for q in questions:
+        label = labels.get(q, q)
+        key = re.sub(r'[^а-яёa-z0-9]', '', label.casefold())
+        if key in seen:
+            label = q
+            key = re.sub(r'[^а-яёa-z0-9]', '', q.casefold())
+            if key in seen:
+                return {topic:topic for topic in questions}
+        seen.add(key)
+        if q in labels:
+            result[q] = label
+    return result
+
+
+PAGE = r'(?:на главной(?: странице)?|в каталоге(?: занятий)?)'
+RENAME = r'(?:сделай(?:те)?|замени(?:те|ть)?|поменяй(?:те)?|поменять|переименуй(?:те)?)'
+BUTTON = r'(?:(?:текст|подпись|название) )?(?:кнопк[уаеи] )?'
+COLORS = {'синий':'#1D4ED8', 'синим':'#1D4ED8', 'красный':'#B91C1C', 'красным':'#B91C1C',
+          'зелёный':'#15803D', 'зелёным':'#15803D', 'оранжевый':'#C2410C', 'оранжевым':'#C2410C'}
+
+
+def catalog_edit(message, caption, element='', goal=''):
+    """Only interpret a single change to the actual catalog template."""
+    def clean(s):
+        return ' '.join(s.translate(str.maketrans('„“”', '"""')).split()).strip(' .')
+    text = clean(message)
+    text = re.sub(rf'^{PAGE}[, ]+|[, ]+{PAGE}$', '', text, flags=re.I)
+    current = rf'[«"]?{re.escape(caption)}[»"]?'
+    if not caption or re.search(r'\b(?:удал\w*|очист\w*|публику\w*|выполн\w* команд)\b', text, re.I):
+        return None
+    change = re.fullmatch(rf'{RENAME} {BUTTON}{current} (?:на|в) (.+)', text, re.I)
+    if change:
+        value = change[1]
+    elif goal and re.fullmatch(rf'{BUTTON}{current}', clean(element), re.I):
+        value = re.sub(r'^(?:новая подпись|текст|пусть будет|напиши(?:те)?|поменять на|заменить на)[: ]+', '',
+                       clean(goal), flags=re.I)
+    else:
+        return None
+    bg = re.fullmatch(r'(?:сделать |сделай )?(?:фон (?:кнопки )?)?(#[a-f0-9]{6}|[а-яё]+)(?: фон)?',
+                      value.casefold().replace('ё','ё'))
+    color = (COLORS.get(bg[1]) or (bg[1].upper() if bg[1].startswith('#') else None)) if bg else None
+    if color and ('фон' in value.casefold() or '#' in value):
+        title = 'Изменение фона кнопок каталога'
+        action = f'Установить фон {color} для кнопок «{caption}» во всех карточках каталога.'
+        result = f'У всех кнопок «{caption}» в каталоге фон {color}.'
+        new = color
+    else:
+        quoted = value.startswith(('«','"')) and value.endswith(('»','"'))
+        new = value.strip('«»" ')
+        if (not re.fullmatch(r'[\w .,!?():+–—-]{1,80}', new) or new.casefold()==caption.casefold()
+                or re.search(r'\b(?:и|или|ещё|кроме|только|кнопк\w*|заметнее|фон|цвет|на главной)\b',new,re.I) and not quoted
+                or (not change and not quoted and value==clean(goal)
+                    and not re.fullmatch(r'(?:открыть|узнать|смотреть|перейти|подробнее|записаться)(?: .+)?',value,re.I))):
+            return None
+        if not quoted and new.islower():
+            new = new[0].upper()+new[1:]
+        color = None
+        title = 'Замена подписи кнопок каталога'
+        action = f'Во всех карточках каталога заменить подпись «{caption}» на «{new}».'
+        result = f'На каждой карточке занятия кнопка подписана «{new}».'
+    return dict(title=title,page='Каталог',files=['index.html'],change=action,expected_result=result,
+                operation='color' if color else 'label',before=caption,after=new,
+                acceptance_checks=[result,'Адреса ссылок на занятия сохранены.'])

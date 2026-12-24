@@ -73,7 +73,7 @@ function Landing({home,busy,create}:{
 
           <p className="request-mode-description">
             {requestMode === 'free'
-              ? 'Опишите задачу своими словами. Уточним детали локально до передачи агенту.'
+              ? (home.mode==='test'?'Диалог без ИИ. Используем правила сервиса.':'Уточнитель Qwen получит текст разговора без файлов сайта. Карточку заполним по ходу диалога.')
               : 'Сформулируйте конкретную задачу или выберите готовый пример.'}
           </p>
         </div>
@@ -126,6 +126,7 @@ export default function App() {
   const [error,setError]=useState('')
   const [overview,setOverview]=useState(false)
   const [modal,setModal]=useState<Comparison|'journal'>()
+  const [expanded,setExpanded]=useState<number>()
   const [reset,setReset]=useState(0)
   const [note,setNote]=useState('')
   const locked=!!busy
@@ -257,7 +258,7 @@ export default function App() {
       show(next)
       if(action==='save')setNote('Черновик сохранён в журнале.')
       if(action==='run' && next.status==='review')await openReview(next)
-    },action==='questions' || action==='continue'?'Qwen уточняет пожелание…':action==='run'?(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…'):'Сохраняем…')
+    },action==='dialogue'?'Разбираем ответ…':action==='questions' || action==='continue'?'Qwen уточняет пожелание…':action==='run'?(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…'):'Сохраняем…')
   }
   const title=modal==='journal'?'Журнал задачи №'+task?.id:
     modal?.kind==='rollback'?(restoring?'Отмена отката':'Откат правки')+' · Задача №'+task?.id:
@@ -355,6 +356,8 @@ export default function App() {
           <TaskBoard
             key={task.id + '-' + task.journal.at(-1)?.id}
             task={task}
+            expanded={expanded===task.id}
+            toggleCard={()=>setExpanded(expanded===task.id?undefined:task.id)}
             home={home}
             busy={busy}
             submit={submit}
@@ -375,7 +378,12 @@ export default function App() {
                   request_mode: mode
                 })
 
+                setExpanded(undefined)
                 show(newTask)
+                if(mode==='free' && !newTask.forbidden && newTask.questions.length){
+                  setBusy('Уточняем задачу…')
+                  show(await api<Task>('tasks/'+newTask.id+'/dialogue',{message:''}))
+                }
               })
             }
           />

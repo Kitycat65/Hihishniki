@@ -41,6 +41,7 @@ export type Attempt = {
 }
 export type Card = Edit & {files:string[]; questions:string[]; question_labels?:Record<string,string>}
 export type Task = Item & Card & {
+  dialogue:{message:string;response:string;mode:string;key:string}[]
   structured:boolean; has_suggestions:boolean; training:boolean; request_mode:'strict'|'free'; helper_reply:string; question_labels:Record<string,string>
   source_message:string; source_message_id:string; forbidden:boolean; live_preview_url:string
   created_at:string; updated_at:string; decline_reason:string; lesson_id:number|null

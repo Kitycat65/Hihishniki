@@ -685,3 +685,14 @@ blockquote { border-left:2px solid #ffa239; color:#ffe2bf; background:#2d2216; m
 .report-text { margin-top:14px; white-space:pre-wrap; max-height:42vh; overflow:auto }
 .measure-frame { position:absolute; width:0; height:0; overflow:hidden; visibility:hidden; pointer-events:none }
 .measure-frame iframe { width:375px; height:812px; max-width:none; border:none }
+.free-chat { display:flex; flex-direction:column; width:min(820px,100%); margin:0 auto; padding:16px; height:100%; min-height:0; color:#f4e7d6 }
+.free-head,.free-head strong { display:flex; align-items:center; gap:10px; justify-content:space-between; color:#ffb151 }
+.free-thread { flex:1; overflow:auto; padding:14px 4px; overflow-wrap:anywhere; line-height:1.55 }
+.free-thread .user-message,.free-thread .assistant-message,.free-summary { white-space:pre-wrap; padding:15px 19px; margin:14px 0; width:fit-content; max-width:90%; font-size:15px }
+.free-thread .user-message { margin-left:auto }
+.free-thread .task-submit { margin:14px 0; width:fit-content }
+.free-summary { border-left:3px solid #ffa51f; background:#201b15; border-radius:0 12px 12px 0 }
+.free-summary strong { color:#ffbd75 }
+.free-chat .chat-input { flex-direction:row; align-items:center; margin:0; min-height:78px }
+.free-chat textarea { min-width:0 }
+.free-chat .send-button { flex:none }
