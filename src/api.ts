@@ -1,7 +1,7 @@
 export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'|'background-image'|'block'
 export type Layout = 'note'|'list'|'table'|'cards'|'faq'
 export type Visual = {copies?:string[];layout?:Layout; target:string; revision:string; effect:Effect}
-export type VisualEdit = {visual:Visual; page:string; before:string; after:string; all_pages?:boolean}
+export type VisualEdit = {visual:Visual; page:string; before:string; after:string; all_pages?:boolean; pages?:string[]}
 export type Edit = {
   scope_change?: boolean
   visual?: Visual | null
@@ -85,9 +85,15 @@ export function previewBase(url:string){
   return url.split('/').slice(0,4).join('/')+'/'
 }
 
+export function selectedLessonPages(task:Task) {
+  const refs = task.visual_edits?.flatMap(edit=>edit.pages || []) || []
+  return [...new Set(refs.filter(ref=>/^lesson\.html\?id=\d+$/.test(ref)))]
+}
+
 export function previewUrl(prefix:string, url:string, task:Task, file?:string) {
   const selected=file || task.files[0]
-  const entry = (task.visual || task.visual_edits?.length) && selected ? (selected==='catalog.js' ? 'index.html' : pagePath(selected)+(task.training && selected==='lesson.html'?'?id=1':'')) :
+  const entry = (task.visual || task.visual_edits?.length) && selected ? (selected==='catalog.js' ? 'index.html' :
+    selected==='lesson.html' ? selectedLessonPages(task)[0] || (task.training?'lesson.html?id=1':'lesson.html') : pagePath(selected)) :
     task.lesson_id ? 'lesson.html?id='+task.lesson_id :
     task.operation==='year' ? (file || 'index.html')+(file==='lesson.html'?'?id=1':'') : ''
   const page = entry ? previewBase(url)+entry : url

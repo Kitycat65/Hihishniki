@@ -112,6 +112,47 @@ class Flow(unittest.TestCase):
         result = compile_visual_batch(edits, files)["index.html"]
         self.assertIn("section:nth-of-type(2) > p:nth-of-type(1)) { color: #123456", result)
 
+    def test_visual_batch_styles_only_checked_pages_and_lessons(self):
+        created = self.send("", {"text": "Перекрасить текст и контур нескольких страниц."})
+        path = f"/{created['id']}"
+        catalog = self.client.get(f"/api/tasks{path}/elements?unified=true").json()
+        self.assertEqual([lesson["id"] for lesson in catalog["lessons"]], list(range(1, 7)))
+        page = next(item for item in catalog["pages"] if item["name"] == "index.html")
+        body = next(item for item in page["targets"] if item["selector"] == "body")
+
+        def style(effect, value, *refs):
+            return dict(page=page["title"], before=body["kind"] + " · " + body["label"], after=value,
+                        visual=dict(target=body["id"], revision=catalog["revision"], effect=effect), pages=list(refs))
+
+        edits = [style("text", "#152F43", "index.html", "lesson.html?id=2"),
+                 style("frame", "#5C3077", "lesson.html?id=3"),
+                 style("background", "#D2F2EC", "about.html", "lesson.html?id=2")]
+        card = dict(title="Оформление страниц", page="Несколько страниц", change="Изменить фон, текст и контур",
+                    expected_result="Обновлено оформление выбранных страниц", acceptance_checks=["Проверить цвета"],
+                    before="Выбранные страницы", after="Правок: 3", operation="visual", scope_change=True,
+                    answers={q: "Проверить оформление выбранных страниц" for q in created["questions"]}, visual_edits=edits)
+        for invalid in [[], ["lesson.html?id=99"], ["lesson.html?id=2", "lesson.html?id=2"]]:
+            self.send(path + "/save", {**card, "visual_edits": [{**edits[0], "pages": invalid}]}, 422)
+        self.send(path + "/save", {**card, "visual_edits": [*edits, style("text", "#123456", "lesson.html?id=2")]}, 422)
+        self.send(path + "/confirm", card)
+        proposed = self.send(path + "/run", {})
+        self.assertEqual(proposed["status"], "review")
+        self.assertEqual(proposed["locations"]["lesson.html?id=2"], ["body"])
+        self.assertEqual(proposed["locations"]["lesson.html?id=3"], ["body"])
+        self.assertNotIn("lesson.html?id=1", proposed["locations"])
+        attempt = proposed["attempts"][-1]
+        diffs = {item["path"]: item["after"] for item in attempt["file_diffs"]}
+        self.assertEqual(set(diffs), {"index.html", "lesson.html", "about.html"})
+        self.assertIn(":where(body, body *) { color: #152F43", diffs["index.html"])
+        self.assertIn(":where(body) { background-color: #D2F2EC", diffs["about.html"])
+        lesson_two = 'body:has(#lesson > a[href$="?lesson=2"])'
+        lesson_three = 'body:has(#lesson > a[href$="?lesson=3"])'
+        self.assertIn(f":where({lesson_two}, {lesson_two} *) {{ color: #152F43", diffs["lesson.html"])
+        self.assertIn(f":where({lesson_three}) {{ outline: 3px solid #5C3077", diffs["lesson.html"])
+        self.assertIn(f":where({lesson_two}) {{ background-color: #D2F2EC", diffs["lesson.html"])
+        reviewed = self.send(path + f"/{attempt['id']}/review", {})
+        self.assertTrue(all(check["passed"] for check in reviewed["checks"]))
+
     def test_visual_batch_all_pages_skips_background_already_applied(self):
         from app.services.visual import compile_visual_batch, options
 

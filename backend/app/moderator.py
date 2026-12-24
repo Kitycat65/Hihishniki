@@ -94,6 +94,7 @@ class VisualEdit(BaseModel):
     before: str = Field(max_length=240)
     after: str = Field(max_length=4000)
     all_pages: bool = False
+    pages: list[str] | None = Field(default=None, max_length=MAX_MEMBERS)
 
 
 class Fields(BaseModel):

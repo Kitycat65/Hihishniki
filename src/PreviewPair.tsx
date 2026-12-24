@@ -1,6 +1,6 @@
 import {useLayoutEffect, useRef, useState} from 'react'
 import {ChevronLeft, ChevronRight, ScanLine, Link2} from 'lucide-react'
-import type {Task} from './api'
+import {selectedLessonPages,type Task} from './api'
 import { PREVIEW_SIZES, readPreviewSize, savePreviewSize, scaleFrame } from './previewViewport'
 import './PreviewPair.css'
 
@@ -37,6 +37,13 @@ export function PreviewPair({task,path,left,right,caption,reverse}:Props){
   const leftSrc = url(leftParts.base ? leftParts.base + leftPage : left)
   const rightSrc = url(rightParts.base ? rightParts.base + rightPage : right)
   const count=Math.max(...counts)
+  const lessonPages=path==='lesson.html'?selectedLessonPages(task):[]
+  function showPage(ref:string){
+    setIndex(0)
+    setCounts([0,0])
+    setLeftPage(ref)
+    setRightPage(ref)
+  }
   const inserted=task.visual?.effect==='block' || task.visual?.effect==='image'
   function init(side:boolean){
     const proposal=side!==reverse
@@ -62,10 +69,7 @@ export function PreviewPair({task,path,left,right,caption,reverse}:Props){
       if(typeof navigate==='string' && navigate.length>0 && navigate.length<400){
         if(sync){
           if(navigate===leftPage && navigate===rightPage) return
-          setIndex(0)
-          setCounts([0,0])
-          setLeftPage(navigate)
-          setRightPage(navigate)
+          showPage(navigate)
         }else if(fromLeft){
           if(navigate===leftPage) return
           setIndex(0)
@@ -102,6 +106,11 @@ export function PreviewPair({task,path,left,right,caption,reverse}:Props){
   },[size])
   return <>
     <div className="pair-tools">
+      {lessonPages.length>1 && <select aria-label="Занятие для сравнения"
+        value={lessonPages.includes(leftPage)?leftPage:''} onChange={event=>showPage(event.target.value)}>
+        {!lessonPages.includes(leftPage) && <option value="" disabled>Выбрать занятие</option>}
+        {lessonPages.map(ref=><option key={ref} value={ref}>Занятие №{ref.split('=')[1]}</option>)}
+      </select>}
       <select aria-label="Ширина предпросмотра" value={size} onChange={e=>{
         const next = Number(e.target.value)
         setSize(next)

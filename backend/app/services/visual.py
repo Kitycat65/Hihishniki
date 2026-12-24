@@ -14,6 +14,7 @@ from app.services.placement import add_placements, move_html
 
 PAGES = {"index.html": "Каталог", "lesson.html": "Страница занятия",
          "signup.html": "Запись", "about.html": "О центре"}
+PAGE_EFFECTS = {"background", "background-image", "text", "frame"}
 KINDS = {"a": "Ссылка", "button": "Кнопка", "p": "Текст", "img": "Изображение",
          "label": "Подпись поля", "footer": "Подвал", "li": "Пункт списка",
          "th": "Заголовок столбца", "td": "Ячейка", "span": "Текст",
@@ -262,6 +263,13 @@ def pages_for(files):
     return {name:name for name in sorted(names, key=lambda n:(n!=first,n))}
 
 
+def lesson_pages(files):
+    template = files.get("lesson.html", "")
+    if "catalog.js" not in files or 'href=\'signup.html?lesson=" + lesson.id' not in template:
+        return []
+    return [dict(id=row["id"], title=row["title"]) for row in _parse_catalog_lessons(files["catalog.js"])]
+
+
 def images(files):
     return [name for name in sorted(files)
             if extension(name) in {".png",".jpg",".jpeg",".webp",".gif",".svg"}]
@@ -295,7 +303,12 @@ def review_locations(card, files):
         parts = batch_parts(card["visual_edits"], files)
         inserted_on = {name for part, name, _ in parts if part["visual"]["effect"] in ("block", "image")}
         locations = {}
-        for part, _, _ in parts:
+        for part, name, _ in parts:
+            if part.get("page_refs"):
+                if name not in inserted_on:
+                    for ref in part["page_refs"]:
+                        locations.setdefault(ref, []).append("body")
+                continue
             for name, selectors in review_locations(part, files).items():
                 # Inserted markup can shift a selector shared by the before and after frames.
                 if name not in inserted_on:
@@ -455,11 +468,20 @@ def visual_html(card, files, resolved=None):
         source = re.sub(r"^(\s*(?:<!doctype[^>]*>\s*)?(?:<html[^>]*>\s*)?)", r"\1<head></head>",source,count=1,flags=re.I)
     if source.count("</head>") != 1 or card["files"] != [name]:
         raise Blocked("Проверьте структуру страницы и область правки.")
-    # Equal specificity lets a later group change supersede an earlier single choice.
-    rule = f':where({target["selector"]}) {{ {declarations} }}'
+    selector = target["selector"]
+    if part_pages := card.get("page_refs"):
+        if name == "lesson.html" and part_pages != [name]:
+            links = ", ".join(f'#lesson > a[href$="?lesson={ref.rsplit("=", 1)[1]}"]' for ref in part_pages)
+            selector = f'body:has({links})'
+        if effect == "text":
+            selector = f'{selector}, {selector} *'
+        elif effect == "frame":
+            declarations = f'outline: 3px solid {color} !important; outline-offset: -3px !important;'
+    # Equal specificity lets a later style supersede an earlier choice.
+    rule = f':where({selector}) {{ {declarations} }}'
     line = f'  <style data-visual>{rule}</style>\n'
     if line + "</head>" in source:
-        if card.get("all_pages"):
+        if card.get("all_pages") or card.get("page_refs"):
             return {}
         raise Blocked("Этот стиль уже применён.")
     source = source.replace(line, "")
@@ -471,8 +493,20 @@ def batch_parts(edits, files):
     if not edits:
         raise Blocked("Добавьте хотя бы одну правку.")
     pages = pages_for(files)
+    lessons = lesson_pages(files) if any(edit.get("pages") is not None for edit in edits) else []
+    refs_by_page = {name: [name] for name in pages}
+    if lessons and "lesson.html" in refs_by_page:
+        refs_by_page["lesson.html"] = [f'lesson.html?id={lesson["id"]}' for lesson in lessons]
+    known_refs = {ref for refs in refs_by_page.values() for ref in refs}
     seen = set()
     parts = []
+
+    def reserve(key, effect, refs):
+        entries = {(key, effect, ref) for ref in refs}
+        if seen & entries:
+            raise Blocked("Один и тот же параметр элемента выбран дважды.")
+        seen.update(entries)
+
     for edit in edits:
         part = dict(edit)
         choice = part["visual"]
@@ -482,21 +516,31 @@ def batch_parts(edits, files):
         if (copies and effect != "content") or (choice.get("layout") and effect != "block"):
             raise Blocked("Проверьте параметры выбранной правки.")
         name, target = resolve(part, files)
+        selected_pages = edit.get("pages")
+        if selected_pages is not None:
+            if (edit.get("all_pages") or target["selector"] != "body" or effect not in PAGE_EFFECTS
+                    or not selected_pages or len(set(selected_pages)) != len(selected_pages)
+                    or not set(selected_pages) <= known_refs):
+                raise Blocked("Проверьте выбранные страницы оформления.")
+            for page, refs in refs_by_page.items():
+                selected = [ref for ref in refs if ref in selected_pages]
+                if selected:
+                    body = next(item for item in targets(files, page) if item["selector"] == "body")
+                    reserve(body["id"], effect, selected)
+                    parts.append((dict(part, visual=dict(choice, target=body["id"]), files=[page],
+                                       page_refs=selected), page, body))
+            continue
         if edit.get("all_pages"):
             if target["selector"] != "body" or effect not in ("background", "background-image"):
                 raise Blocked("На все страницы можно применить фон страницы.")
             for page, title in pages.items():
                 body = next(item for item in targets(files, page) if item["selector"] == "body")
-                if (body["id"], effect) in seen:
-                    raise Blocked("Для выбранной страницы уже задан этот вид фона.")
-                seen.add((body["id"], effect))
+                reserve(body["id"], effect, refs_by_page[page])
                 parts.append((dict(part, page=title, visual=dict(choice, target=body["id"]), files=[page]), page, body))
             continue
         ids = [choice["target"], *copies]
         for key in ids:
-            if (key, effect) in seen:
-                raise Blocked("Один и тот же параметр элемента выбран дважды.")
-            seen.add((key, effect))
+            reserve(key, effect, refs_by_page[name] if target["selector"] == "body" else [None])
         paths = list(dict.fromkeys(key.rsplit("/", 1)[0] for key in ids))
         part["files"] = ["catalog.js"] if effect == "content" and target.get("catalog_field") else paths
         parts.append((part, name, target))
@@ -642,6 +686,7 @@ def editor_options(files, original, training=True):
     for page in data["pages"]:
         add_placements(files[page["name"]], page["targets"])
     data["images"] = images(files)
+    data["lessons"] = lesson_pages(files)
     if not training:
         return data
     default = None if original["questions"] else original.get("operation", "label")

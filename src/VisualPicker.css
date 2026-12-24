@@ -191,4 +191,21 @@
 .editor-edit-list li span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
 .editor-edit-list li button { padding:4px 6px; flex:none }
 .editor-edit-list p { font-size:12px; margin-top:6px }
-.editor-all-pages { margin-block:10px 0 }
+.editor-page-scope {
+  margin: 8px 0;
+  border: 1px solid var(--theme-border, #423222);
+  border-radius: 8px;
+  background: var(--theme-surface, #1b1610);
+}
+.editor-page-scope summary { padding: 8px 10px; cursor: pointer; color: var(--theme-accent, #ffca88) }
+.editor-page-scope-options {
+  display: grid;
+  gap: 2px;
+  max-height: min(32dvh, 220px);
+  overflow: auto;
+  padding: 4px 8px 8px;
+}
+.editor-page-scope-options label { display: flex; align-items: flex-start; gap: 8px; padding: 5px 2px; font-size: 13px }
+.editor-page-scope-options label:first-child { border-bottom: 1px solid var(--theme-border, #423222) }
+.editor-page-scope-options input { margin-top: 3px; flex: none; accent-color: var(--theme-accent, #ff9d24) }
+.pick-bar-controls select[aria-label="Страница сайта"] { max-width: min(42vw, 360px) }

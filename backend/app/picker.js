@@ -6,8 +6,8 @@
   sheet.textContent = `
     [data-pick] { cursor:crosshair !important; outline-offset:3px; }
     [data-scope] { outline:2px dashed #df7917; }
-    [data-pick]:hover, [data-pick]:focus-visible { outline:2px dashed #e37009 !important; }
-    [data-chosen] { outline:2px solid #f58210 !important; }
+    [data-pick]:not([data-page-frame]):is(:hover, :focus-visible) { outline:2px dashed #e37009 !important; }
+    [data-chosen]:not([data-page-frame]) { outline:2px solid #f58210 !important; }
     [data-move] [data-pick] { cursor:grab !important; touch-action:none; user-select:none; outline:1px dashed #d88a4088; }
     [data-move] [data-chosen] { outline:2px solid #f58210; }
     [data-move] [data-dragging] { outline:3px solid #f58210 !important; outline-offset:3px; box-shadow:0 4px 12px #ae530933; }
@@ -140,6 +140,7 @@
     restore()
     restore = () => {}
     preview.textContent = ''
+    document.body.removeAttribute('data-page-frame')
     const px = PIXEL_RE.exec(value)
     const pct = PERCENT_RE.exec(value)
     const choice = move.choices.find(c=>c.value===value)
@@ -484,9 +485,19 @@
       return
     }
     if (!/^#[a-f0-9]{6}$/i.test(color)) return
+    if (selection.wholePage && entry.selector === 'body' && effect === 'frame') {
+      document.body.setAttribute('data-page-frame', '')
+      preview.textContent = ':where(body) { outline: 3px solid '+color+' !important; outline-offset: -3px !important; }'
+      return
+    }
     const css = {background:'background-color: '+color, text:'color: '+color,
       frame:'box-shadow: 0 0 0 3px '+color}[effect]
-    if (effect !== 'frame') timer=setTimeout(()=>send({lowContrast:entry.matches.some(hardToRead)}),200)
-    if (css) preview.textContent = ':where('+entry.selector+') { '+css+' !important; }'
+    if (effect !== 'frame') timer=setTimeout(()=>{
+      const sample = selection.wholePage && effect === 'text'
+        ? [...document.body.querySelectorAll('h1,h2,p,a,label,button')].slice(0,100) : entry.matches
+      send({lowContrast:sample.some(hardToRead)})
+    },200)
+    const selector = selection.wholePage && entry.selector === 'body' && effect === 'text' ? 'body, body *' : entry.selector
+    if (css) preview.textContent = ':where('+selector+') { '+css+' !important; }'
   }
 })()
