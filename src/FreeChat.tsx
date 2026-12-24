@@ -4,7 +4,7 @@ import {toolNames} from './toolHints'
 import type {Task} from './api'
 
 type Props={
-  task:Task; test:boolean; busy:string; ready:boolean; open:()=>void; confirm:()=>void
+  task:Task; test:boolean; busy:string; ready:boolean; open:()=>void; confirm:(preview:boolean)=>void
   scope:React.ReactNode; pick:()=>void; answer:(message:string)=>void
   submit:(action:string,body?:object)=>void
 }
@@ -18,12 +18,13 @@ export default function FreeChat({task:t,test,busy,ready,open,confirm,submit,sco
   const pending=t.status==='draft'
   const tool=last?.tool
   const chosen=!!(t.visual || t.anchor)
+  const preview=t.auto_planned || !chosen
   const missing=t.questions.find(q=>!t.answers[q]?.trim())
-  const talk=pending && (chosen?!!missing:t.questions.length>0 ||
-    (t.training && ['label','color'].includes(t.operation)))
+  const talk=pending && (t.auto_planned || (chosen?!!missing:t.questions.length>0 ||
+    (t.training && ['label','color'].includes(t.operation))))
   const send=()=>{
     if(busy || !message.trim())return
-    if(chosen)answer(message.trim())
+    if(chosen && !t.auto_planned)answer(message.trim())
     else submit('dialogue',{message:message.trim()})
   }
   return <section className="free-chat">
@@ -41,7 +42,7 @@ export default function FreeChat({task:t,test,busy,ready,open,confirm,submit,sco
       {pending && <button className="header-button" disabled={!!busy} onClick={pick}>
         {chosen?'Изменить выбор':tool && tool!=='ask'?'Открыть редактор · '+toolNames[tool]:'Выбрать на сайте'}
       </button>}
-      {chosen && t.questions.map(q=>t.answers[q] && !turns.some(turn=>turn.message===t.answers[q]) && ![t.page,t.before,t.expected_result,t.page+'. '+t.change].includes(t.answers[q]) &&
+      {chosen && !t.auto_planned && t.questions.map(q=>t.answers[q] && !turns.some(turn=>turn.message===t.answers[q]) && ![t.page,t.before,t.expected_result,t.page+'. '+t.change].includes(t.answers[q]) &&
         <p className="assistant-message" key={q}>{t.question_labels[q] || q}<br/>{t.answers[q]}</p>)}
       {pending && chosen && missing && <p className="assistant-message">{t.question_labels[missing] || missing}</p>}
       {pending && chosen && !missing && !ready && !scope && <p className="assistant-message">Проверьте недостающие поля в карточке или измените выбор на сайте.</p>}
@@ -53,7 +54,10 @@ export default function FreeChat({task:t,test,busy,ready,open,confirm,submit,sco
           <p>{t.before} → {t.after}</p>
           {t.acceptance_checks.map((line,i)=><p key={i}>{line}</p>)}
           {scope}
-          <button className="task-submit" disabled={!!busy || !ready} onClick={confirm}>Подтвердить карточку</button>
+          <button className="task-submit" disabled={!!busy || !ready} onClick={()=>confirm(!!preview)}>
+            {preview?'Подтвердить и показать результат':'Подтвердить карточку'}
+          </button>
+          {preview && <p>Подготовлю черновик. Сайт изменится только после вашей приёмки.</p>}
         </div>
       </>}
       {!ready && pending && !chosen && !turns.length && !busy && <p className="assistant-message">

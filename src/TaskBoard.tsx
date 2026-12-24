@@ -108,7 +108,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     return <>
       <FreeChat task={t} test={home.mode==='test'} busy={busy} ready={canConfirm}
         scope={scope} pick={()=>setPicking(true)} open={toggleCard}
-        confirm={()=>submit('confirm',{...card,approved_targets:targets})} submit={submit}
+        confirm={preview=>submit(preview?'confirm-preview':'confirm',{...card,approved_targets:targets})} submit={submit}
         answer={message=>submit('save',{...card,answers:{...form.answers,[missing[0]]:message}})}/>
       {picking && <VisualPicker task={t} prefix={home.preview} form={form} recommended={recommended}
         close={()=>setPicking(false)} apply={saveSelection}/>}

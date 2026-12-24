@@ -83,7 +83,7 @@ class Flow(unittest.TestCase):
 
     def test_chat_tools_and_confirmation_gate(self):
         for phrase,tool in [
-                ('Добавьте таблицу под заголовком «Экскурсии».','table'),
+                ('Добавьте таблицу под заголовком «Каталог занятий».','table'),
                 ('Добавьте раздел FAQ','faq'), ('Добавьте сетку карточек услуг','cards'),
                 ('Добавьте список правил','list'), ('Добавьте объявление','note'),
                 ('Измените подпись «Вход»','content'), ('Вставьте фотографию','image'),
@@ -99,9 +99,51 @@ class Flow(unittest.TestCase):
                 if tool=='table':
                     self.assertIn('строки',t['dialogue'][-1]['response'])
                     t=self.send(path+'/dialogue',dict(message='Среда 10–18; Суббота 10–20'))
-                    self.assertIn('Среда 10–18; Суббота 10–20',t['answers'].values())
+                    self.assertIn('Среда | 10–18\nСуббота | 10–20',t['after'])
                 self.send(path+'/run',{},409)
                 editor.assert_not_called()
+
+    def test_automatic_visual_chat(self):
+        for phrase,kind,after in [
+                ('Добавь на главную таблицу расписания: Среда 10–18; Суббота 10–20','block','Расписание\nСреда | 10–18\nСуббота | 10–20'),
+                ('На главной поменяй заголовок на «Расписание»','content','Расписание'),
+                ('Замени заголовок «Каталог занятий» на «Программа»','content','Программа'),
+                ('Сделай синий фон заголовка «Каталог занятий»','background','#1D4ED8'),
+                ('Перенеси заголовок «Каталог занятий» вправо','move','Справа')]:
+            t=self.send('',dict(text=phrase,request_mode='free'))
+            path='/'+str(t['id'])
+            t=self.send(path+'/dialogue',dict(message=''))
+            self.assertTrue(t['visual'],t['dialogue'])
+            self.assertEqual(t['visual']['effect'],kind)
+            self.assertEqual(t['after'],after)
+            self.assertEqual(t['files'],['index.html'])
+            self.assertFalse(t['attempts'])
+            self.send(path+'/run',{},409)
+            if kind=='content':
+                self.send(path+'/dialogue',dict(message='Да!'),409)
+                t=self.send(path+'/dialogue',dict(message='Афиша'))
+                self.assertEqual(t['after'],'Афиша')
+            keys=('title','page','change','expected_result','acceptance_checks','answers','before','after','operation','visual')
+            self.send(path+'/confirm',{k:t[k] for k in keys})
+            self.assertEqual(self.send(path+'/run')['status'],'review')
+
+    def test_chat_disambiguation_and_unresolved_data(self):
+        t=self.send('',dict(text='Замени «Запись» на «Заявка»',request_mode='free'))
+        path='/'+str(t['id'])
+        t=self.send(path+'/dialogue',dict(message=''))
+        self.assertIn('index.html',t['dialogue'][-1]['response'])
+        self.assertFalse(t['visual'])
+        t=self.send(path+'/dialogue',dict(message='index.html'))
+        self.assertEqual(t['files'],['index.html'])
+        self.assertEqual(t['after'],'Заявка')
+        t=self.send('',dict(text='Добавь таблицу на главную',request_mode='free'))
+        path='/'+str(t['id'])
+        for message in ('','не знаю'):
+            t=self.send(path+'/dialogue',dict(message=message))
+            self.assertFalse(t['visual'])
+            self.assertTrue(t['unresolved_critical_questions'])
+        t=self.send(path+'/dialogue',dict(message='Вторник 12–18'))
+        self.assertIn('Вторник | 12–18',t['after'])
 
     def test_chat_untrusted_tool_and_offline_fallback(self):
         phrase='Добавьте список правил'
@@ -318,6 +360,13 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.client.get(preview).text,html)
         options=self.client.get(url).json()
         self.assertEqual(options['images'],[asset['path']])
+        photo=self.send('',dict(text='Вставь фото под заголовком «Парк»',request_mode='free',project_id=site['id']))
+        route='/'+str(photo['id'])+'/dialogue'
+        self.assertIn(asset['path'],self.send(route,dict(message=''))['dialogue'][-1]['response'])
+        photo=self.send(route,dict(message=asset['path']))
+        self.assertEqual(photo['visual']['effect'],'image')
+        self.assertEqual(photo['after'],asset['path'])
+        self.assertEqual(photo['files'],[page])
         item=options['pages'][0]['targets'][0]
         self.assertTrue(item['canInsert'])
         card=dict(title='Картинка парка',page=page,before='Заголовок · Парк',after=asset['path'],

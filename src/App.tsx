@@ -255,6 +255,16 @@ export default function App() {
   },restoring?'Готовим возврат правки…':'Готовим откат…')
   function submit(action:string,body:object={}){
     void act(async()=>{
+      if(action==='confirm-preview'){
+        const confirmed=await api<Task>(path+'/confirm',body)
+        show(confirmed)
+        if(confirmed.status!=='confirmed')return
+        setBusy(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…')
+        const result=await api<Task>(path+'/run',{})
+        show(result)
+        if(result.status==='review')await openReview(result)
+        return
+      }
       if(action==='continue'){
         const {task:saved}=await api<{task:Task}>(path+'/clarify',body)
         show(saved)

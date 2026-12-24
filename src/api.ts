@@ -42,6 +42,7 @@ export type Attempt = {
 }
 export type Card = Edit & {files:string[]; questions:string[]; question_labels?:Record<string,string>}
 export type Task = Item & Card & {
+  auto_planned?:boolean
   dialogue:{message:string;response:string;mode:string;key:string;tool?:import("./toolHints").Choice}[]
   locations?:Record<string,string[]>
   structured:boolean; has_suggestions:boolean; training:boolean; request_mode:'strict'|'free'; helper_reply:string; question_labels:Record<string,string>

@@ -26,6 +26,7 @@ from app.routers import projects as project_api
 from app.routers import tasks
 from app.schemas import AttemptRejectRequest, RollbackConfirmRequest, TaskCreate, TaskDeclineRequest
 from app.seed import seed_initial_data, load_case_messages
+from app.services.chat_plan import plan as plan_visual
 from app.services.review import automatic_checks, examine
 from app.services.checked import check_card, checked_generator, live
 from app.services.fsm import log_audit
@@ -142,6 +143,7 @@ def status(task):
     out.update(scope_change=card.get("scope_change", False), anchor=card.get("anchor"), visual=card.get("visual"), before=card["before"], after=card["after"], operation=card.get("operation", "label"),
                answers=card["answers"], lesson_id=card.get("lesson_id"), forbidden=forbidden(task.source_message),
                created_at=utc(task.created_at), updated_at=utc(task.updated_at))
+    out["auto_planned"] = bool(card.get("chat_plan"))
     out["locations"] = (info or {}).get("locations", {})
     out.update(history(task, out["attempts"]))
     return out
@@ -481,18 +483,28 @@ def create_app(editor, access, port=8765, *, defense=False):
             task=tasks._get_task_or_404(db,tid)
             state=status(task)
             require(state["request_mode"]=="free" and task.status=="draft" and not state["forbidden"]
-                    and not state["visual"] and not state["anchor"] and (task.questions or
+                    and (not state["visual"] or state["auto_planned"]) and not state["anchor"] and (task.questions or
                     (body.message.strip() and state["training"] and state["operation"] in ("label","color"))))
             version=state["journal"][-1]["id"]
             history=state["dialogue"]
             reply=body.message.strip()
             require(not forbidden(reply), "Удаление, команды и публикация недоступны.")
             require(reply or not history)
+            if state["after"] and reply.casefold().strip(" .!") in ("да","ок","окей","подтверждаю","согласен","сделай","запускай"):
+                require(False,"Используйте кнопку подтверждения под описанием правки. Черновик пока не запускался.")
             turns=[task.source_message]+[e["message"] for e in history if e["message"]]
             if reply:
                 turns.append(reply)
             previous=history[-1]["key"] if history else ""
             custom=any(e.event_type=="questions_edited" for e in task.audit_logs)
+            prior = {}
+            if state["auto_planned"]:
+                saved = next(e.details["card"] for e in reversed(task.audit_logs) if e.event_type=="draft_saved")
+                prior = saved["chat_plan"]
+            slug = task.project.slug
+            generic = (not custom and not state["structured"] and
+                       all(topic(q) in ("goal","element","page","place") for q in task.questions)
+                       and not any("заметность" in q for q in task.questions))
         facts, suggestion, mode={}, "", "rules"
         tool = chat_tool(turns)
         if editor.mode!="test":
@@ -501,9 +513,52 @@ def create_app(editor, access, port=8765, *, defense=False):
                 mode=editor.mode
             except Exception:
                 mode="fallback"
+        # Work from one read-only snapshot, without holding the write lock during inference.
+        if prior:
+            tool = prior["tool"]
+        planned = None
+        if generic and tool!="ask" and not (state["training"] and tool in ("style","content")
+                and any("кноп" in m.casefold() or "далее" in m.casefold() for m in turns)):
+            files = live(slug)
+            if state["visual"]:
+                require(state["visual"]["revision"]==snapshot_hash(files),
+                        "Сайт изменился. Повторно выберите элемент в редакторе.")
+            try:
+                planned = plan_visual(files,tool,turns[0],reply,prior,facts,
+                                      editor.generate if mode=="local-qwen3:8b" else None)
+            except Blocked:
+                planned = None
         with write, SessionLocal() as db:
             t=tasks._get_task_or_404(db,tid)
             require(t.status=="draft" and status(t)["journal"][-1]["id"]==version)
+            if planned:
+                require(snapshot_hash(files)==snapshot_hash(live(slug)),
+                        "Сайт изменился. Повторите уточнение.")
+                card=initial_card(t.project,t.source_message,t.source_message_id)
+                proposal=planned.pop("card",None)
+                question=planned.pop("question","")
+                if proposal:
+                    card.update(proposal)
+                    answers={q:{"page":card["page"],"element":card["before"],
+                                "place":card["page"]+" · "+card["before"],
+                                "goal":card["expected_result"]}[topic(q)] for q in t.questions}
+                    pending=[]
+                    response="Проверьте выбранное место и результат. Если нужно, напишите новое значение."
+                else:
+                    answers={}
+                    pending=list(t.questions)
+                    response=question
+                card.update(chat_plan=planned,answers=answers,questions=t.questions,
+                            unresolved_critical_questions=pending,question_labels=state["question_labels"])
+                if proposal:
+                    check_card(card,files)
+                for name in ("title","page","change","expected_result","files","acceptance_checks","unresolved_critical_questions"):
+                    setattr(t,name,card[name])
+                event(db,t,"dialogue","Выбор инструмента по диалогу.",message=reply,key="",response=response,mode=mode,tool=tool)
+                event(db,t,"draft_saved","Подготовка карточки по диалогу.",card=card)
+                db.commit()
+                return status(t)
+            require(not state["visual"], "Уточните правку в редакторе.")
             answers=state["answers"].copy()
             if previous and reply and reply.casefold() not in ("не знаю","не уверен","не понял","?"):
                 answers[previous]=reply

@@ -36,6 +36,7 @@ node qa/windows/sites.cjs
 node qa/windows/scope.cjs
 node qa/windows/scope.cjs --chat
 node qa/windows/sites.cjs --chat
+node qa/windows/sites.cjs --auto
 .\backend\.venv\Scripts\python.exe -B qa/windows/legacy_zip.py
 node qa/windows/legacy.cjs
 node smoke.cjs --edge
@@ -45,6 +46,7 @@ node smoke.cjs --edge
 | --- | --- |
 | jury | «Парк.zip», Finder, путь «pages/наш парк.html», ответы, замена заголовка, приёмка, откат, возврат, перезагрузка, два изолированных сайта и скачивание TXT |
 | jury --block | Блок расписания с выделением выходных, предварительный просмотр, откат и возврат |
+| sites --auto | Четыре сайта через свободный чат. Проверяем строки и путь, подтверждаем в чате без формы и редактора, смотрим результат, принимаем и откатываем. |
 | sites | Музей с таблицей, клиника с раскрывающимися ответами, прокат с карточками, театр со списком. В каждом случае выбор инструмента, примерка, приёмка и откат |
 | scope | Из шести одинаковых подписей выбраны три на двух страницах. Отдельное разрешение и просмотр каждого файла. Подсветка, переходы, синхронизация прокрутки, ширины 375/768/1280, окно 390 пикселей |
 | legacy | Отмена импорта без создания проекта, выбор CP866, переход по ссылке на «парк.html» |
@@ -62,6 +64,7 @@ node qa/windows/jury.cjs --block --local
 node qa/windows/sites.cjs --local
 node qa/windows/scope.cjs --local
 node qa/windows/sites.cjs --chat --local
+node qa/windows/sites.cjs --auto --local
 .\backend\.venv\Scripts\python.exe -B qa/windows/intents.py
 .\backend\.venv\Scripts\python.exe -B qa/windows/intents.py --extra
 .\backend\.venv\Scripts\python.exe -B qa/windows/intents.py --blind
