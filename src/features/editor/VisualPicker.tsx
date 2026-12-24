@@ -144,10 +144,13 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
     if(finalEdits.length>16){setListError('В одну карточку можно добавить до 16 правок.');return}
     const page=finalEdits.some(edit=>edit.all_pages || edit.pages?.length===sitePages.length)?'Все страницы':
       finalEdits.every(edit=>edit.page===finalEdits[0].page && (edit.pages?.length || 0)<2)?finalEdits[0].page:'Несколько страниц'
+    const existingChecks = props.task.request_mode === 'strict'
+      ? form.acceptance_checks.map(s=>s.trim()).filter(Boolean)
+      : []
     props.apply({...form,anchor:null,visual:null,visual_edits:finalEdits,operation:'visual',scope_change:true,
       title:'Изменения сайта',page,before:'Выбранные элементы',after:'Правок: '+finalEdits.length,
       change:finalEdits.map(edit=>describeEdit(edit,sitePages)).join('\n'),expected_result:'На сайте видны все перечисленные правки.',
-      acceptance_checks:['Проверьте перечисленные изменения на выбранных страницах.','Остальные элементы и ссылки сохранены.']})
+      acceptance_checks:existingChecks.length ? existingChecks : ['Проверьте перечисленные изменения на выбранных страницах.','Остальные элементы и ссылки сохранены.']})
   }
   const [hoverQueued,setHoverQueued]=useState('')
   const countForMode=(key:Mode)=>edits.filter(edit=>{
@@ -539,17 +542,22 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         'Остальные элементы, текст и адреса ссылок сохранены.',
       ])}
   }
+  const pendingDraft = !focus && !original ? buildDraftEdit() : null
+  const pendingItem: VisualEdit | null = pendingDraft?.visual
+    ? {visual: pendingDraft.visual, page: pendingDraft.page, before: pendingDraft.before, after: pendingDraft.after, pages: scope}
+    : null
+  const transferCount = edits.length + (pendingItem && !edits.some(e => editKey(e) === editKey(pendingItem)) ? 1 : 0)
   function commit(addToList = false){
     const next = buildDraftEdit()
     if(!next)return
     if(!addToList && replacing && !agreed)return
-    if(addToList || scope) addEdit(next, scope)
+    if(addToList) addEdit(next, scope)
+    else if(scope && next.visual) applyEdits({edit: next, pages: scope})
     else apply({...next, visual_edits: []})
   }
   function transferQueued(){
-    const current = !focus && !original ? buildDraftEdit() : null
-    if(current?.visual){
-      applyEdits({edit: current, pages: scope})
+    if(pendingDraft?.visual){
+      applyEdits({edit: pendingDraft, pages: scope})
       return
     }
     applyEdits()
@@ -813,16 +821,16 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
           needColor ?
           <p>Выберите цвет выше — примерка сразу появится на сайте.</p> :
           <p>Примерка видна только здесь. {focus?'Перед запуском проверьте карточку.':'Проверьте результат перед переносом.'}</p>}
-        {!focus && <button type="button" className={!queued && wholePage?'task-submit':'header-button'}
+        {!focus && <button type="button" className="header-button"
           disabled={uploading || !valid || !available || original} onClick={()=>commit(true)}>
           <Plus size={16}/>Добавить в список
         </button>}
         {queued && <button type="button" className="task-submit"
           disabled={stale || uploading} onClick={transferQueued}>
-          Перенести в карточку ({edits.length + (!focus && !original && valid && available && target && !edits.some(e=>e.visual.target===target.id && e.visual.effect===(block?'block':picture?pictureEffect:moving?'move':content?'content':effect)) ? 1 : 0)}) <ArrowRight size={16}/>
+          Перенести в карточку ({transferCount}) <ArrowRight size={16}/>
         </button>}
-        {!queued && !wholePage && <button type="button" className="task-submit"
-          disabled={uploading || !valid || !available || original || (!!replacing && !agreed)} onClick={()=>commit()}>
+        {!queued && <button type="button" className="task-submit"
+          disabled={uploading || !valid || !available || original || (!wholePage && !!replacing && !agreed)} onClick={()=>commit()}>
           {needColor ? 'Сначала выберите цвет' : 'Перенести в карточку'} <ArrowRight/>
         </button>}
       </div>
