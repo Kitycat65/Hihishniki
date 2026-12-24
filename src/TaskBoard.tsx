@@ -188,7 +188,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const hasSelection=Boolean(hasConcreteEdit || form.anchor)
   const activeTypeLabel=form.visual ? (EFFECT_TITLES[form.visual.effect] || 'Правка')
     : hasConcreteEdit ? (EFFECT_TITLES[form.operation] || 'Правка')
-    : marked ? 'Только ориентир' : ''
+    : marked ? 'Не выбрано действие' : ''
   const isHexColor=/^#[0-9a-f]{6}$/i.test(form.after.trim())
   const isImageEdit=form.visual?.effect==='image' && Boolean(form.after.trim())
   const isPixelMove=form.visual?.effect==='move'
@@ -197,13 +197,13 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const confirmReady=(!targets.length || consent===approved) && editable && !editingQuestions && (t.training || visual) && hasConcreteEdit && !unresolvedQuestions.length && checks.length>0 &&
     [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim()) &&
     (!color || /^#[0-9a-f]{6}$/i.test(form.after))
-  const nextBlocker = !hasSelection ? 'Выберите инструмент или элемент на сайте'
-    : marked ? 'Задайте конкретное изменение для выбранного элемента на сайте'
+  const nextBlocker = !hasSelection ? 'Нажмите «Выбрать на сайте» или выберите тип правки выше'
+    : marked ? 'Выберите, что именно сделать с этим элементом (цвет, текст или перемещение)'
     : editingQuestions ? 'Сохраните изменённые вопросы в черновик'
     : unresolvedQuestions.length ? `Ответьте на уточняющий вопрос слева (${unresolvedQuestions.length})`
     : targets.length && consent!==approved ? 'Подтвердите замену во всех выбранных местах'
-    : !checks.length ? 'Добавьте критерий приёмки'
-    : !confirmReady ? 'Проверьте обязательные поля в «Дополнительно»'
+    : !checks.length ? 'Добавьте хотя бы один пункт проверки перед приёмкой'
+    : !confirmReady ? 'Проверьте обязательные поля в «Название и детали задачи»'
     : ''
   const previewPrefix = home.preview + previewBase(t.live_preview_url)
   const updateCheck=(idx:number,val:string)=>setForm({
@@ -339,7 +339,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
               </div>}
               <div className="selection-actions">
                 <button type="button" className="header-button" disabled={locked} onClick={()=>openPicker(activeMode)}>
-                  <MousePointer2 size={14}/>{marked ? 'Задать правку на сайте' : 'Изменить на сайте'}
+                  <MousePointer2 size={14}/>{marked ? 'Выбрать, что изменить' : 'Изменить на сайте'}
                 </button>
                 {manual && <button type="button" className="quiet" disabled={locked} onClick={()=>{
                   setForm({...manual,answers:form.answers});setManual(null)
@@ -360,7 +360,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
           {/* Зона 2 · Критерии приёмки и доп. поля */}
           <section className="card-section">
             <div className="card-section-head">
-              <h3>Как проверить результат</h3>
+              <h3>Что проверим перед приёмкой</h3>
               {checks.length > 0 && <span className="card-chip card-chip-ready">{checks.length}</span>}
             </div>
 
@@ -368,15 +368,15 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
               {form.acceptance_checks.map((item,idx)=>(
                 <div key={idx} className="checklist-row">
                   <CheckCircle2 size={14} className="icon-ok"/>
-                  <input disabled={locked} aria-label={`Критерий приёмки ${idx+1}`} value={item}
-                    placeholder="Критерий проверки"
+                  <input disabled={locked} aria-label={`Пункт проверки ${idx+1}`} value={item}
+                    placeholder="Например: на карточке написано «500 ₽»"
                     onChange={e=>updateCheck(idx,e.target.value)}/>
-                  <button type="button" className="checklist-remove" aria-label="Удалить критерий" disabled={locked}
+                  <button type="button" className="checklist-remove" aria-label="Удалить пункт" disabled={locked}
                     onClick={()=>removeCheck(idx)}><X size={13}/></button>
                 </div>
               ))}
               <div className="checklist-add">
-                <input disabled={locked} value={newCheck} placeholder="Добавить критерий проверки…"
+                <input disabled={locked} value={newCheck} placeholder="Например: на карточке написано «500 ₽»"
                   onChange={e=>setNewCheck(e.target.value)}
                   onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addCheck()}}}/>
                 <button type="button" className="header-button" disabled={locked || !newCheck.trim()} onClick={addCheck}>
@@ -387,8 +387,8 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
 
             <details className="card-details">
               <summary>
-                <span>Дополнительно: описание и вопросы</span>
-                <small>{form.title.trim() || 'авто'}</small>
+                <span>Название и детали задачи</span>
+                <small>{form.title.trim() || 'заполнится само'}</small>
               </summary>
               <div className="card-details-body">
                 <div className="task-row">

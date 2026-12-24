@@ -36,8 +36,8 @@ const hints = {
 }
 type Props = {recommended?:Choice;initialMode?:PickerMode;task:Task; prefix:string; form:Edit; close:()=>void; apply:(next:Edit)=>void}
 const effects = [
-  {id:'background', title:'Фон', icon:PaintBucket},
-  {id:'text', title:'Текст', icon:Type},
+  {id:'background', title:'Цвет фона', icon:PaintBucket},
+  {id:'text', title:'Цвет текста', icon:Type},
   {id:'frame', title:'Рамка', icon:Square},
 ] as const
 const colors = [
@@ -169,8 +169,8 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
   const valid = block ? !!target?.canInsert && !blockError(caption,layout) : picture ? !!target?.canInsert && options.images.includes(caption) : moving ? !!destination : content ? !!target?.content && !!caption.trim() && !/[<>]/.test(caption) && caption.trim()!==target.content.trim() :
     focus==='year' ? /^[0-9]{4}$/.test(caption) && caption!==target?.text :
     focus==='label' ? caption.trim()!==target?.text && !!caption.trim() :
-    focus ? !!caption : !!color || (task.training && !form.visual && !suggestion && !form.scope_change)
-  const marking = task.training && !block && !picture && !moving && !focus && !content && !color && !form.visual && !suggestion && !form.scope_change
+    focus ? !!caption : !!color
+  const needColor = !block && !picture && !moving && !focus && !content && !!target && !color
   const name = colors.find(([hex])=>hex===color)?.[1] || 'Свой цвет'
   const shade=name==='Свой цвет'?color:name.toLowerCase()
   const description = effect==='frame'?'Рамка 3 пикселя, цвет — '+shade:labels[effect]+' — '+shade
@@ -436,7 +436,7 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
             <button aria-pressed={!!target.count} onClick={()=>setId(group.id)}>Все {group.count}</button>
           </div>}
           {task.training && page.name==='lesson.html' && <p className="pick-warning">Общий шаблон. Оформление изменится у всех занятий.</p>}
-          <h3>Что изменить</h3>
+          <h3>Что перекрасить</h3>
           <div className="pick-effects">
             {effects.map(({id:key,title,icon:Icon})=><button key={key} aria-pressed={key===effect}
               disabled={target.kind==='Изображение' && key!=='frame'}
@@ -461,11 +461,11 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
       <div className="pick-bottom">
         {replacing ? <label className="pick-agree"><input type="checkbox" checked={agreed}
           onChange={e=>setAgreed(e.target.checked)}/>Заменить текущую правку в карточке. Исходное сообщение сохранится.</label> :
-          target && marking ?
-          <p>Можно отметить элемент для уточнения или выбрать цвет для примерки.</p> :
-          <p>Примерка видна только здесь. {focus?'Перед запуском проверьте карточку.':'Проверьте ответы заказчика перед подтверждением.'}</p>}
+          needColor ?
+          <p>Выберите цвет выше — примерка сразу появится на сайте.</p> :
+          <p>Примерка видна только здесь. {focus?'Перед запуском проверьте карточку.':'Проверьте результат перед переносом.'}</p>}
         <button className="task-submit" disabled={uploading || !valid || !available || original || (!!replacing && !agreed)} onClick={commit}>
-          {marking?'Отметить в карточке':'Перенести в карточку'} <ArrowRight/></button>
+          {needColor ? 'Сначала выберите цвет' : 'Перенести в карточку'} <ArrowRight/></button>
       </div>
     </aside>
   </div>
