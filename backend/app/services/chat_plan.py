@@ -2,7 +2,7 @@
 import re
 
 from agent.blocks import parse_block, paired_draft
-from agent.cards import Blocked
+from agent.cards import Blocked, forbidden
 from agent.dialogue import BLOCK_QUESTIONS
 from agent.questions import COLORS
 from app.services.placement import placements
@@ -13,6 +13,40 @@ TITLES = {"table":"Расписание", "faq":"Вопросы и ответы"
 LABELS = {"content":"Заменить текст", "move":"Переместить элемент", "image":"Вставить изображение",
           "background":"Изменить фон", "text":"Изменить цвет текста", "frame":"Добавить рамку"}
 QUOTES = r'[«„"]([^»“”"]+)[»“”"]'
+
+
+def normalize_acceptance_checks(checks, *, max_items=20, max_length=400):
+    """Validate and deduplicate operator-supplied acceptance criteria."""
+    if not checks:
+        return []
+    cleaned = []
+    seen = set()
+    for raw in checks:
+        if not isinstance(raw, str):
+            raise Blocked("Критерии проверки должны быть текстом.")
+        item = " ".join(raw.split())
+        if not item:
+            continue
+        if len(item) > max_length:
+            raise Blocked(f"Критерий проверки не должен превышать {max_length} символов.")
+        if forbidden(item):
+            raise Blocked("Удаление, публикация и команды недоступны.")
+        key = item.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(item)
+        if len(cleaned) > max_items:
+            raise Blocked(f"Можно указать не более {max_items} критериев проверки.")
+    return cleaned
+
+
+def merge_acceptance_checks(existing, defaults):
+    """Keep explicit operator criteria first; fall back to defaults when none exist."""
+    base = normalize_acceptance_checks(existing)
+    if base:
+        return base
+    return normalize_acceptance_checks(defaults)
 
 
 def contains(text, phrase):
@@ -130,7 +164,7 @@ def block_value(tool, request, raw, generate):
     return value
 
 
-def plan_photo(files, path, location):
+def plan_photo(files, path, location, existing_checks=None):
     """Resolve the placement of an asset selected by the operator."""
     catalog = options(files)
     pages = catalog["pages"]
@@ -165,11 +199,14 @@ def plan_photo(files, path, location):
         operation="visual", visual=dict(target=item["id"], revision=catalog["revision"], effect=effect),
         page=page["title"], files=[page["name"]], title=title,
         before=item["kind"] + " · " + item["label"], after=path, change=change, expected_result=change,
-        acceptance_checks=["Проверьте фото на странице «" + page["title"] + "».", "Проверьте читаемость текста и сохранность ссылок."],
+        acceptance_checks=merge_acceptance_checks(
+            existing_checks,
+            ["Проверьте фото на странице «" + page["title"] + "».", "Проверьте читаемость текста и сохранность ссылок."],
+        ),
     ))
 
 
-def plan(files, tool, request, reply, prior, facts, generate=None):
+def plan(files, tool, request, reply, prior, facts, generate=None, existing_checks=None):
     """Carry unresolved location and value separately across clarification turns."""
     if re.search(r'\b(?:и|заодно|также)\s+(?:добав|замен|перенес|измен|помен|переимен|сдела|передвин)',request,re.I):
         return None
@@ -275,6 +312,9 @@ def plan(files, tool, request, reply, prior, facts, generate=None):
     target_files=["catalog.js"] if (effect=="content" and item.get("catalog_field")) else [name]
     card=dict(operation="visual",visual=visual,page=page["title"],files=target_files,title=title,
               before=item["kind"]+" · "+label,after=value,change=change,expected_result=result,
-              acceptance_checks=["Проверить результат на странице «"+page["title"]+"».",
-                                 "Соседние элементы и адреса ссылок сохранены."])
+              acceptance_checks=merge_acceptance_checks(
+                  existing_checks,
+                  ["Проверить результат на странице «"+page["title"]+"».",
+                   "Соседние элементы и адреса ссылок сохранены."],
+              ))
     return dict(data,need="value",card=card)

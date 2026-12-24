@@ -3,7 +3,7 @@ import { loadHome, uploadSite, ZipEncodingRequired, type ZipEncoding } from './s
 import ProjectPanel from './features/projects/ProjectPanel'
 import { ChartColumn, Menu } from 'lucide-react'
 import SiteFolders from './features/projects/SiteFolders'
-import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown } from 'lucide-react'
+import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown, ClipboardCheck } from 'lucide-react'
 import { useDictation } from './shared/hooks/useDictation'
 import logo from './assets/logo_01.png'
 import { api, names, previewUrl, type Home, type Item, type Task, type Review, type Undo } from './shared/api'
@@ -80,9 +80,10 @@ function GrowingTextarea(
 function Landing({home,busy,create}:{
   home: Home
   busy: boolean
-  create: (text: string, mode: 'free' | 'strict', photo?: File) => void
+  create: (text: string, mode: 'free' | 'strict', photo?: File, acceptanceChecks?: string[]) => void
 }) {
   const [input,setInput]=useState('')
+  const [criteria,setCriteria]=useState('')
   const [chosen,setChosen]=useState('')
   const [voiceOpen,setVoiceOpen]=useState(false)
   const voice=useDictation(busy,input,text=>{setInput(text);setChosen('')})
@@ -98,9 +99,15 @@ function Landing({home,busy,create}:{
     setRequestMode(mode)
     localStorage.setItem('request-mode', mode)
   }
-  const canSend = !blocked && (!!input.trim() || !!photo.file)
+  const criteriaList = criteria.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
+  const strictCriteriaMissing = requestMode === 'strict' && criteriaList.length === 0
+  const canSend = !blocked && (!!input.trim() || !!photo.file) && !strictCriteriaMissing
   function send() {
-    if(canSend)create(input,requestMode,photo.file)
+    if(canSend){
+      create(input,requestMode,photo.file,requestMode==='strict'?criteriaList:undefined)
+    }else if(strictCriteriaMissing && (input.trim() || photo.file)){
+      document.getElementById('strict-criteria-input')?.focus()
+    }
   }
   return <div className="workspace site-enter">
     <section className="chat-panel welcome">
@@ -238,6 +245,55 @@ function Landing({home,busy,create}:{
               }
             }}/>
           <PastedPhoto draft={photo} disabled={blocked}/>
+          {requestMode === 'strict' && (
+            <div className={'strict-criteria' + (strictCriteriaMissing && input.trim() ? ' is-missing' : '')}>
+              <div className="strict-criteria-head">
+                <label className="strict-criteria-label" htmlFor="strict-criteria-input">
+                  <ClipboardCheck size={14} aria-hidden="true"/>
+                  <span>Критерии проверки</span>
+                  <span className="card-required-mark" aria-hidden="true">*</span>
+                </label>
+                <span className={'card-chip ' + (criteriaList.length > 0 ? 'card-chip-ready' : 'card-chip-warn')}>
+                  {criteriaList.length > 0 ? `Заполнено · ${criteriaList.length}` : 'Обязательно'}
+                </span>
+              </div>
+              <textarea
+                id="strict-criteria-input"
+                className="strict-criteria-input"
+                rows={2}
+                maxLength={1500}
+                required
+                aria-required="true"
+                disabled={busy}
+                value={criteria}
+                placeholder="Как проверить результат? По одному критерию на строку, например: На каждой карточке кнопка «Перейти»; ссылки сохранены"
+                onChange={e => setCriteria(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    send()
+                  }
+                }}
+              />
+              <div className="strict-criteria-foot">
+                <span className={strictCriteriaMissing && input.trim() ? 'strict-criteria-warn' : ''}>
+                  {strictCriteriaMissing
+                    ? 'Без заполнения «Критериев проверки» отправка в строгом режиме заблокирована.'
+                    : 'Каждый критерий попадёт в карточку ТЗ и чек-лист приёмки.'}
+                </span>
+                {strictCriteriaMissing && (
+                  <button
+                    type="button"
+                    className="strict-criteria-preset"
+                    disabled={busy}
+                    onClick={() => setCriteria('Результат соответствует ТЗ; соседние элементы и ссылки сохранены.')}
+                  >
+                    + Базовый критерий
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           <div className="chat-toolbar">
             {home.messages.length>0 && <span>Примеры</span>}
             <div className="examples">{home.messages.map(m=><button key={m.id}
@@ -261,7 +317,8 @@ function Landing({home,busy,create}:{
                 : <Mic size={16}/>
               }
             </button>
-            <button className="send-button" aria-label="Создать карточку" title="Создать карточку"
+            <button className="send-button" aria-label="Создать карточку"
+              title={strictCriteriaMissing ? 'Заполните обязательную секцию «Критерии проверки»' : 'Создать карточку'}
               disabled={!canSend} onClick={send}><SendHorizontal size={18}/></button>
           </div>
           {voiceOpen && <div className="voice-panel">
@@ -717,13 +774,14 @@ export default function App() {
             key={reset}
             home={home}
             busy={locked || overview}
-            create={(text, mode, photo) =>
+            create={(text, mode, photo, acceptanceChecks) =>
               act(async () => {
                 const newTask = await api<Task>('tasks', {
                   text,
                   project_id: activeSite.id,
                   request_mode: mode,
-                  photo: photo ? await uploadChatPhoto(activeSite.id,photo) : undefined
+                  photo: photo ? await uploadChatPhoto(activeSite.id,photo) : undefined,
+                  ...(mode === 'strict' ? { acceptance_checks: acceptanceChecks ?? [] } : {})
                 })
 
                 setExpanded(undefined)

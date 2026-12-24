@@ -28,7 +28,7 @@ from app.routers import projects as project_api
 from app.routers import tasks
 from app.schemas import AttemptRejectRequest, RollbackConfirmRequest, TaskCreate, TaskDeclineRequest
 from app.seed import seed_initial_data, load_case_messages
-from app.services.chat_plan import plan as plan_visual, plan_photo
+from app.services.chat_plan import plan as plan_visual, plan_photo, normalize_acceptance_checks
 from app.services.review import automatic_checks, examine
 from app.services.checked import check_card, checked_generator, live
 from app.services.fsm import log_audit
@@ -59,6 +59,7 @@ class Input(BaseModel):
     project_id: int | None = Field(default=None, gt=0)
     request_mode: Literal["free", "strict"] = "strict"
     photo: str | None = Field(default=None, max_length=180)
+    acceptance_checks: list[str] = Field(default_factory=list, max_length=20)
 
 
 class ArchiveInput(BaseModel):
@@ -520,7 +521,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             db.commit()
         return {"archived": body.archived}
 
-    def _create_draft(db, text: str, project_id: int | None, request_mode: str, photo: str | None = None) -> Task:
+    def _create_draft(db, text: str, project_id: int | None, request_mode: str, photo: str | None = None,
+                      acceptance_checks: list[str] | None = None) -> Task:
         mid = next((
             m["id"] for m in load_case_messages()
             if m["message"].strip().casefold() == text.strip().casefold()
@@ -553,6 +555,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                 c["unresolved_critical_questions"] = c["questions"]
             c["title"] = result.card.get("title", "")
             reply = "Ответьте на вопросы или выберите элемент на сайте, чтобы уточнить задачу."
+        if acceptance_checks:
+            c["acceptance_checks"] = list(acceptance_checks)
 
         out = tasks.create_task(
             TaskCreate(**c, project_id=project_id),
@@ -569,9 +573,13 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
     @app.post("/api/tasks")
     def create(body: Input):
         require(body.text.strip() or body.photo, "Напишите пожелание или прикрепите фото.")
+        effective_mode = "free" if body.photo else body.request_mode
+        clean_checks = normalize_acceptance_checks(body.acceptance_checks)
+        if effective_mode == "strict" and "acceptance_checks" in body.model_fields_set and not clean_checks:
+            raise Blocked("В строгом режиме укажите хотя бы один критерий проверки.")
         with write, SessionLocal() as db:
             task = _create_draft(db, body.text if body.text.strip() else "Прикреплено фото.", body.project_id,
-                                 "free" if body.photo else body.request_mode, body.photo)
+                                 effective_mode, body.photo, acceptance_checks=clean_checks)
             db.commit()
             return status(task)
 
@@ -674,7 +682,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             files = live(slug)
             require(photo in images(files), "Фото не найдено в библиотеке этого сайта.")
             location = " ".join(filter(None, (prior.get("photo_location") or prior.get("location") or turns[0], reply)))
-            planned = plan_photo(files, photo, location)
+            planned = plan_photo(files, photo, location, existing_checks=state["acceptance_checks"])
             tool = "image"
         elif generic and tool!="ask" and not (state["training"] and tool in ("style","content")
                 and any("кноп" in m.casefold() or "далее" in m.casefold() for m in turns)
@@ -685,7 +693,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                         "Сайт изменился. Повторно выберите элемент в редакторе.")
             try:
                 planned = plan_visual(files,tool,turns[0],reply,prior,facts,
-                                      editor.generate if mode=="local-qwen3:8b" else None)
+                                      editor.generate if mode=="local-qwen3:8b" else None,
+                                      existing_checks=state["acceptance_checks"])
             except Blocked:
                 planned = None
         with write, SessionLocal() as db:

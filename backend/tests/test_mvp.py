@@ -184,6 +184,30 @@ class Flow(unittest.TestCase):
         self.assertTrue(len(cat_buttons) >= 2)
         self.assertTrue(all(b.get("context") and " · " in b["label"] for b in cat_buttons))
 
+    def test_strict_mode_acceptance_checks_validation_and_persistence(self):
+        from app.services.chat_plan import merge_acceptance_checks
+
+        # Empty or whitespace-only acceptance_checks submitted in strict mode are rejected (422)
+        self.send("", {"text": "Изменить подпись кнопки.", "request_mode": "strict", "acceptance_checks": []}, 422)
+        self.send("", {"text": "Изменить подпись кнопки.", "request_mode": "strict", "acceptance_checks": ["   "]}, 422)
+        # Forbidden commands inside criteria are blocked
+        self.send("", {"text": "Изменить цвет.", "request_mode": "strict", "acceptance_checks": ["Удали старые файлы"]}, 422)
+        # Valid strict criteria are trimmed, deduplicated, and persisted on the task
+        created = self.send("", {
+            "text": "В каталоге на всех карточках вместо «Далее» напишите «Перейти».",
+            "request_mode": "strict",
+            "acceptance_checks": ["  На карточках кнопка «Перейти»  ", "Ссылки сохранены", "на карточках кнопка «перейти»"],
+        })
+        self.assertEqual(created["acceptance_checks"], ["На карточках кнопка «Перейти»", "Ссылки сохранены"])
+        fetched = self.client.get(f"/api/tasks/{created['id']}").json()
+        self.assertEqual(fetched["acceptance_checks"], ["На карточках кнопка «Перейти»", "Ссылки сохранены"])
+        # Free mode does not block empty acceptance_checks on creation
+        free_task = self.send("", {"text": "Поменять заголовок.", "request_mode": "free", "acceptance_checks": []})
+        self.assertEqual(free_task["request_mode"], "free")
+        # chat_plan preserves explicit operator checks and falls back to defaults when empty
+        self.assertEqual(merge_acceptance_checks(["Мой критерий"], ["Дефолт"]), ["Мой критерий"])
+        self.assertEqual(merge_acceptance_checks([], ["Дефолт"]), ["Дефолт"])
+
     def test_visual_batch_keeps_target_after_inserting_section(self):
         from app.services.visual import compile_visual_batch, options
 

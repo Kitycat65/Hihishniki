@@ -7,7 +7,7 @@ import ScopeExtension from './scope-extension/ScopeExtension'
 import type { ScopeExtensionState } from './scope-extension/types'
 import {
   MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save, ExternalLink,
-  Palette, Move, Type, FileImage, SquarePlus, CheckCircle2, CircleAlert, Plus, X
+  Palette, Move, Type, FileImage, SquarePlus, CheckCircle2, CircleAlert, Plus, X, ClipboardCheck
 } from 'lucide-react'
 import { names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from '../../shared/api'
 import { CardSummary } from '../projects/Journal'
@@ -73,7 +73,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const editable=pending && !t.forbidden
   const canRun=['confirmed','rejected'].includes(t.status)
   const last=t.attempts.at(-1)
-  const checks=form.acceptance_checks.map(s=>s.trim()).filter(Boolean)
+  const checks=[...form.acceptance_checks, newCheck].map(s=>s.trim()).filter(Boolean)
   const [edits,setEdits]=useState<Record<string,string>>({})
   const [extra,setExtra]=useState<string[]>([])
   const editingQuestions=!!Object.keys(edits).length || !!extra.length
@@ -118,7 +118,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const canConfirm=(!targets.length || consent===approved) && editable && !editingQuestions && (t.training || visual) && !marked && !missing.length && checks.length>0 &&
     [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim()) &&
     (!color || /^#[0-9a-f]{6}$/i.test(form.after))
-  const dirty=editingQuestions || JSON.stringify(form)!==JSON.stringify(fields(t))
+  const dirty=editingQuestions || Boolean(newCheck.trim()) || JSON.stringify(form)!==JSON.stringify(fields(t))
   const locked=Boolean(busy)
   const rebuild=editable && t.training && !visual && !form.anchor && !missing.length && !form.after && !!t.questions.length
   const statusText:Record<string,string>={
@@ -205,7 +205,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     : editingQuestions ? 'Сохраните изменённые вопросы в черновик'
     : unresolvedQuestions.length ? `Ответьте на уточняющий вопрос слева (${unresolvedQuestions.length})`
     : targets.length && consent!==approved ? 'Подтвердите замену во всех выбранных местах'
-    : !checks.length ? 'Добавьте хотя бы один пункт проверки перед приёмкой'
+    : !checks.length ? 'Заполните обязательную секцию «Критерии проверки»'
     : !confirmReady ? 'Проверьте обязательные поля в «Название и детали задачи»'
     : ''
   const previewPrefix = home.preview + previewBase(t.live_preview_url)
@@ -361,29 +361,42 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
             {form.scope_change && <p className="card-inline-warn">Правка отличается от исходного шаблона — сверьте с заказчиком.</p>}
           </section>
 
-          {/* Зона 2 · Критерии приёмки и доп. поля */}
-          <section className="card-section">
+          {/* Зона 2 · Обязательные критерии проверки и доп. поля */}
+          <section className={'card-section' + (!checks.length ? ' is-missing' : '')} aria-labelledby="criteria-section-heading">
             <div className="card-section-head">
-              <h3>Что проверим перед приёмкой</h3>
-              {checks.length > 0 && <span className="card-chip card-chip-ready">{checks.length}</span>}
+              <h3 id="criteria-section-heading">
+                <ClipboardCheck size={15} aria-hidden="true"/>
+                <span>Критерии проверки</span>
+                <span className="card-required-mark" aria-hidden="true">*</span>
+              </h3>
+              <span className={'card-chip ' + (checks.length > 0 ? 'card-chip-ready' : 'card-chip-warn')}>
+                {checks.length > 0 ? `Заполнено · ${checks.length}` : 'Обязательно'}
+              </span>
             </div>
+
+            {!checks.length && (
+              <p className="card-inline-warn">
+                Обязательная секция: укажите хотя бы один критерий проверки — без него подтверждение и отправка заблокированы.
+              </p>
+            )}
 
             <div className="checklist-editor">
               {form.acceptance_checks.map((item,idx)=>(
                 <div key={idx} className="checklist-row">
                   <CheckCircle2 size={14} className="icon-ok"/>
-                  <input disabled={locked} aria-label={`Пункт проверки ${idx+1}`} value={item}
+                  <input disabled={locked} aria-label={`Критерий проверки ${idx+1}`} value={item}
                     placeholder="Например: на карточке написано «500 ₽»"
                     onChange={e=>updateCheck(idx,e.target.value)}/>
-                  <button type="button" className="checklist-remove" aria-label="Удалить пункт" disabled={locked}
+                  <button type="button" className="checklist-remove" aria-label="Удалить критерий" disabled={locked}
                     onClick={()=>removeCheck(idx)}><X size={13}/></button>
                 </div>
               ))}
               <div className="checklist-add">
-                <input disabled={locked} value={newCheck} placeholder="Например: на карточке написано «500 ₽»"
+                <input disabled={locked} aria-label="Новый критерий проверки" required={!form.acceptance_checks.some(s=>s.trim())}
+                  value={newCheck} placeholder="Например: на карточке написано «500 ₽», ссылки сохранены"
                   onChange={e=>setNewCheck(e.target.value)}
                   onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addCheck()}}}/>
-                <button type="button" className="header-button" disabled={locked || !newCheck.trim()} onClick={addCheck}>
+                <button type="button" className="header-button" aria-label="Добавить критерий проверки" disabled={locked || !newCheck.trim()} onClick={addCheck}>
                   <Plus size={14}/>
                 </button>
               </div>

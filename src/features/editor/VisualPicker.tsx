@@ -402,6 +402,10 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         }
       }
     }
+    const existingChecks = task.request_mode === 'strict'
+      ? form.acceptance_checks.map(s=>s.trim()).filter(Boolean)
+      : []
+    const keepChecks = (defaults: string[]) => existingChecks.length ? existingChecks : defaults
     if(focus && values){
       const next:Edit={...form,answers,anchor:{revision,target:target.id,label:target.label},scope_change:changedScope,
         visual:null,operation:focus,page:values.page,before:target.text!,after:caption.trim()}
@@ -410,15 +414,15 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         if(focus==='label'){
           next.change='На всех карточках каталога заменить «'+next.before+'» на «'+next.after+'».'
           next.expected_result='На каждой карточке кнопка «'+next.after+'».'
-          next.acceptance_checks=['На всех кнопках подпись «'+next.after+'».','Адреса ссылок сохранены.']
+          next.acceptance_checks=keepChecks(['На всех кнопках подпись «'+next.after+'».','Адреса ссылок сохранены.'])
         }else if(focus==='year'){
           next.change='В подвале четырёх страниц заменить год '+next.before+' на '+next.after+'.'
           next.expected_result='Внизу каждой страницы указан '+next.after+' год.'
-          next.acceptance_checks=['На всех страницах указан '+next.after+' год.','Остальной текст сохранён.']
+          next.acceptance_checks=keepChecks(['На всех страницах указан '+next.after+' год.','Остальной текст сохранён.'])
         }else{
           next.change=values.change
           next.expected_result=values.expected_result
-          next.acceptance_checks=values.acceptance_checks
+          next.acceptance_checks=keepChecks(values.acceptance_checks)
         }
       }
       save(next)
@@ -430,7 +434,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
       save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:position,
         visual:{revision,target:target.id,effect:'move'},title:'Переместить · '+target.label,
         change:before+'. '+target.move.value+' → '+position+'.',expected_result:scope+'. '+before+'. '+position+'.',
-        acceptance_checks:['Новое место — '+position+'.','Текст и ссылки сохранены. Элементы не перекрывают друг друга.']})
+        acceptance_checks:keepChecks(['Новое место — '+position+'.','Текст и ссылки сохранены. Элементы не перекрывают друг друга.'])})
       return
     }
     if(block){
@@ -439,7 +443,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         visual:{revision,target:target.id,effect:'block',layout},title:layouts[layout]+' · '+heading,
         change:'Разместить блок «'+heading+'» после «'+target.label+'». Формат — '+layouts[layout]+'.',
         expected_result:'Под выбранным элементом виден блок «'+heading+'».',
-        acceptance_checks:['Проверьте текст и порядок строк блока.','Строки с пометкой * выделены жирным. Остальной текст сохранён.']})
+        acceptance_checks:keepChecks(['Проверьте текст и порядок строк блока.','Строки с пометкой * выделены жирным. Остальной текст сохранён.'])})
       return
     }
     if(picture){
@@ -447,7 +451,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         visual:{revision,target:target.id,effect:pictureEffect},title:labels[pictureEffect]+' · '+target.label,
         change:pictureBackground?'Установить '+caption+' фоном для «'+target.label+'».':'Разместить '+caption+' после «'+target.label+'».',
         expected_result:pictureBackground?'На выбранном фоне видна фотография.':'Картинка видна сразу под выбранным элементом.',
-        acceptance_checks:[pictureBackground?'Фото заполняет фон, текст остаётся читаемым.':'Изображение видно целиком.','Текст и ссылки сохранены.']})
+        acceptance_checks:keepChecks([pictureBackground?'Фото заполняет фон, текст остаётся читаемым.':'Изображение видно целиком.','Текст и ссылки сохранены.'])})
       return
     }
     if(content){
@@ -455,7 +459,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
       save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after,
         visual:{revision,target:target.id,effect:'content',...(copies.length?{copies}:{})},title:'Изменить текст · '+target.label,
         change:before+'. Заменить текст на «'+after+'».',expected_result:'На странице виден текст «'+after+'».',
-        acceptance_checks:[copies.length?'Проверить все места замены · '+(copies.length+1):'Изменён только выбранный текст.','Ссылки и оформление сохранены.']})
+        acceptance_checks:keepChecks([copies.length?'Проверить все места замены · '+(copies.length+1):'Изменён только выбранный текст.','Ссылки и оформление сохранены.'])})
       return
     }
     if(!color){
@@ -467,7 +471,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     save({...form,answers,scope_change:changedScope,anchor:null,visual:{revision,target:target.id,effect},operation:'visual',
       page:page.title,before,after:color,title:labels[effect]+' · '+target.label,
       change,expected_result:resultScope+'. '+description+'. '+(effect==='frame'?'Рамка видна по всему контуру.':'Текст легко читается.'),
-      acceptance_checks:[description+'.','Остальные элементы, текст и адреса ссылок сохранены.']})
+      acceptance_checks:keepChecks([description+'.','Остальные элементы, текст и адреса ссылок сохранены.'])})
   }
   return <div className="pick-layout">
     <div className="pick-canvas">
