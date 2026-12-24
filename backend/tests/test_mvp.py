@@ -559,9 +559,9 @@ class Flow(unittest.TestCase):
                 '<p>Текст</p><p>Текст</p><img alt="Парк" src="park.png"></main></body></html>')
         files = {'about.html':html}
         elements = targets(files, 'about.html')
-        self.assertEqual([x['kind'] for x in elements], ['Заголовок','Текст','Текст','Изображение'])
+        self.assertEqual([x['kind'] for x in elements], ['Заголовок','Текст','Текст','Изображение','Фон страницы'])
         self.assertNotEqual(elements[1]['selector'],elements[2]['selector'])
-        image = elements[-1]
+        image = next(x for x in elements if x['kind'] == 'Изображение')
         card = dict(page='О центре',files=['about.html'],before='Изображение · Парк',after='#B91C1C',
                     visual=dict(target=image['id'],revision=snapshot_hash(files),effect='frame'))
         output = visual_html(card,files)['about.html']
