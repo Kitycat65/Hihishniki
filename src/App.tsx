@@ -38,6 +38,45 @@ function ChatRow({chat, current, locked, archived = false, open, changeArchive}:
   </div>
 }
 
+function GrowingTextarea(
+  props: React.ComponentPropsWithoutRef<'textarea'>
+) {
+  const field = useRef<HTMLTextAreaElement>(null)
+  const measure = useRef<HTMLTextAreaElement>(null)
+
+  useLayoutEffect(() => {
+    const area = field.current!
+    const copy = measure.current!
+
+    const fit = () => {
+      area.style.height = copy.scrollHeight + 'px'
+    }
+
+    fit()
+
+    const observer = new ResizeObserver(fit)
+    observer.observe(copy)
+
+    return () => observer.disconnect()
+  }, [props.value])
+
+  return (
+    <div className="draft-field">
+      <textarea {...props} ref={field} />
+
+      <textarea
+        ref={measure}
+        className="chat-textarea draft-measure"
+        rows={1}
+        value={props.value}
+        readOnly
+        aria-hidden="true"
+        tabIndex={-1}
+      />
+    </div>
+  )
+}
+
 function Landing({home,busy,create}:{
   home: Home
   busy: boolean
@@ -188,7 +227,7 @@ function Landing({home,busy,create}:{
           </p>
         </div>
         <div className="chat-input">
-          <textarea className="chat-textarea" placeholder="Напишите пожелание заказчика или надиктуйте голосом" aria-label="Исходное сообщение"
+          <GrowingTextarea className="chat-textarea" placeholder="Напишите пожелание заказчика или надиктуйте голосом" aria-label="Исходное сообщение"
             rows={3} maxLength={4000} value={voice.preview || input} disabled={busy} readOnly={voice.active}
             onChange={e=>{setInput(e.target.value);setChosen('')}}
             onPaste={blocked ? undefined : photo.paste}
@@ -204,10 +243,24 @@ function Landing({home,busy,create}:{
             <div className="examples">{home.messages.map(m=><button key={m.id}
               className={'tool-button '+(chosen===m.id?'selected':'')} disabled={blocked} title={m.text}
               onClick={()=>{setInput(m.text);setChosen(m.id)}}>{m.id}</button>)}</div>
-            <button type="button" className={'tool-button '+(voiceOpen?'selected':'')}
-              aria-label={voice.active?'Отменить диктовку':'Голосовой ввод'} aria-expanded={voiceOpen}
-              title={voice.active?'Отменить диктовку':'Голосовой ввод'} disabled={busy}
-              onClick={()=>{voice.cancel();setVoiceOpen(!voiceOpen)}}>{voice.active?<X size={16}/>:<Mic size={16}/>}</button>
+            <button
+              type="button"
+              className={'tool-button '+(voiceOpen?'selected':'')}
+              data-listening={voice.phase === 'listening'}
+              aria-label={voice.active?'Отменить диктовку':'Голосовой ввод'}
+              aria-expanded={voiceOpen}
+              title={voice.active?'Отменить диктовку':'Голосовой ввод'}
+              disabled={busy}
+              onClick={()=>{
+                voice.cancel()
+                setVoiceOpen(!voiceOpen)
+              }}
+            >
+              {voice.active && voice.phase !== 'listening'
+                ? <X size={16}/>
+                : <Mic size={16}/>
+              }
+            </button>
             <button className="send-button" aria-label="Создать карточку" title="Создать карточку"
               disabled={!canSend} onClick={send}><SendHorizontal size={18}/></button>
           </div>
