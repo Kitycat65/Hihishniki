@@ -1,5 +1,5 @@
 import {useLayoutEffect, useRef, useState} from 'react'
-import type {Task} from './api'
+import type {Task} from '../../shared/api'
 import './PageCheck.css'
 
 type Button = {id:string|null; href:string; title:string; label:string; color:string}

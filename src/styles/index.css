@@ -29,7 +29,7 @@
 }
 
 body {
-  background-image: url('./assets/fon.png');
+  background-image: url('../assets/fon.png');
   background-repeat: no-repeat;
   background-size: cover;
   color: var(--theme-text, #e0e0e0);

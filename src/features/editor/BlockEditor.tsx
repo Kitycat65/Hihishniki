@@ -1,6 +1,6 @@
-import {blockError,layouts} from './blockText'
+import {blockError,layouts} from '../../shared/blockText'
 import {useState} from 'react'
-import {api,type Layout} from './api'
+import {api,type Layout} from '../../shared/api'
 
 type Suggestion = {value:string} | {question:string}
 

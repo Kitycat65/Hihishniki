@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { compareProposals, earlierRejections } from '../../src/attempt-comparison/compare.ts'
-import { lineDiff } from '../../src/attempt-comparison/lineDiff.ts'
+import { compareProposals, earlierRejections } from '../../src/features/review/attempt-comparison/compare.ts'
+import { lineDiff } from '../../src/features/review/attempt-comparison/lineDiff.ts'
 
 const file = (path, after, before = 'Исходный текст\n') => ({ path, before, after })
 const attempt = (number, files, extra = {}) => ({

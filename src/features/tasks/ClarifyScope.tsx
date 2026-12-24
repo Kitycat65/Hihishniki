@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { AlertTriangle, ArrowUpRight, CornerDownLeft, FilePlus2, Link2 } from 'lucide-react'
-import { names, time, type Task } from './api'
+import { names, time, type Task } from '../../shared/api'
 import './ClarifyScope.css'
 
 type Props = {

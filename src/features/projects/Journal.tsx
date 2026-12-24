@@ -3,7 +3,7 @@ import {
   ArrowLeft, ArrowRight, Bot, CheckCircle2, Clock, ExternalLink,
   GitBranch, GitCommitHorizontal, RefreshCw, RotateCcw, Undo2, UserCheck
 } from 'lucide-react'
-import { api, names, previewUrl, time, type Card, type Site, type Task } from './api'
+import { api, names, previewUrl, time, type Card, type Site, type Task } from '../../shared/api'
 import './Journal.css'
 
 export type ProjectJournalEntry = {

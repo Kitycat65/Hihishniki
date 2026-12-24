@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BlockEditor } from './BlockEditor'
 import { ToolChoice } from './ToolChoice'
-import {locate,type Choice} from './toolHints'
-import { blockError,layouts } from './blockText'
+import {locate,type Choice} from '../../shared/toolHints'
+import { blockError,layouts } from '../../shared/blockText'
 import { SquarePlus, FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type, Plus, X } from 'lucide-react'
-import { api, pagePath, previewBase, uploadAsset, type Layout, type Edit, type Effect, type Task, type VisualEdit } from './api'
-import { PREVIEW_SIZES, readPreviewSize, savePreviewSize, scaleFrame } from './previewViewport'
-import { Window } from './Result'
+import { api, pagePath, previewBase, uploadAsset, type Layout, type Edit, type Effect, type Task, type VisualEdit } from '../../shared/api'
+import { PREVIEW_SIZES, readPreviewSize, savePreviewSize, scaleFrame } from '../../shared/previewViewport'
+import { Window } from '../review/Result'
 import { createPortal } from 'react-dom'
 
 const pixelCoords = /^Слева (-?\d{1,4})px, сверху (-?\d{1,4})px$/

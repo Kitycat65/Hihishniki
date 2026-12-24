@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { readPreviewSize, scaleFrame } from './previewViewport'
+import { readPreviewSize, scaleFrame } from '../../shared/previewViewport'
 import FreeChat from './FreeChat'
-import VisualPicker, { type PickerMode } from './VisualPicker'
+import VisualPicker, { type PickerMode } from '../editor/VisualPicker'
 import ClarifyScope from './ClarifyScope'
 import ScopeExtension from './scope-extension/ScopeExtension'
 import type { ScopeExtensionState } from './scope-extension/types'
@@ -9,8 +9,8 @@ import {
   MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save, ExternalLink,
   Palette, Move, Type, FileImage, SquarePlus, CheckCircle2, CircleAlert, Plus, X
 } from 'lucide-react'
-import { names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from './api'
-import { CardSummary } from './Journal'
+import { names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from '../../shared/api'
+import { CardSummary } from '../projects/Journal'
 import { ChatPhoto } from './ChatPhoto'
 
 const QUICK_TOOLS: readonly [PickerMode, string, typeof Palette][] = [

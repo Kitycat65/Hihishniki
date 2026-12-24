@@ -2,7 +2,7 @@ import {PageCheck} from './PageCheck'
 import {PreviewPair} from './PreviewPair'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CodeXml, Eye, X, Check, History, Undo2 } from 'lucide-react'
-import { api, type Verification, type Opinion, names, previewUrl, type Attempt, type FileDiff, type Task, type Undo } from './api'
+import { api, type Verification, type Opinion, names, previewUrl, type Attempt, type FileDiff, type Task, type Undo } from '../../shared/api'
 import AttemptComparison from './attempt-comparison/AttemptComparison'
 
 export type Comparison = (Verification & {kind:'review'; attempt:Attempt; token:string})

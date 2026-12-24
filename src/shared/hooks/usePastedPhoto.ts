@@ -1,5 +1,5 @@
 import { useState, type ClipboardEvent } from 'react'
-import { uploadAsset } from './api'
+import { uploadAsset } from '../api'
 
 const extensions: Record<string, string> = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',

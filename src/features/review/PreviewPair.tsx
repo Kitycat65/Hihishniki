@@ -1,7 +1,7 @@
 import {useLayoutEffect, useRef, useState} from 'react'
 import {ChevronLeft, ChevronRight, ScanLine, Link2} from 'lucide-react'
-import {selectedLessonPages,type Task} from './api'
-import { PREVIEW_SIZES, readPreviewSize, savePreviewSize, scaleFrame } from './previewViewport'
+import {selectedLessonPages,type Task} from '../../shared/api'
+import { PREVIEW_SIZES, readPreviewSize, savePreviewSize, scaleFrame } from '../../shared/previewViewport'
 import './PreviewPair.css'
 
 type Props={task:Task;path:string;left:string;right:string;caption:string;reverse:boolean}

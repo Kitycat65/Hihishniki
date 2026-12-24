@@ -1,4 +1,4 @@
-import type { Attempt } from '../api'
+import type { Attempt } from '../../../shared/api'
 
 type SavedFile = { path: string; before?: string | null; after?: string | null }
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { X } from 'lucide-react'
-import { pagePath } from './api'
-import type { usePastedPhoto } from './usePastedPhoto'
+import { pagePath } from '../../shared/api'
+import type { usePastedPhoto } from '../../shared/hooks/usePastedPhoto'
 import './ChatPhoto.css'
 
 function DraftThumbnail({file}: {file: File}) {

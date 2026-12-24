@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {Sparkles} from 'lucide-react'
-import {api,type Layout} from './api'
-import {locate,toolNames,type Choice,type Page} from './toolHints'
+import {api,type Layout} from '../../shared/api'
+import {locate,toolNames,type Choice,type Page} from '../../shared/toolHints'
 
 export function ToolChoice({id,hint,local,pages,text,choose}:{
   id:number;hint:Choice;local:boolean;pages:Page[];text:string

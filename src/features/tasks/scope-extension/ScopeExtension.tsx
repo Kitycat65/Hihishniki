@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Check, Expand, FilePlus2, ShieldAlert, X } from 'lucide-react'
-import { api, time, type Task } from '../api'
+import { api, time, type Task } from '../../../shared/api'
 import type { ScopeExtensionCandidatesResponse, ScopeExtensionState } from './types'
 import './ScopeExtension.css'
 

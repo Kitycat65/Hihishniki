@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {ArrowLeft, Download, Eye, FilePenLine, Printer, RefreshCw, X} from 'lucide-react'
-import {api} from '../api'
+import {api} from '../../../shared/api'
 import {documentData, reconcile, start, type Draft, type Report} from './model'
 import {asHtml, asText, download, originalText} from './export'
 import {Selection} from './Selection'

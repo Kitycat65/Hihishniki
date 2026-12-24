@@ -1,9 +1,9 @@
 import {useEffect,useRef,useState} from 'react'
 import {Bot,ClipboardList,SendHorizontal} from 'lucide-react'
-import {toolNames} from './toolHints'
-import {previewBase,type Task} from './api'
+import {toolNames} from '../../shared/toolHints'
+import {previewBase,type Task} from '../../shared/api'
 import {ChatPhoto,PastedPhoto} from './ChatPhoto'
-import {usePastedPhoto} from './usePastedPhoto'
+import {usePastedPhoto} from '../../shared/hooks/usePastedPhoto'
 
 type Props={
   task:Task; prefix:string; test:boolean; busy:string; ready:boolean; open:()=>void; confirm:(preview:boolean)=>void

@@ -1,8 +1,8 @@
 // Node 24, from the repository root: node --test qa/customer-report/logic.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {start,search,documentData,reconcile} from '../../src/customer-report/model.ts'
-import {asHtml,asText,originalText} from '../../src/customer-report/export.ts'
+import {start,search,documentData,reconcile} from '../../src/features/projects/customer-report/model.ts'
+import {asHtml,asText,originalText} from '../../src/features/projects/customer-report/export.ts'
 
 const raw = 'Точное обращение, не для передачи'
 const sample = {id:12,page:'Каталог',title:'Текст кнопки',request:raw,change:'Смена подписи',before:'Было',

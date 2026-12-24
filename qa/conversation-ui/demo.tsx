@@ -1,5 +1,5 @@
 import {useRef,useState} from 'react'
-import {ConversationPanel,type Conversation,type ConversationPanelProps,type Message,type MessagePage} from '../../src/conversation'
+import {ConversationPanel,type Conversation,type ConversationPanelProps,type Message,type MessagePage} from '../../src/features/conversation'
 import './demo.css'
 
 const projects = [{id:7,name:'Открытый город',first:12},{id:8,name:'Музей',first:20}]

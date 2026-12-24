@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { FileImage, History, Plus } from 'lucide-react'
-import { api, pagePath, time, uploadAsset, type Site } from './api'
+import { api, pagePath, time, uploadAsset, type Site } from '../../shared/api'
 import { CustomerReport } from './customer-report/CustomerReport'
-import { Window } from './Result'
+import { Window } from '../review/Result'
 
 type Stats = {
   first_try:number; average_attempts:number|null; awaiting_answers:number

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { time } from '../api'
+import { time } from '../../../shared/api'
 import { compareProposals, earlierRejections, type ComparedFile, type SavedAttempt } from './compare'
 import { lineDiff } from './lineDiff'
 import './attempt-comparison.css'

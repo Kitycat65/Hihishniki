@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { Folder, FolderOpen, ChevronDown, Search } from 'lucide-react'
 import './SiteFolders.css'
 
-import type { Site } from './api'
+import type { Site } from '../../shared/api'
 
 type Props = {
   mobile?: boolean
