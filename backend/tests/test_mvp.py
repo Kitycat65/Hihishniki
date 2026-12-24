@@ -161,6 +161,29 @@ class Flow(unittest.TestCase):
         self.assertEqual(scont["dialogue"][-1]["message"], "Давай лучше светло-синий")
         self.assertEqual(scont["visual"]["effect"], "text")
 
+    def test_targets_include_card_context_for_duplicate_buttons(self):
+        from app.services.visual import targets
+
+        static_files = {
+            "index.html": (
+                "<html><head></head><body>"
+                "<article><h2>Курс А</h2><a class='button' href='a.html'>Подробнее</a></article>"
+                "<article><h2>Курс Б</h2><a class='button' href='b.html'>Подробнее</a></article>"
+                "</body></html>"
+            )
+        }
+        buttons = [item for item in targets(static_files, "index.html") if item["kind"] == "Кнопка"]
+        self.assertEqual([b.get("context") for b in buttons], ["Курс А", "Курс Б"])
+
+        created = self.send("", {"text": "Проверить контекст кнопок каталога."})
+        resp = self.client.get(f"/api/tasks/{created['id']}/elements?unified=true")
+        self.assertEqual(resp.status_code, 200, resp.text[:350])
+        catalog = resp.json()
+        idx_page = next(p for p in catalog["pages"] if p["name"] == "index.html")
+        cat_buttons = [item for item in idx_page["targets"] if item["kind"] == "Кнопка" and item.get("lesson_id")]
+        self.assertTrue(len(cat_buttons) >= 2)
+        self.assertTrue(all(b.get("context") and " · " in b["label"] for b in cat_buttons))
+
     def test_visual_batch_keeps_target_after_inserting_section(self):
         from app.services.visual import compile_visual_batch, options
 

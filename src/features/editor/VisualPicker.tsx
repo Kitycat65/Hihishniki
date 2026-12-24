@@ -15,7 +15,7 @@ const coordinates = { test: (v: string) => pixelCoords.test(v) || percentCoords.
 type Bounds = {minX:number; maxX:number; minY:number; maxY:number}
 type Position = {slot:number; align:number; value:string}
 type Movement = Position & {menu:boolean; peers:string[]; choices:Position[]}
-type Target = {canInsert?:boolean; move?:Movement; id:string; selector:string; label:string; kind:string; group?:string; count?:number; text?:string; content?:string}
+type Target = {canInsert?:boolean; move?:Movement; id:string; selector:string; label:string; kind:string; group?:string; count?:number; text?:string; content?:string; context?:string}
 type Page = {name:string; title:string; targets:Target[]; lessonId?:number; lessonTitle?:string}
 type Focus = 'label'|'filter'|'year'|'typo'
 export type PickerMode = Focus|'block'|'image'|'background-image'|'style'|'content'|'move'
@@ -245,6 +245,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
       (picture && form.visual.effect!==pictureEffect) || moving!==(form.visual.effect==='move') || content!==(form.visual.effect==='content'))))
   const [lowContrast,setLowContrast] = useState(false)
   const [original,setOriginal] = useState(false)
+  const [hoverCopy,setHoverCopy] = useState('')
   const [ready,setReady] = useState<string[]>()
   const [bounds,setBounds] = useState<Bounds>({minX:-200, maxX:1100, minY:-120, maxY:1200})
   const [viewSize,setViewSize] = useState<number>(readPreviewSize)
@@ -259,7 +260,16 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   const group = target?.count ? target : page.targets.find(t=>t.selector===target?.group)
   const matches=content && target?.content?pages.filter((p,i)=>pages.findIndex(item=>item.name===p.name)===i).flatMap(p=>p.targets
     .filter(t=>t.id!==id && t.kind===target.kind && t.content===target.content)
-    .map(t=>({id:t.id,page:p.name,selector:t.selector}))):[]
+    .map(t=>{
+      const detail = t.label && t.label.trim() !== t.content?.trim()
+        ? t.label
+        : t.context
+          ? `${t.content} · ${t.context}`
+          : `${t.kind} №${Number(t.id.split('/').at(-1))+1}`
+      return {id:t.id,page:p.name,pageTitle:p.title,selector:t.selector,display:`${p.title} · ${detail}`}
+    })):[]
+  const selectableMatches = matches.slice(0,15).map(item=>item.id)
+  const allCopiesSelected = selectableMatches.length>0 && selectableMatches.every(key=>copies.includes(key))
   const single = useRef<string | undefined>(undefined)
   const scroll = useRef(true)
   const base = prefix+previewBase(task.live_preview_url)
@@ -331,7 +341,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         else if(id!==item.id)setPosition('')
       }
       remember({page:pageRef(page),selector:item.selector})
-      if(content && id!==item.id){setCaption(item.content || '');setCopies([])}
+      if(content && id!==item.id){setCaption(item.content || '');setCopies([]);setHoverCopy('')}
       single.current=item.id
       scroll.current=false
       setId(item.id)
@@ -358,19 +368,20 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   useEffect(()=>{
     if(!ready)return
     frame.current?.contentWindow?.postMessage({channel:'visual',id,effect,
-      copies,free,position,original,wholePage,color:original || !canPreview || block || picture || content || moving?'':color,scroll:scroll.current,
+      copies,hoverCopy:content && !original ? hoverCopy : '',free,position,original,wholePage,color:original || !canPreview || block || picture || content || moving?'':color,scroll:scroll.current,
       preview:original || !canPreview ? null : block && valid ? {operation:'block',after:caption,layout} : picture && valid ?
         {operation:pictureEffect,after:base+pagePath(caption)} : content && target?.content ?
         {operation:'content',before:target.content,after:caption} :
         focus ? {operation:focus,before:target?.text,after:caption.trim()} : null},'*')
     scroll.current=false
-  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,pictureEffect,valid,layout,copies,wholePage,canPreview])
+  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,pictureEffect,valid,layout,copies,hoverCopy,wholePage,canPreview])
 
   function changePage(next:Page) {
     remember({page:pageRef(next),selector:wholePage?'body':''})
     setPage(next)
     setId(pictureBackground || wholePage ? next.targets.find(t=>t.selector==='body')?.id : undefined)
     setCopies([])
+    setHoverCopy('')
     setReady(undefined)
     if(!wholePage)setColor('')
     setPosition('')
@@ -595,13 +606,34 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
                 onChange={e=>{setCaption(e.target.value);setOriginal(false)}}/>
               <p>Можно печатать прямо по тексту на странице или здесь. До 400 символов, без HTML.</p>
               {matches.length>0 && <details className="copies" open={copies.length>0 || undefined}>
-                <summary>Ещё совпадений · {matches.length}</summary>
-                <p>Выберите до 15 мест с той же подписью. Другие страницы проверите перед приёмкой.</p>
-                {matches.map(item=><label key={item.id} title={item.selector}>
-                  <input type="checkbox" checked={copies.includes(item.id)} disabled={copies.length>=15 && !copies.includes(item.id)}
-                    onChange={e=>{setOriginal(false);setCopies(e.target.checked?[...copies,item.id]:copies.filter(key=>key!==item.id))}}/>
-                  {item.page} · №{Number(item.id.split('/').at(-1))+1}
-                </label>)}
+                <summary>Ещё совпадений · {matches.length}{copies.length>0 ? ` (выбрано ${copies.length})` : ''}</summary>
+                <p>Выберите до 15 мест с той же подписью. Наведите на пункт, чтобы подсветить его на странице.</p>
+                <div className="copies-actions">
+                  <button type="button" className="header-button"
+                    onClick={()=>{
+                      setOriginal(false)
+                      setCopies(allCopiesSelected ? [] : selectableMatches)
+                    }}>
+                    {allCopiesSelected ? 'Снять все' : `Выбрать все (${selectableMatches.length})`}
+                  </button>
+                  {copies.length>0 && !allCopiesSelected && <button type="button" className="quiet"
+                    onClick={()=>{setOriginal(false);setCopies([])}}>
+                    Снять ({copies.length})
+                  </button>}
+                </div>
+                {matches.map(item=>{
+                  const checked = copies.includes(item.id)
+                  return <label key={item.id} title={item.selector}
+                    className={checked ? 'copy-item is-checked' : 'copy-item'}
+                    onMouseEnter={()=>{if(item.page===page.name)setHoverCopy(item.id)}}
+                    onMouseLeave={()=>setHoverCopy(cur=>cur===item.id?'':cur)}
+                    onFocus={()=>{if(item.page===page.name)setHoverCopy(item.id)}}
+                    onBlur={()=>setHoverCopy(cur=>cur===item.id?'':cur)}>
+                    <input type="checkbox" checked={checked} disabled={copies.length>=15 && !checked}
+                      onChange={e=>{setOriginal(false);setCopies(e.target.checked?[...copies,item.id]:copies.filter(key=>key!==item.id))}}/>
+                    <span>{item.display}</span>
+                  </label>
+                })}
               </details>}</> :
               <p>У элемента нет отдельного текста в HTML. {task.training && 'Для кнопок каталога выберите «Подписи кнопок», для описания занятия — «Опечатка».'}</p>}
           </div> : focus ? <div className="pick-details">
