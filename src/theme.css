@@ -1,18 +1,18 @@
 :root[data-theme='light'] {
   color-scheme: light;
-  --theme-page: #f5fafa;
+  --theme-page: #f2faf9;
   --theme-surface: #fff;
-  --theme-surface-soft: #edf5f5;
-  --theme-surface-hover: #e4efef;
+  --theme-surface-soft: #e6f5f2;
+  --theme-surface-hover: #d3eee7;
   --theme-text: #14283a;
   --theme-text-muted: #455e6a;
-  --theme-border: #cadbde;
-  --theme-border-strong: #94b5b8;
-  --theme-accent: #07695f;
-  --theme-accent-fill: #08786d;
-  --theme-accent-hover: #075e56;
-  --theme-accent-soft: #daf5ed;
-  --theme-accent-border: #80beb6;
+  --theme-border: #badbd5;
+  --theme-border-strong: #69a99f;
+  --theme-accent: #006a5f;
+  --theme-accent-fill: #007d6c;
+  --theme-accent-hover: #005e53;
+  --theme-accent-soft: #bcefe1;
+  --theme-accent-border: #4ab6a5;
   --theme-on-accent: #fff;
   --theme-success: #16603c;
   --theme-success-soft: #e4f5ea;
@@ -24,9 +24,9 @@
   --theme-warning: #85520a;
   --theme-warning-soft: #fff4dc;
   --theme-shadow: #14283a22;
-  --theme-accent-shadow: #08786d30;
+  --theme-accent-shadow: #00998240;
   --theme-backdrop: #14283a70;
-  --theme-grid-line: #08786d26;
+  --theme-grid-line: #00887b3b;
   /* Match the spacing of the 48px grid in the dark theme's 1536 × 690 background. */
   --theme-grid-step: max(3.125vw, 6.957dvh);
 }
@@ -36,8 +36,8 @@
   background:
     repeating-linear-gradient(90deg, var(--theme-grid-line) 0 1px, transparent 1px var(--theme-grid-step)),
     repeating-linear-gradient(180deg, var(--theme-grid-line) 0 1px, transparent 1px var(--theme-grid-step)),
-    radial-gradient(ellipse at 86% 88%, #dff9f0, transparent 53%),
-    radial-gradient(ellipse at 35% 12%, #e8f6fc, transparent 54%),
+    radial-gradient(ellipse at 86% 88%, #b8f5e1, transparent 59%),
+    radial-gradient(ellipse at 35% 12%, #c9eaff, transparent 58%),
     var(--theme-page);
 }
 
@@ -46,7 +46,7 @@
 }
 
 :root[data-theme='light'] .welcome-logo img {
-  filter: invert(1) hue-rotate(-38deg) saturate(.85);
+  filter: invert(1) hue-rotate(-38deg) saturate(1.35);
 }
 
 :root[data-theme='light'] dialog.result-modal::backdrop {
