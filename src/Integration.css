@@ -124,10 +124,15 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
 @media (max-width:860px) {
   .app-shell { flex-direction:column }
   .sidebar { flex-direction:row; width:100%; height:64px; align-items:center; border-bottom:1px solid var(--theme-border, #382e23) }
+  .sidebar:has(.chat-archive-toggle) { height:auto; min-height:64px }
   .sidebar-logo { display:none }
   .new-chat-button { white-space:nowrap; padding:8px; margin:8px; font-size:12px }
+  .sidebar-actions:has(.chat-archive-toggle) .new-chat-button { margin-bottom:4px }
+  .chat-archive-toggle { margin:0 8px 6px; padding:4px 8px; font-size:12px }
   .chat-list { display:flex; align-items:center; padding:0; overflow-x:auto; gap:4px }
-  .chat-item { flex:none; width:158px; margin:0; padding:6px; font-size:12px }
+  .chat-archive-list:not([hidden]) { display:flex; gap:4px; padding-right:4px; margin:0; border-bottom:0; border-right:1px solid var(--theme-border, #30271d) }
+  .chat-row { flex:none; width:158px; margin:0 }
+  .chat-item { padding:6px 38px 6px 6px; font-size:12px }
   .app-shell main { min-height:0 }
   .header-right { gap:6px }
   .workspace-active { display:block; overflow:auto }

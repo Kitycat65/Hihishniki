@@ -50,6 +50,12 @@
 }
 
 /* Кнопка нового чата */
+.sidebar-actions {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+}
+
 .new-chat-button {
   display: flex;
   align-items: center;
@@ -82,12 +88,16 @@
 }
 
 /* Отдельный чат */
+.chat-row {
+  position: relative;
+  margin-bottom: 5px;
+}
+
 .chat-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
-  margin-bottom: 5px;
+  padding: 10px 40px 10px 12px;
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--theme-text-muted, #c9bfb3);
@@ -118,23 +128,61 @@
   white-space: nowrap;
 }
 
-/* Удаление чата */
-.delete-chat-button {
+/* Архив чатов */
+.chat-archive-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--theme-border, #3d2c19);
+  border-radius: 8px;
+  background: var(--theme-surface, #211a13);
+  color: var(--theme-text, #eee5d9);
+  font-size: 13px;
+}
+
+.chat-archive-toggle > span { flex: 1; text-align: left }
+.chat-archive-toggle > svg { flex: none; color: var(--theme-accent, #ff9d24) }
+.chat-archive-toggle > small { color: var(--theme-text-muted, #b9a997) }
+.chat-archive-toggle[aria-expanded='true'] > svg:last-child { transform: rotate(180deg) }
+.chat-archive-toggle:hover,
+.chat-archive-toggle[aria-expanded='true'] { background: var(--theme-accent-soft, #302317) }
+
+.chat-archive-list {
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--theme-border, #30271d);
+}
+
+.chat-row .chat-archive-action {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--theme-accent, #ff9d24);
   opacity: 0;
-  background: transparent;
-  border: none;
-  color: var(--theme-text-muted, #9e9387);
-  cursor: pointer;
-  transition: 0.2s;
+  pointer-events: none;
+  transition: opacity 0.15s;
 }
 
-.chat-item:hover .delete-chat-button,
-.chat-item:focus-within .delete-chat-button {
+.chat-row:hover .chat-archive-action,
+.chat-row:has(:focus-visible) .chat-archive-action {
   opacity: 1;
+  pointer-events: auto;
 }
 
-.delete-chat-button:hover {
-  color: var(--theme-danger, #ef4444);
+.chat-archive-action:hover { background: var(--theme-surface-hover, #3d2c19) }
+
+@media (hover: none) {
+  .chat-row .chat-archive-action {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* Хедер */

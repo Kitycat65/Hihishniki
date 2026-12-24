@@ -26,6 +26,7 @@ export type Home = {
   defense:boolean
   mode: string
   tasks: Item[]
+  archived_tasks: Item[]
   messages: { id: string; text: string }[]
   preview: string
   sites: Site[]

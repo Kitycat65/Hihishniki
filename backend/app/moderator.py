@@ -22,7 +22,7 @@ from app.config import REPO_DIR, BACKEND_DIR
 from app.services.visual import review_locations, task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
 from app.database import Base, SessionLocal, engine
 from app.main import PREVIEW_HEADERS, serve_live_project_preview, serve_staging_preview
-from app.models import Task, Attempt, Project, utc_now
+from app.models import ArchivedChat, Task, Attempt, Project, utc_now
 from app.routers import projects as project_api
 from app.routers import tasks
 from app.schemas import AttemptRejectRequest, RollbackConfirmRequest, TaskCreate, TaskDeclineRequest
@@ -57,6 +57,11 @@ class Input(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     project_id: int | None = Field(default=None, gt=0)
     request_mode: Literal["free", "strict"] = "strict"
+
+
+class ArchiveInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    archived: bool = Field(strict=True)
 
 
 class Selection(BaseModel):
@@ -376,15 +381,20 @@ def create_app(editor, access, port=8765, *, defense=False):
             if project_id not in available_ids:
                 project_id = next((s["id"] for s in sites if s["slug"] == "open-city"), None)
 
-            tasks_list = []
+            active_tasks = []
+            archived_tasks = []
 
             if project_id is not None:
-                tasks_list = (
-                    db.query(Task)
+                chats = (
+                    db.query(Task, ArchivedChat.task_id)
+                    .outerjoin(ArchivedChat, ArchivedChat.task_id == Task.id)
                     .filter(Task.project_id == project_id)
-                    .order_by(Task.updated_at.desc())
-                    .all()
+                    .order_by(Task.updated_at.desc(), Task.id.desc())
                 )
+                for task, archive_id in chats:
+                    items = archived_tasks if archive_id is not None else active_tasks
+                    items.append(dict(id=task.id, title=task.title or task.source_message,
+                                      status=task.status, project_id=task.project_id))
 
             return {
                 "mode": editor.mode,
@@ -397,15 +407,8 @@ def create_app(editor, access, port=8765, *, defense=False):
                     for m in load_case_messages() if any(s["id"] == project_id and s["slug"] == "open-city" for s in sites)
                 ],
 
-                "tasks": [
-                    {
-                        "id": t.id,
-                        "title": t.title or t.source_message,
-                        "status": t.status,
-                        "project_id": t.project_id
-                    }
-                    for t in tasks_list
-                ]
+                "tasks": active_tasks,
+                "archived_tasks": archived_tasks,
             }
 
     @app.get("/api/tasks/{tid}/elements")
@@ -454,6 +457,18 @@ def create_app(editor, access, port=8765, *, defense=False):
     def get(tid: int):
         with SessionLocal() as db:
             return status(tasks._get_task_or_404(db, tid))
+
+    @app.post("/api/tasks/{tid}/archive")
+    def set_chat_archived(tid: int, body: ArchiveInput):
+        with write, SessionLocal() as db:
+            tasks._get_task_or_404(db, tid)
+            entry = db.get(ArchivedChat, tid)
+            if body.archived and entry is None:
+                db.add(ArchivedChat(task_id=tid))
+            elif not body.archived and entry is not None:
+                db.delete(entry)
+            db.commit()
+        return {"archived": body.archived}
 
     def _create_draft(db, text: str, project_id: int | None, request_mode: str) -> Task:
         mid = next((

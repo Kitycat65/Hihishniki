@@ -47,6 +47,27 @@ class Flow(unittest.TestCase):
         fields=('title','page','change','expected_result','acceptance_checks','answers','before','after','operation')
         return {key:task[key] for key in fields}
 
+    def test_chat_archive_keeps_task_and_restores_sidebar_entry(self):
+        created = self.send("", {"text": "В каталоге замените подпись «Далее» на «Перейти»."})
+        tid = created["id"]
+        path = f"/{tid}"
+        home_url = f"/api/home?project_id={created['project_id']}"
+        details_url = f"/api/tasks/{tid}"
+
+        for _ in range(2):
+            self.assertEqual(self.send(path + "/archive", {"archived": True}), {"archived": True})
+        lists = self.client.get(home_url).json()
+        self.assertNotIn(tid, [task["id"] for task in lists["tasks"]])
+        archived = [task for task in lists["archived_tasks"] if task["id"] == tid]
+        self.assertEqual(len(archived), 1)
+        self.assertEqual(archived[0]["status"], created["status"])
+        self.assertEqual(self.client.get(details_url).json(), created)
+
+        self.assertEqual(self.send(path + "/archive", {"archived": False}), {"archived": False})
+        lists = self.client.get(home_url).json()
+        self.assertIn(tid, [task["id"] for task in lists["tasks"]])
+        self.assertEqual(lists["archived_tasks"], [])
+
     def test_conversation_order_and_gates(self):
         for phrase,new in [('На главной вместо далее хочу видеть открыть карточку','открыть карточку'),
                            ('Кнопку Далее на главной переименуй в Подробнее','Подробнее')]:

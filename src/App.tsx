@@ -4,16 +4,38 @@ import { motion } from 'framer-motion'
 import ProjectPanel from './ProjectPanel'
 import { ChartColumn } from 'lucide-react'
 import SiteFolders from './SiteFolders'
-import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun } from 'lucide-react'
+import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown } from 'lucide-react'
 import { useDictation } from './useDictation'
 import logo from './assets/logo_01.png'
-import { api, names, previewUrl, type Home, type Task, type Review, type Undo } from './api'
+import { api, names, previewUrl, type Home, type Item, type Task, type Review, type Undo } from './api'
 import Journal from './Journal'
 import TaskBoard from './TaskBoard'
 import Result, { Window, type Comparison } from './Result'
 import './App.css'
 import './Integration.css'
 import './VisualPicker.css'
+
+function ChatRow({chat, current, locked, archived = false, open, changeArchive}: {
+  chat: Item
+  current: boolean
+  locked: boolean
+  archived?: boolean
+  open: (id: number) => void
+  changeArchive: (id: number, archived: boolean) => void
+}) {
+  const action = archived ? 'Вернуть из архива' : 'Убрать в архив'
+  return <div className="chat-row">
+    <button type="button" className={'chat-item '+(current?'active':'')} title={chat.title}
+      disabled={locked} aria-current={current?'page':undefined} onClick={()=>open(chat.id)}>
+      <MessageSquare size={15}/>
+      <span className="chat-title">{chat.title}<small>№{chat.id} · {names[chat.status]}</small></span>
+    </button>
+    <button type="button" className="chat-archive-action" disabled={locked}
+      title={action} aria-label={action+' чат №'+chat.id+': '+chat.title} onClick={()=>changeArchive(chat.id,!archived)}>
+      {archived ? <ArchiveRestore size={16} aria-hidden="true"/> : <Archive size={16} aria-hidden="true"/>}
+    </button>
+  </div>
+}
 
 function Landing({home,busy,create}:{
   home: Home
@@ -139,6 +161,7 @@ export default function App() {
 
   const [home,setHome]=useState<Home>()
   const [task,setTask]=useState<Task>()
+  const [archiveOpen,setArchiveOpen]=useState(false)
   const [busy,setBusy]=useState('')
   const [error,setError]=useState('')
   const [overview,setOverview]=useState(false)
@@ -148,12 +171,14 @@ export default function App() {
   const [reset,setReset]=useState(0)
   const [note,setNote]=useState('')
   const locked=!!busy
+  const archivedChats=home?.archived_tasks || []
   const path='tasks/'+task?.id
   const last=task?.attempts.at(-1)
   const journal=(tab:'tree'|'task'='tree')=>{setError('');setModal(undefined);setOverview(false);setJournalTab(tab)}
   const close=()=>{setOverview(false);setError('');setModal(undefined)}
   const show=(next?:Task)=>{
     setTask(next)
+    if(next && archivedChats.some(chat=>chat.id===next.id))setArchiveOpen(true)
     setJournalTab(null)
     if(next)sessionStorage.setItem('task:'+home?.mode,String(next.id))
     else sessionStorage.removeItem('task:'+home?.mode)
@@ -166,8 +191,9 @@ export default function App() {
     async function init(){
       const h=await loadHome()
       const id=Number(sessionStorage.getItem('task:'+h.mode))
-      const t=h.tasks.some(t=>t.id===id)?await api<Task>('tasks/'+id):undefined
-      if(active){setHome(h);setTask(t)}
+      const archived=h.archived_tasks?.some(t=>t.id===id) || false
+      const t=(archived || h.tasks.some(t=>t.id===id))?await api<Task>('tasks/'+id):undefined
+      if(active){setHome(h);setTask(t);setArchiveOpen(archived)}
     }
     init().catch(e=>{if(active)setError(e.message)})
     return ()=>{active=false}
@@ -205,6 +231,18 @@ export default function App() {
     }finally{setBusy('')}
   }
 
+  function openChat(id: number) {
+    void act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')
+  }
+
+  function changeChatArchive(id: number, archived: boolean) {
+    void act(async()=>{
+      await api('tasks/'+id+'/archive',{archived})
+      if(archived && task?.id===id)show()
+      if(!archived && archivedChats.length===1)setArchiveOpen(false)
+    },archived?'Переносим чат в архив…':'Возвращаем чат…')
+  }
+
   const activeSite = home?.sites.find(
     site => site.id === home.active_project_id
   )
@@ -237,6 +275,7 @@ export default function App() {
 
       show()
       setHome(updatedHome)
+      setArchiveOpen(false)
       setReset(x => x + 1)
 
     } catch (error) {
@@ -317,21 +356,28 @@ export default function App() {
         <div className="sidebar-logo-icon"><Bot size={24}/></div>
         <div><h1>ХИХИ<span>ШНИКИ</span></h1><p>{activeSite?.name || 'Сайт не выбран'}</p></div>
       </div>
-      <button className="new-chat-button" disabled={locked || !activeSite} onClick={()=>{show();setReset(x=>x+1)}}>
-        <Plus size={18}/>Новая задача
-      </button>
+      <div className="sidebar-actions">
+        <button type="button" className="new-chat-button" disabled={locked || !activeSite} onClick={()=>{show();setReset(x=>x+1)}}>
+          <Plus size={18}/>Новая задача
+        </button>
+        {archivedChats.length > 0 && <button type="button" className="chat-archive-toggle"
+          aria-expanded={archiveOpen} aria-controls="chat-archive-list" onClick={()=>setArchiveOpen(open=>!open)}>
+          <Archive size={16} aria-hidden="true"/><span>Архив</span>
+          <small>{archivedChats.length}</small><ChevronDown size={14} aria-hidden="true"/>
+        </button>}
+      </div>
       <div className="chat-list">
+        {archivedChats.length > 0 && <div id="chat-archive-list" className="chat-archive-list" hidden={!archiveOpen}>
+          {archivedChats.map(t=><ChatRow key={t.id} chat={t} current={task?.id===t.id}
+            locked={locked} archived open={openChat} changeArchive={changeChatArchive}/>)}
+        </div>}
         {home && activeSite && home.tasks.length === 0 && (
           <div className="empty-folder-tasks">
-            В этой папке пока нет задач
+            {archivedChats.length ? 'Нет активных чатов' : 'В этой папке пока нет задач'}
           </div>
         )}
-        {home?.tasks.map(t=><button key={t.id} title={t.title} disabled={locked}
-          className={'chat-item '+(task?.id===t.id?'active':'')} aria-current={task?.id===t.id?'page':undefined}
-          onClick={()=>act(async()=>show(await api<Task>('tasks/'+t.id)),'Загружаем…')}>
-          <MessageSquare size={15}/>
-          <span className="chat-title">{t.title}<small>№{t.id} · {names[t.status]}</small></span>
-        </button>)}
+        {home?.tasks.map(t=><ChatRow key={t.id} chat={t} current={task?.id===t.id}
+          locked={locked} open={openChat} changeArchive={changeChatArchive}/>)}
       </div>
     </aside>
     <main>

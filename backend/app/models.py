@@ -75,6 +75,7 @@ class Task(Base):
         cascade="all, delete-orphan",
         order_by="AuditLog.id",
     )
+    archive_entry: Mapped["ArchivedChat | None"] = relationship(cascade="all, delete-orphan")
 
     @property
     def files(self) -> list[str]:
@@ -107,6 +108,12 @@ class Task(Base):
     @unresolved_critical_questions.setter
     def unresolved_critical_questions(self, value: list[str]) -> None:
         self.unresolved_critical_questions_json = json.dumps(value or [], ensure_ascii=False)
+
+
+class ArchivedChat(Base):
+    __tablename__ = "archived_chats"
+
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), primary_key=True)
 
 
 class Attempt(Base):
