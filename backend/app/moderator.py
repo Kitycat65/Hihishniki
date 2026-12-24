@@ -33,6 +33,12 @@ from app.services.fsm import log_audit
 from app.services.journal import align, history, utc
 from app.services.git_sandbox import SandboxError, snapshot_hash, site_contents, safe_path, tracked_files
 from app.services.agent_bridge import sandbox, run_clarifier_agent
+from app.services.clarify_scope import (
+    ScopeClarifyInput,
+    create_clarified_task,
+    mark_returned_for_clarification,
+    scope_info,
+)
 
 
 class Input(BaseModel):
@@ -145,6 +151,7 @@ def status(task):
                created_at=utc(task.created_at), updated_at=utc(task.updated_at))
     out["auto_planned"] = bool(card.get("chat_plan"))
     out["locations"] = (info or {}).get("locations", {})
+    out["scope_clarification"] = scope_info(task)
     out.update(history(task, out["attempts"]))
     return out
 
@@ -434,46 +441,50 @@ def create_app(editor, access, port=8765, *, defense=False):
         with SessionLocal() as db:
             return status(tasks._get_task_or_404(db, tid))
 
+    def _create_draft(db, text: str, project_id: int | None, request_mode: str) -> Task:
+        mid = next((
+            m["id"] for m in load_case_messages()
+            if m["message"].strip().casefold() == text.strip().casefold()
+        ), "")
+        project = tasks._get_project_or_default(db, project_id)
+        c = initial_card(project, text, mid)
+        reply = ""
+        automatic = None
+        if project.slug == "open-city" and not c["title"] and not forbidden(text):
+            automatic = catalog_edit(text, catalog_caption())
+            if automatic:
+                missing = [] if c["page"] == "Каталог" else ["На какой странице находится кнопка?"]
+                c.update(automatic)
+                c.update(questions=missing, unresolved_critical_questions=missing)
+                if missing:
+                    c.update(page="", files=[])
+        if request_mode == "free" and not forbidden(text) and not c["title"]:
+            result = run_clarifier_agent(source_message=text, current_card=c,
+                requested_mode="mock", available_files=tracked_files(Path(project.repo_path)))
+            # Keep specific questions. Never assume that the first HTML file is the intended page.
+            generic = ["Где и что изменить?", "Как проверить результат?"]
+            if not c["questions"] or c["questions"] == generic:
+                c["questions"] = result.card.get("questions") or generic
+                c["unresolved_critical_questions"] = c["questions"]
+            c["title"] = result.card.get("title", "")
+            reply = "Ответьте на вопросы или выберите элемент на сайте, чтобы уточнить задачу."
+
+        out = tasks.create_task(
+            TaskCreate(**c, project_id=project_id),
+            "operator",
+            db
+        )
+        task = db.get(Task, out.id)
+        event(db, task, "request_mode", "Свободный режим" if request_mode=="free" else "Строгий режим",
+              mode=request_mode, reply=reply)
+        if automatic:
+            event(db, task, "draft_saved", "Подписи определены по заявке и каталогу.", card=c)
+        return task
+
     @app.post("/api/tasks")
     def create(body: Input):
         with write, SessionLocal() as db:
-            mid = next((
-                m["id"] for m in load_case_messages()
-                if m["message"].strip().casefold() == body.text.strip().casefold()
-            ), "")
-            project = tasks._get_project_or_default(db, body.project_id)
-            c = initial_card(project, body.text, mid)
-            reply = ""
-            automatic = None
-            if project.slug == "open-city" and not c["title"] and not forbidden(body.text):
-                automatic = catalog_edit(body.text, catalog_caption())
-                if automatic:
-                    missing = [] if c["page"] == "Каталог" else ["На какой странице находится кнопка?"]
-                    c.update(automatic)
-                    c.update(questions=missing, unresolved_critical_questions=missing)
-                    if missing:
-                        c.update(page="", files=[])
-            if body.request_mode == "free" and not forbidden(body.text) and not c["title"]:
-                result = run_clarifier_agent(source_message=body.text, current_card=c,
-                    requested_mode="mock", available_files=tracked_files(Path(project.repo_path)))
-                # Keep specific questions. Never assume that the first HTML file is the intended page.
-                generic = ["Где и что изменить?", "Как проверить результат?"]
-                if not c["questions"] or c["questions"] == generic:
-                    c["questions"] = result.card.get("questions") or generic
-                    c["unresolved_critical_questions"] = c["questions"]
-                c["title"] = result.card.get("title", "")
-                reply = "Ответьте на вопросы или выберите элемент на сайте, чтобы уточнить задачу."
-
-            out = tasks.create_task(
-                TaskCreate(**c, project_id=body.project_id),
-                "operator",
-                db
-            )
-            task = db.get(Task, out.id)
-            event(db, task, "request_mode", "Свободный режим" if body.request_mode=="free" else "Строгий режим",
-                  mode=body.request_mode, reply=reply)
-            if automatic:
-                event(db, task, "draft_saved", "Подписи определены по заявке и каталогу.", card=c)
+            task = _create_draft(db, body.text, body.project_id, body.request_mode)
             db.commit()
             return status(task)
 
@@ -624,6 +635,20 @@ def create_app(editor, access, port=8765, *, defense=False):
             db.commit()
             return status(t)
 
+    @app.post("/api/tasks/{tid}/return-for-clarification")
+    def return_for_clarification(tid: int):
+        with write, SessionLocal() as db:
+            t = tasks._get_task_or_404(db, tid)
+            mark_returned_for_clarification(db, t)
+            return status(t)
+
+    @app.post("/api/tasks/{tid}/clarify-scope")
+    def clarify_scope(tid: int, body: ScopeClarifyInput):
+        with write, SessionLocal() as db:
+            t = tasks._get_task_or_404(db, tid)
+            new_task, duplicate = create_clarified_task(db, t, body, _create_draft)
+            return dict(source_task=status(t), new_task=status(new_task), duplicate=duplicate)
+
     @app.post("/api/tasks/{tid}/questions")
     def questions(tid: int):
         # Never pass the project, card, files or the editing prompt to this call.
@@ -760,6 +785,7 @@ def create_app(editor, access, port=8765, *, defense=False):
     def run(tid: int):
         with write, SessionLocal() as db:
             t = tasks._get_task_or_404(db, tid)
+            require(not forbidden(t.source_message), "Запрещённую заявку нельзя передать редактору.")
             info = snapshot(t)
             require(info and t.human_confirmed and t.status in ("confirmed", "rejected"),
                     "Сначала подтвердите заполненную карточку.")

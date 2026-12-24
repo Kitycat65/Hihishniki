@@ -271,8 +271,15 @@ export default function App() {
         if(saved.questions.some(q=>!saved.answers[q]?.trim()))show(await api<Task>(path+'/questions',{}))
         return
       }
+      if(action==='clarify-scope'){
+        const res=await api<{source_task:Task; new_task:Task; duplicate:boolean}>(path+'/clarify-scope',body)
+        show(res.new_task)
+        setNote(res.duplicate?'Открыта уже созданная уточнённая заявка №'+res.new_task.id+'.':'Создана уточнённая заявка №'+res.new_task.id+'.')
+        return
+      }
       const next=action==='clarify' ? (await api<{task:Task}>(path+'/clarify',body)).task : await api<Task>(path+'/'+action,body)
       show(next)
+      if(action==='return-for-clarification')setNote('Заявка возвращена на уточнение. Введите допустимую формулировку.')
       if(action==='save')setNote('Черновик сохранён в журнале.')
       if(action==='run' && next.status==='review')await openReview(next)
     },action==='dialogue'?'Разбираем ответ…':action==='questions' || action==='continue'?'Qwen уточняет пожелание…':action==='run'?(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…'):'Сохраняем…')
@@ -381,6 +388,7 @@ export default function App() {
             review={review}
             undo={undo}
             journal={journal}
+            openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}
           />
         ) : (
           <Landing
@@ -422,7 +430,8 @@ export default function App() {
     {home && activeSite && overview && <ProjectPanel site={activeSite} prefix={home.preview} close={close} error={error}
       busy={locked} openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}/>}
     {home && task && modal && <Window key={title} title={title} error={error} close={close} busy={locked}>
-      {modal==='journal'?<Journal task={task} compare={attempt=>setModal({kind:'archive',attempt})}/>:
+      {modal==='journal'?<Journal task={task} compare={attempt=>setModal({kind:'archive',attempt})}
+        openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}/>:
         <Result comparison={modal} task={task} prefix={home.preview} decide={submit} busy={locked} journal={journal}/>}
     </Window>}
   </div>

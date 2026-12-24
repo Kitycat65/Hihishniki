@@ -35,6 +35,7 @@ def history(task, attempts):
         "task_rollback_undone": "Модератор отменил откат и вернул правку.",
         "agent_run_failed": "Не удалось получить ответ редактора.",
         "sandbox_violation": "Проверка остановила попытку.",
+        "scope_return_requested": "Запрещённая заявка возвращена на уточнение границ правки.",
     }
     for entry in task.audit_logs:
         kind, data = entry.event_type, entry.details
@@ -61,6 +62,9 @@ def history(task, attempts):
         target_hash = str(data.get("reverted_commit") or "")
         slug = task.project.slug if task.project else "open-city"
         ev = dict(id=entry.id, at=at, kind=kind, text=text)
+        if kind in ("scope_clarified_to", "scope_clarified_from") and isinstance(data, dict) and data.get("linked_task_id") is not None:
+            ev["linked_task_id"] = int(data["linked_task_id"])
+            ev["linked_title"] = str(data.get("linked_title") or "")
         if commit_hash:
             ev["commit_hash"] = commit_hash
             ev["short_commit"] = commit_hash[:7]

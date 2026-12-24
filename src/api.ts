@@ -41,16 +41,28 @@ export type Attempt = {
   started_at:string; created_at:string; decided_at:string|null
 }
 export type Card = Edit & {files:string[]; questions:string[]; question_labels?:Record<string,string>}
+export type ScopeLink = {id:number; title:string; status:string; forbidden?:boolean; created_at?:string}
+export type ScopeClarification = {
+  forbidden_reason: string
+  forbidden_question: string
+  categories: string[]
+  mixed_request: boolean
+  returned: boolean
+  returned_at: string | null
+  clarified_from: ScopeLink | null
+  clarified_tasks: ScopeLink[]
+}
 export type Task = Item & Card & {
   auto_planned?:boolean
   dialogue:{message:string;response:string;mode:string;key:string;tool?:import("./toolHints").Choice}[]
   locations?:Record<string,string[]>
+  scope_clarification?: ScopeClarification
   structured:boolean; has_suggestions:boolean; training:boolean; request_mode:'strict'|'free'; helper_reply:string; question_labels:Record<string,string>
   source_message:string; source_message_id:string; forbidden:boolean; live_preview_url:string
   created_at:string; updated_at:string; decline_reason:string; lesson_id:number|null
   attempts:Attempt[]
   versions:{at:string; confirmed:boolean; card:Card}[]
-  journal:{id:number; at:string; text:string; kind:string}[]
+  journal:{id:number; at:string; text:string; kind:string; linked_task_id?:number; linked_title?:string}[]
 }
 export type Opinion = {verdict:'ok'|'concern'|'uncertain'; note:string}
 export type Verification = {checks:{title:string;passed:boolean}[]; opinion:Opinion|null}
