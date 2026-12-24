@@ -5,7 +5,7 @@ import ProjectPanel from './features/projects/ProjectPanel'
 import { ChartColumn, Menu } from 'lucide-react'
 import SiteFolders from './features/projects/SiteFolders'
 import SiteActionsMenu from './features/projects/SiteActionsMenu'
-import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown } from 'lucide-react'
+import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown } from 'lucide-react'
 import { useDictation } from './shared/hooks/useDictation'
 import logo from './assets/logo_01.png'
 import { api, names, previewUrl, type Home, type Item, type Task, type Review, type Undo } from './shared/api'
@@ -651,7 +651,6 @@ function toggleTheme() {
         {(!mobile || task) && <div className="header-right">
           {task && <>
             <button className="header-button" disabled={locked || !last} onClick={review}><Eye/><span className="wide-action">Открыть последнюю правку</span><span className="compact-action">Правка</span></button>
-            <button className={'header-button '+(journalTab==='events'?'selected':'')} disabled={locked} onClick={()=>journalTab==='events'?setJournalTab(null):journal('events')}><Clock/>Журнал проекта</button>
             <button className="header-button" disabled={locked || (!restoring && task?.status!=='accepted')} onClick={undo}><Undo2/>{restoring?'Отменить откат':'Откатить'}</button>
           </>}
           {!mobile && themeButton}
