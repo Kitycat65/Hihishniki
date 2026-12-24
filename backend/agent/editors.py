@@ -43,8 +43,9 @@ class IncompleteReply(ValueError):
 
 
 class EditorHTTPError(ValueError):
-    def __init__(self, status):
+    def __init__(self, status, retry_after=None):
         self.status = status
+        self.retry_after = retry_after
         super().__init__(f"HTTP {status}")
 
 

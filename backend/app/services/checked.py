@@ -102,6 +102,8 @@ def editor_failure(error):
         if error.status in (401, 403):
             return "Сервер отклонил доступ к модели. Проверьте авторизацию при перезапуске."
         if error.status == 429:
+            if error.retry_after and error.retry_after >= 1:
+                return f"Сервер ограничил число запросов. Повторите через {int(error.retry_after)} с."
             return "Сервер ограничил число запросов. Повторите попытку позже."
         return f"Сервер модели вернул HTTP {error.status}. Повторите попытку позже."
     if isinstance(error, TimeoutError):
@@ -119,19 +121,25 @@ def propose_with_retry(editor, card, files, comment):
     limit = min(3, max(1, getattr(editor, "attempt_limit", 1)))
     retried_json = False
     for attempt in range(limit):
+        delay = 2 ** attempt
         try:
             return editor.propose(card, files, comment)
         except (TimeoutError, ConnectionResetError, http.client.IncompleteRead,
                 IncompleteReply, EditorHTTPError) as error:
             if attempt + 1 >= limit:
                 raise
-            if isinstance(error, EditorHTTPError) and error.status not in (429, 500, 502, 503, 504):
-                raise
+            if isinstance(error, EditorHTTPError):
+                if error.status not in (429, 500, 502, 503, 504):
+                    raise
+                if error.retry_after is not None:
+                    if error.retry_after > 10:
+                        raise
+                    delay = max(delay, error.retry_after)
             if isinstance(error, IncompleteReply):
                 if retried_json:
                     raise
                 retried_json = True
-        time.sleep(2 ** attempt)
+        time.sleep(delay)
 
 
 def full_proposal(editor, card, files, comment, expected, prompts=None):

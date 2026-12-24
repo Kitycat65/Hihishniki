@@ -6,6 +6,8 @@ Reads GEMINI_API_KEY or LLM_API_KEY from environment or local backend/.env
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import getpass
 import json
 import os
@@ -50,6 +52,21 @@ def load_env_config() -> tuple[str, str]:
             "Добавьте строку LLM_API_KEY=<ваш_ключ> в файл backend/.env (он в .gitignore) и повторите запуск."
         )
     return api_key, model or DEFAULT_MODEL
+
+
+def _parse_retry_after(header: str | None) -> float | None:
+    if not header:
+        return None
+    raw = header.strip()
+    if raw.isdigit():
+        return float(raw)
+    try:
+        dt = parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max(0.0, (dt - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        return None
 
 
 def main() -> None:
@@ -101,26 +118,25 @@ def main() -> None:
                 "Authorization": f"Bearer {self._key}",
                 "Content-Type": "application/json",
             }
-            last_status = 500
-            for attempt in range(3):
+            try:
                 with httpx.Client(timeout=90.0) as client:
                     resp = client.post(GEMINI_URL, headers=headers, json=payload)
-                last_status = resp.status_code
-                if last_status in (429, 500, 502, 503, 504) and attempt < 2:
-                    time.sleep(1.2 * (attempt + 1))
-                    continue
-                if last_status != 200:
-                    raise EditorHTTPError(last_status)
-                body = json.loads(resp.text, object_pairs_hook=unique_keys)
-                choice = body["choices"][0]
-                if choice.get("finish_reason") not in (None, "stop"):
-                    raise ValueError("Генерация Gemini не завершена.")
-                result = parse_proposal(choice["message"]["content"])
-                if (not isinstance(result, dict) or set(result) != set(keys)
-                        or not all(isinstance(s, str) for s in result.values())):
-                    raise ValueError("Проверьте поля ответа Gemini.")
-                return result
-            raise EditorHTTPError(last_status)
+            except httpx.TimeoutException as exc:
+                raise TimeoutError("Gemini API request timed out") from exc
+            except httpx.TransportError as exc:
+                raise OSError(f"Gemini API transport error: {type(exc).__name__}") from exc
+            if resp.status_code != 200:
+                retry_after = _parse_retry_after(resp.headers.get("retry-after"))
+                raise EditorHTTPError(resp.status_code, retry_after=retry_after)
+            body = json.loads(resp.text, object_pairs_hook=unique_keys)
+            choice = body["choices"][0]
+            if choice.get("finish_reason") not in (None, "stop"):
+                raise ValueError("Генерация Gemini не завершена.")
+            result = parse_proposal(choice["message"]["content"])
+            if (not isinstance(result, dict) or set(result) != set(keys)
+                    or not all(isinstance(s, str) for s in result.values())):
+                raise ValueError("Проверьте поля ответа Gemini.")
+            return result
 
     examples = CASE_DATA_DIR / "messages.json"
     if not examples.is_file():
