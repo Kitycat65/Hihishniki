@@ -1,23 +1,30 @@
 import {useEffect,useRef,useState} from 'react'
 import {Bot,ClipboardList,SendHorizontal} from 'lucide-react'
+import {toolNames} from './toolHints'
 import type {Task} from './api'
 
 type Props={
   task:Task; test:boolean; busy:string; ready:boolean; open:()=>void; confirm:()=>void
+  scope:React.ReactNode; pick:()=>void; answer:(message:string)=>void
   submit:(action:string,body?:object)=>void
 }
 
-export default function FreeChat({task:t,test,busy,ready,open,confirm,submit}:Props){
+export default function FreeChat({task:t,test,busy,ready,open,confirm,submit,scope,pick,answer}:Props){
   const [message,setMessage]=useState('')
   const end=useRef<HTMLDivElement>(null)
   useEffect(()=>{end.current?.scrollIntoView({block:'nearest'})},[busy])
   const turns=t.dialogue || []
   const last=turns.at(-1)
   const pending=t.status==='draft'
-  const talk=pending && !t.anchor && !t.visual && (t.questions.length>0 ||
+  const tool=last?.tool
+  const chosen=!!(t.visual || t.anchor)
+  const missing=t.questions.find(q=>!t.answers[q]?.trim())
+  const talk=pending && (chosen?!!missing:t.questions.length>0 ||
     (t.training && ['label','color'].includes(t.operation)))
   const send=()=>{
-    if(!busy && message.trim())submit('dialogue',{message:message.trim()})
+    if(busy || !message.trim())return
+    if(chosen)answer(message.trim())
+    else submit('dialogue',{message:message.trim()})
   }
   return <section className="free-chat">
     <div className="free-head">
@@ -31,17 +38,25 @@ export default function FreeChat({task:t,test,busy,ready,open,confirm,submit}:Pr
         <p className="assistant-message">{turn.response}</p>
       </div>)}
       {last?.mode==='fallback' && <small>Qwen не ответила. Использованы правила сервиса.</small>}
-      {ready && <>
+      {pending && <button className="header-button" disabled={!!busy} onClick={pick}>
+        {chosen?'Изменить выбор':tool && tool!=='ask'?'Открыть редактор · '+toolNames[tool]:'Выбрать на сайте'}
+      </button>}
+      {chosen && t.questions.map(q=>t.answers[q] && !turns.some(turn=>turn.message===t.answers[q]) && ![t.page,t.before,t.expected_result,t.page+'. '+t.change].includes(t.answers[q]) &&
+        <p className="assistant-message" key={q}>{t.question_labels[q] || q}<br/>{t.answers[q]}</p>)}
+      {pending && chosen && missing && <p className="assistant-message">{t.question_labels[missing] || missing}</p>}
+      {pending && chosen && !missing && !ready && !scope && <p className="assistant-message">Проверьте недостающие поля в карточке или измените выбор на сайте.</p>}
+      {pending && (ready || scope) && <>
         {last?.response!==t.change+' Ссылки останутся прежними. Подтверждаете?' &&
           <p className="assistant-message">{t.change}</p>}
         <div className="free-summary">
           <strong>{t.page}</strong>
           <p>{t.before} → {t.after}</p>
           {t.acceptance_checks.map((line,i)=><p key={i}>{line}</p>)}
-          <button className="task-submit" disabled={!!busy} onClick={confirm}>Подтвердить карточку</button>
+          {scope}
+          <button className="task-submit" disabled={!!busy || !ready} onClick={confirm}>Подтвердить карточку</button>
         </div>
       </>}
-      {!ready && pending && !turns.length && !busy && <p className="assistant-message">
+      {!ready && pending && !chosen && !turns.length && !busy && <p className="assistant-message">
         {talk?t.questions.find(q=>!t.answers[q]) || 'Опишите желаемый результат.':'Откройте карточку, чтобы уточнить место правки.'}</p>}
       {t.status==='confirmed' && <div className="assistant-message">
         <p>Карточка подтверждена. Подготовить черновик для просмотра?</p>

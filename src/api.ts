@@ -1,5 +1,6 @@
-export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'
-export type Visual = {target:string; revision:string; effect:Effect}
+export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'|'block'
+export type Layout = 'note'|'list'|'table'|'cards'|'faq'
+export type Visual = {copies?:string[];layout?:Layout; target:string; revision:string; effect:Effect}
 export type Edit = {
   scope_change?: boolean
   visual?: Visual | null
@@ -41,7 +42,8 @@ export type Attempt = {
 }
 export type Card = Edit & {files:string[]; questions:string[]; question_labels?:Record<string,string>}
 export type Task = Item & Card & {
-  dialogue:{message:string;response:string;mode:string;key:string}[]
+  dialogue:{message:string;response:string;mode:string;key:string;tool?:import("./toolHints").Choice}[]
+  locations?:Record<string,string[]>
   structured:boolean; has_suggestions:boolean; training:boolean; request_mode:'strict'|'free'; helper_reply:string; question_labels:Record<string,string>
   source_message:string; source_message_id:string; forbidden:boolean; live_preview_url:string
   created_at:string; updated_at:string; decline_reason:string; lesson_id:number|null
@@ -64,10 +66,11 @@ export function previewBase(url:string){
   return url.split('/').slice(0,4).join('/')+'/'
 }
 
-export function previewUrl(prefix:string, url:string, task:Task, file='index.html') {
-  const entry = task.visual ? pagePath(task.files[0])+(task.training && task.files[0]==='lesson.html'?'?id=1':'') :
+export function previewUrl(prefix:string, url:string, task:Task, file?:string) {
+  const selected=file || task.files[0]
+  const entry = task.visual ? pagePath(selected)+(task.training && selected==='lesson.html'?'?id=1':'') :
     task.lesson_id ? 'lesson.html?id='+task.lesson_id :
-    task.operation==='year' ? file+(file==='lesson.html'?'?id=1':'') : ''
+    task.operation==='year' ? (file || 'index.html')+(file==='lesson.html'?'?id=1':'') : ''
   const page = entry ? previewBase(url)+entry : url
   return prefix+page
 }
@@ -123,10 +126,20 @@ export async function loadHome(
   return data
 }
 
-export async function uploadSite(file: File) {
+export type ZipEncoding = 'cp866' | 'cp437'
+export class ZipEncodingRequired extends Error {
+  choices: Record<ZipEncoding,string>
+  constructor(choices: Record<ZipEncoding,string>) {
+    super('Выберите кодировку имён файлов')
+    this.choices = choices
+  }
+}
+
+export async function uploadSite(file: File, encoding?: ZipEncoding) {
   const form = new FormData()
 
   form.append('file', file)
+  if (encoding) form.append('legacy_encoding', encoding)
   form.append('name', file.name.replace(/\.zip$/i, ''))
   form.append('slug', `site-${crypto.randomUUID()}`)
 
@@ -151,6 +164,9 @@ async function upload(path:string,form:FormData){
   const data = await response.json()
 
   if (!response.ok) {
+    if (path === 'upload' && response.status === 409 && data.detail?.code === 'zip_encoding') {
+      throw new ZipEncodingRequired(data.detail)
+    }
     throw new Error(
       typeof data.detail === 'string'
         ? data.detail

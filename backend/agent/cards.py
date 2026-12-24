@@ -127,6 +127,10 @@ def validate(card, *, reference=None):
         raise Blocked("Операция запрещена. Создайте новый запрос.")
     if card.get("operation") == "visual":
         effect = (card.get("visual") or {}).get("effect")
+        if effect == "block":
+            from agent.blocks import parse_block
+            parse_block(card.get("after"), card["visual"].get("layout","note"))
+            return
         if effect == "image":
             if not filled(card.get("after")):
                 raise Blocked("Укажите картинку из проекта.")

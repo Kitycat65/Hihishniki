@@ -7,6 +7,7 @@ from html import escape, unescape
 from collections import Counter
 from html.parser import HTMLParser
 
+from agent.blocks import block_html
 from agent.cards import Blocked, corrected_description, filter_fields, year_fields, typo_fields
 from app.services.git_sandbox import snapshot_hash
 from app.services.placement import add_placements, move_html
@@ -156,10 +157,72 @@ def resolve(card, files):
     return name, target
 
 
+def review_locations(card, files):
+    """Persist only server-built selectors, tied to the confirmed site revision."""
+    choice = card.get("visual")
+    if choice:
+        ids = {choice["target"], *(choice.get("copies") or [])}
+        return {name: [t["selector"] for t in targets(files, name) if t["id"] in ids]
+                for name in card["files"]}
+    selector = {"label": "#catalog > .card > a.button", "color": "#catalog > .card > a.button",
+                "filter": "#catalog", "typo": "#lesson > p:first-of-type",
+                "year": "footer"}.get(card.get("operation", "label"))
+    return {name: [selector] for name in card["files"]} if selector else {}
+
+
+def replace_literals(card, files, primary):
+    """Only explicit literal spans, computed from the pinned snapshot."""
+    choice = card["visual"]
+    ids = [choice["target"], *(choice.get("copies") or [])]
+    if len(ids) != len(set(ids)) or len(ids) > 16 or not primary.get("content"):
+        raise Blocked("Проверьте выбранные места замены.")
+    original = primary["content"]
+    if original.strip() == card["after"].strip():
+        raise Blocked("Текст не изменился.")
+    by_file = {}
+    pages = pages_for(files)
+    for key in ids:
+        name = key.rsplit("/", 1)[0]
+        if name not in pages or len(key) > 200:
+            raise Blocked("Выбрана неизвестная страница.")
+        by_file.setdefault(name, []).append(key)
+    if list(by_file) != card["files"]:
+        raise Blocked("Набор страниц не совпадает с карточкой.")
+    result = {}
+    for name, keys in by_file.items():
+        source = files[name]
+        lookup = {item["id"]: item for item in targets(files, name)}
+        parser = Elements(source)
+        parser.feed(source)
+        positions = {x["selector"]: x["span"] for x in parser.items if "span" in x}
+        spans = []
+        for key in keys:
+            item = lookup.get(key)
+            if (not item or item.get("content") != original or item["kind"] != primary["kind"]
+                    or item["selector"] not in positions):
+                raise Blocked("Дополнительный элемент должен совпадать по типу и тексту.")
+            spans.append(positions[item["selector"]])
+        for start, end in sorted(spans, reverse=True):
+            source = source[:start] + escape(card["after"], quote=False) + source[end:]
+        result[name] = source
+    return result
+
+
 def visual_html(card, files):
     name, target = resolve(card, files)
     color = card["after"]
     effect = card["visual"]["effect"]
+    if effect == "block":
+        if card["files"] != [name] or not target.get("canInsert"):
+            raise Blocked("Выберите простой заголовок или абзац на одной странице.")
+        source = files[name]
+        parser = Elements(source)
+        parser.feed(source)
+        index = next(x["insert"] for x in parser.items if x["selector"] == target["selector"])
+        html = block_html(card["after"], card["visual"].get("layout","note"))
+        if source[index:].lstrip().startswith(html):
+            raise Blocked("Такой блок уже стоит под выбранным элементом.")
+        return {name: source[:index] + html + source[index:]}
     if effect == "image":
         path = card["after"]
         if card["files"] != [name] or path not in images(files):
@@ -177,16 +240,7 @@ def visual_html(card, files):
             raise Blocked("Проверьте страницу перемещения.")
         return {name: move_html(files[name], targets(files, name), target, card["after"])}
     if effect == "content":
-        source = files[name]
-        parser = Elements(source)
-        parser.feed(source)
-        item = next((x for x in parser.items if x["selector"] == target["selector"]), None)
-        if not item or not item.get("span") or card["files"] != [name]:
-            raise Blocked("Здесь нет отдельного текстового фрагмента.")
-        if item["content"].strip() == card["after"].strip():
-            raise Blocked("Текст не изменился.")
-        start, end = item["span"]
-        return {name: source[:start] + escape(card["after"], quote=False) + source[end:]}
+        return replace_literals(card, files, target)
     prop, value = {"background": ("background-color", color), "text": ("color", color),
                    "frame": ("box-shadow", f"0 0 0 3px {color}")}[effect]
     source = files[name]

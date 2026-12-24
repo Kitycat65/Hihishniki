@@ -38,7 +38,49 @@
   let timer
   const nodes = new Map()
   let restore = () => {}
-  function illustrate(matches, {operation,before,after}) {
+  function illustrate(matches, {operation,before,after,layout}) {
+    if (operation === 'block') {
+      const section = document.createElement('section')
+      section.style.overflowWrap = 'anywhere'
+      const [title, ...lines] = after.split('\n')
+      const heading = document.createElement('h2')
+      heading.textContent = title
+      section.append(heading)
+      function add(parent,tag,text,bold=false){
+        const node=document.createElement(tag)
+        parent.append(node)
+        if(bold)add(node,'strong',text)
+        else if(text!==undefined)node.textContent=text
+        return node
+      }
+      let container=section
+      if(layout==='table'){
+        const table=add(section,'table')
+        table.style.cssText='width:100%;table-layout:fixed'
+        container=add(table,'tbody')
+      }else if(layout==='cards'){
+        container=add(section,'div')
+        container.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:1rem'
+      }else if(layout==='list')container=add(section,'ul')
+      for (const line of lines) {
+        const bold=line.startsWith('* ')
+        const text=bold?line.slice(2):line
+        const [a,b]=text.split('|').map(s=>s.trim())
+        if(layout==='table'){
+          const row=add(container,'tr')
+          add(row,'th',a,bold).scope='row'
+          add(row,'td',b,bold)
+        }else if(layout==='cards' || layout==='faq'){
+          const faq=layout==='faq'
+          const item=add(container,faq?'details':'article')
+          if(!faq)item.style.cssText='border:1px solid currentColor;border-radius:.75rem;padding:1rem'
+          add(item,faq?'summary':'h3',a,bold)
+          add(item,'p',b,bold)
+        }else add(container,layout==='list'?'li':'p',text,bold)
+      }
+      matches[0].after(section)
+      return () => section.remove()
+    }
     if (operation === 'image') {
       const photo=document.createElement('img')
       photo.src=after
@@ -285,7 +327,10 @@
     if (scroll) entry.matches[0].scrollIntoView({block:'nearest',inline:'nearest'})
     if (moving) return
     if (selection.preview) {
-      restore = illustrate(entry.matches, selection.preview)
+      const extra=selection.preview.operation==='content' && Array.isArray(selection.copies)
+        ? selection.copies.flatMap(key=>nodes.get(key)?.matches || []) : []
+      extra.forEach(n=>n.dataset.chosen='')
+      restore = illustrate([...entry.matches,...extra], selection.preview)
       return
     }
     if (!/^#[a-f0-9]{6}$/i.test(color)) return

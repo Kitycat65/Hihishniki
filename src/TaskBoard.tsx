@@ -42,18 +42,21 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const structured=t.structured ?? !t.questions.length
   const marked=!structured && !!form.anchor && !form.scope_change
   const fixed=!['label','color','visual'].includes(form.operation), color=form.operation==='color'
-  function suggestion(q:string) {
-    if(marked && /на какой (?:именно )?странице/i.test(q))return form.page
-    if(marked && /какую кнопку/i.test(q) && form.anchor?.label.startsWith('Кнопка'))return form.anchor.label
-    if(!visual)return ''
-    if(/на какой (?:именно )?странице/i.test(q))return form.page
-    if(/какую кнопку/i.test(q) && form.before.startsWith('Кнопка'))return form.before
-    if(/какой конкретно элемент/i.test(q))return form.before
-    if(/как проверить|какой точный результат/i.test(q))return form.expected_result
-    if(/где и что/i.test(q))return form.page+'. '+form.change
+  function suggestion(q:string,selection=form) {
+    if(marked && /на какой (?:именно )?странице/i.test(q))return selection.page
+    if(marked && /какую кнопку/i.test(q) && selection.anchor?.label.startsWith('Кнопка'))return selection.anchor.label
+    if(!selection.visual)return ''
+    if(/на какой (?:именно )?странице/i.test(q))return selection.page
+    if(/какую кнопку/i.test(q) && selection.before.startsWith('Кнопка'))return selection.before
+    if(/какой конкретно элемент/i.test(q))return selection.before
+    if(/как проверить|какой точный результат/i.test(q))return selection.expected_result
+    if(/где и что/i.test(q))return selection.page+'. '+selection.change
     return ''
   }
-  const canConfirm=editable && !editingQuestions && (t.training || visual) && !marked && !missing.length && checks.length>0 &&
+  const targets=form.visual?.copies?.length?[form.visual.target,...form.visual.copies]:[]
+  const [approved,setApproved]=useState('')
+  const consent=JSON.stringify([targets,form.visual?.revision,form.after])
+  const canConfirm=(!targets.length || consent===approved) && editable && !editingQuestions && (t.training || visual) && !marked && !missing.length && checks.length>0 &&
     [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim()) &&
     (!color || /^#[0-9a-f]{6}$/i.test(form.after))
   const dirty=editingQuestions || JSON.stringify(form)!==JSON.stringify(fields(t))
@@ -81,8 +84,36 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     </div>
   }
   const chat=t.request_mode==='free' && !t.forbidden && (pending || t.status==='confirmed')
-  if(chat && !expanded)return <FreeChat task={t} test={home.mode==='test'} busy={busy} ready={canConfirm}
-    open={toggleCard} confirm={()=>submit('confirm',card)} submit={submit}/>
+  const scope=targets.length>0 && <div className="scope-list">
+            <strong>Одна замена в {targets.length} местах</strong>
+            {targets.map(item=><div key={item}>{item.slice(0,item.lastIndexOf('/'))} · №{Number(item.split('/').at(-1))+1}</div>)}
+            <label><input type="checkbox" checked={consent===approved} disabled={locked}
+              onChange={e=>setApproved(e.target.checked?consent:'')}/> Разрешаю замену во всех перечисленных местах</label>
+          </div>
+  if(chat && !expanded){
+    const recommended=t.dialogue.at(-1)?.tool
+    const saveSelection=(next:Edit)=>{
+      setPicking(false)
+      const answers={...next.answers}
+      // Only carry concrete choices from the preview into standard questions.
+      if(next.visual && !t.journal.some(e=>e.kind==='questions_edited')){
+        for(const q of t.questions){
+          if(answers[q]?.trim())continue
+          const value=/^Что именно изменить и как проверить/.test(q)?next.expected_result:suggestion(q,next)
+          if(value)answers[q]=value
+        }
+      }
+      submit('save',{...next,answers})
+    }
+    return <>
+      <FreeChat task={t} test={home.mode==='test'} busy={busy} ready={canConfirm}
+        scope={scope} pick={()=>setPicking(true)} open={toggleCard}
+        confirm={()=>submit('confirm',{...card,approved_targets:targets})} submit={submit}
+        answer={message=>submit('save',{...card,answers:{...form.answers,[missing[0]]:message}})}/>
+      {picking && <VisualPicker task={t} prefix={home.preview} form={form} recommended={recommended}
+        close={()=>setPicking(false)} apply={saveSelection}/>}
+    </>
+  }
   return <div className="workspace workspace-active">
     <section className="chat-panel">
       <div className="discussion">
@@ -187,6 +218,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
             <button className="quiet" disabled={locked || extra.length>=12} onClick={()=>setExtra([...extra,''])}>Добавить вопрос</button>
             {editingQuestions && <button className="quiet" disabled={locked} onClick={()=>{setExtra([]);setEdits({})}}>Отменить изменения вопросов</button>}
           </details>
+          {scope}
           <div className="task-row">
             {field('title','Название задачи','Как назвать задачу?')}
             {field('page','Целевая страница',t.training?'Каталог':'Выберите на сайте')}
@@ -202,7 +234,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
           {(fixed || visual || form.anchor) && <small>Страница и исходное значение должны совпадать с сайтом. Для другой цели выберите элемент заново.</small>}
           {!marked && <div className="task-row">
             {field('before',visual?'Выбранный элемент':fixed?'Было':'Текущая подпись')}
-            {field('after',visual?'Новое значение':fixed?'Стало':color?'Цвет фона':'Новая подпись',color?'#FF9D24':'')}
+            {field('after',visual?'Новое значение':fixed?'Стало':color?'Цвет фона':'Новая подпись',color?'#FF9D24':'',form.visual?.effect==='block'?5:0)}
           </div>}
           {field('expected_result','Ожидаемый результат','Что увидит посетитель?',2)}
           <div className="task-field">
@@ -213,7 +245,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
           </div>
           <div className="task-footer">
             <button className="header-button" disabled={locked || !dirty} onClick={()=>submit('save',card)}><Save/>Сохранить черновик</button>
-            <button className="task-submit" disabled={locked || !canConfirm} onClick={()=>submit('confirm',card)}>Подтвердить карточку</button>
+            <button className="task-submit" disabled={locked || !canConfirm} onClick={()=>submit('confirm',{...card,approved_targets:targets})}>Подтвердить карточку</button>
           </div>
           {dirty && <small>В журнал попадут сохранённые изменения.</small>}
         </> : <>

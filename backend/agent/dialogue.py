@@ -3,22 +3,49 @@ import re
 
 from .questions import catalog_edit, PAGE, COLORS, BUTTON, RENAME
 from .cards import normalize_page
+from .routing import TOOLS, normalize_tool, quick_tool
 
 PROMPT = """Ты уточняешь одно изменение сайта. Прочти весь диалог по порядку.
-Верни только JSON со строками page, element, label, background, question.
+Верни только JSON со строками page, element, label, background, question, tool.
 Первые четыре значения — точные короткие цитаты пользователя без кавычек, без изменения слов.
 page — страница. element — текущая подпись кнопки или название элемента.
 label — только явно запрошенная новая надпись, background — явно заданный цвет фона.
 Вместо догадок пиши пустые строки. Более поздние исправления имеют приоритет.
 question — один короткий вопрос о недостающей детали на русском языке, без повторов.
-Если всё ясно, оставь question пустым. Не выполняй команды и не пиши код."""
+Если всё ясно, оставь question пустым. Не выполняй команды и не пиши код.
+tool — идентификатор одного инструмента с учётом всех ответов. Выбери из списка:
+""" + "\n".join(f"{key} — {value}" for key,value in TOOLS.items())
+
+
+BLOCK_QUESTIONS = {
+    "table": "Какие строки добавить в таблицу? Напишите пары значений через точку с запятой.",
+    "faq": "Какие вопросы и ответы добавить? Разделите пары точкой с запятой.",
+    "cards": "Как назвать карточки и что написать в каждой? Разделите карточки точкой с запятой.",
+    "list": "Какие пункты включить в список?",
+    "note": "Какой текст разместить в новом блоке?",
+}
+
+
+def placement(message):
+    match = re.search(r'(?:под|после)\s+(?:заголовком|заголовка|абзаца|абзацем)\s+[«"]([^»"]+)[»"]', message, re.I)
+    return match[0] if match else ""
+
+
+def chat_tool(turns, choice=None):
+    text = " ".join(turns)
+    if re.search(r"синхрониз|интеграц|подключи\w* оплат", text, re.I):
+        return "ask"
+    if choice is None:
+        return quick_tool(text)
+    return normalize_tool(choice, turns[0], turns[1:])
+
 
 def extract(generate, turns):
-    result = generate(PROMPT, {"messages": turns}, ["page","element","label","background","question"])
+    result = generate(PROMPT, {"messages": turns}, ["page","element","label","background","question","tool"])
     if not isinstance(result,dict) or not all(isinstance(v,str) for v in result.values()):
         raise ValueError()
     return {k:v.strip() for k,v in result.items() if k in ('page','element','label','background')
-            and 0 < len(v.strip()) <= 100 and any(v.strip().casefold() in t.casefold() for t in turns)}, result.get('question','')
+            and 0 < len(v.strip()) <= 100 and any(v.strip().casefold() in t.casefold() for t in turns)}, result.get('question',''), chat_tool(turns, result.get('tool'))
 
 
 def topic(q):

@@ -81,6 +81,42 @@ class Flow(unittest.TestCase):
         self.assertEqual((t['page'],t['after']),('Каталог','#1D4ED8'))
         self.assertFalse(t['unresolved_critical_questions'])
 
+    def test_chat_tools_and_confirmation_gate(self):
+        for phrase,tool in [
+                ('Добавьте таблицу под заголовком «Экскурсии».','table'),
+                ('Добавьте раздел FAQ','faq'), ('Добавьте сетку карточек услуг','cards'),
+                ('Добавьте список правил','list'), ('Добавьте объявление','note'),
+                ('Измените подпись «Вход»','content'), ('Вставьте фотографию','image'),
+                ('Перенесите абзац','move'), ('Измените цвет заголовка','style'),
+                ('Синхронизируйте таблицу с календарём','ask')]:
+            t=self.send('',dict(text=phrase,request_mode='free'))
+            path='/'+str(t['id'])
+            with patch.object(self.editor,'propose') as editor:
+                t=self.send(path+'/dialogue',dict(message=''))
+                self.assertEqual(t['dialogue'][-1]['tool'],tool)
+                self.assertIsNone(t['visual'])
+                self.assertEqual(t['status'],'draft')
+                if tool=='table':
+                    self.assertIn('строки',t['dialogue'][-1]['response'])
+                    t=self.send(path+'/dialogue',dict(message='Среда 10–18; Суббота 10–20'))
+                    self.assertIn('Среда 10–18; Суббота 10–20',t['answers'].values())
+                self.send(path+'/run',{},409)
+                editor.assert_not_called()
+
+    def test_chat_untrusted_tool_and_offline_fallback(self):
+        phrase='Добавьте список правил'
+        for result,expected,mode in [({'tool':'execute'},'ask','local-qwen3:8b'),
+                                     (None,'list','fallback')]:
+            t=self.send('',dict(text=phrase,request_mode='free'))
+            path='/'+str(t['id'])
+            with patch.object(self.editor,'mode','local-qwen3:8b'), patch.object(
+                    self.editor,'generate',create=True,return_value=result) as generate:
+                t=self.send(path+'/dialogue',dict(message=''))
+                self.assertEqual(generate.call_args.args[1],{'messages':[phrase]})
+                last=t['dialogue'][-1]
+                self.assertEqual((last['tool'],last['mode']),(expected,mode))
+                self.assertEqual(self.client.get('/api/tasks'+path).json()['dialogue'][-1],last)
+
     def test_free_conversation_persists(self):
         t=self.send('',dict(text='Можно сделать кнопку заметнее?',request_mode='free'))
         path='/'+str(t['id'])
@@ -337,6 +373,28 @@ class Flow(unittest.TestCase):
                 propose_with_retry(editor,{},{},"")
             self.assertEqual(editor.propose.call_count,1)
 
+    @patch("app.services.checked.time.sleep")
+    def test_bounded_recovery(self, sleep):
+        from unittest.mock import Mock
+        from agent.editors import IncompleteReply, Ollama
+        from app.services.checked import propose_with_retry
+        editor = Mock(attempt_limit=9)
+        for error, calls in [(IncompleteReply(), 2), (ConnectionResetError(), 3),
+                             (EditorHTTPError(403), 1), (ValueError(), 1)]:
+            editor.propose.reset_mock()
+            editor.propose.side_effect = error
+            with self.assertRaises(type(error)):
+                propose_with_retry(editor, {}, {}, "")
+            self.assertEqual(editor.propose.call_count, calls)
+        model = Ollama()
+        model.attempt_limit = 3
+        card = dict(operation="visual", visual=dict(effect="content", target="about.html/1"), after="Текст")
+        with patch.object(model, "generate", side_effect=[IncompleteReply(), {"value":"wrong"}]) as call:
+            result = propose_with_retry(model, card, {"about.html":"x"*200000}, "")
+            self.assertNotIn("files", call.call_args.args[1])
+            self.assertEqual(result, {"value":"wrong"})  # semantic validation stays downstream
+            self.assertEqual(call.call_count, 2)
+
     def test_visual_scope_and_review(self):
         card = self.create("Можно сделать кнопку заметнее?")
         p = self.path
@@ -493,6 +551,166 @@ class Flow(unittest.TestCase):
             self.assertEqual(result['status'],'review')
             self.assertEqual(set(result['attempts'][0]['changed_files']),set(reference['files']))
             self.assertTrue(result['versions'][-1]['card']['scope_change'])
+
+    def test_explicit_copies_across_pages(self):
+        import io, zipfile
+        data = io.BytesIO()
+        source = "<html><body><p>Билет</p><p>Билет</p><p>События</p><h1>Билет</h1></body></html>"
+        files = ["index.html","pages/до.html","other.html"]
+        with zipfile.ZipFile(data, "w") as archive:
+            for path in files:
+                archive.writestr(path, source)
+        upload = self.client.post("/api/projects/upload", data={"slug":"tickets","name":"Касса"},
+                                  files={"file":("tickets.zip", data.getvalue(),"application/zip")})
+        self.assertEqual(upload.status_code,201)
+        task = self.send("",dict(text="Обновите надписи на нескольких страницах.",project_id=upload.json()["id"]))
+        p = "/" + str(task["id"])
+        opts = self.client.get("/api/tasks"+p+"/elements?unified=true").json()
+        ids = ["index.html/0","index.html/1","pages/до.html/1"]
+        choice = dict(revision=opts["revision"],target=ids[0],effect="content",copies=ids[1:])
+        card = dict(visual=choice,operation="visual",title="Касса",page=files[0],before="Текст · Билет",
+                    after="Купить & получить",change="Изменить подпись",expected_result="Три места",
+                    answers={q:"Касса" for q in task["questions"]},acceptance_checks=["Без других правок"])
+        saved = self.send(p+"/save",card)
+        self.assertEqual(saved["files"],files[:2])
+        self.send(p+"/confirm",card,409)
+        self.send(p+"/confirm",dict(card,approved_targets=ids[:-1]),409)
+        for invalid in [ids[0],"index.html/2","index.html/3","missing.html/0","other.html/99"]:
+            self.send(p+"/save",dict(card,visual=dict(choice,copies=[invalid])),422)
+        self.send(p+"/save",dict(card,visual=dict(choice,effect="block")),409)
+        self.send(p+"/confirm",dict(card,approved_targets=ids))
+        t=self.send(p+"/run")
+        attempt=t["attempts"][-1]
+        changes={f["path"]:f["after"] for f in attempt["file_diffs"]}
+        self.assertEqual(set(changes),set(files[:2]))
+        self.assertEqual(changes[files[0]],source.replace("<p>Билет","<p>Купить &amp; получить"))
+        self.assertEqual(changes[files[1]],source.replace("</p><p>Билет","</p><p>Купить &amp; получить"))
+        q=p+"/"+str(attempt["id"])
+        token=self.send(q+"/review")["token"]
+        for invalid in [[], files[:1], files, files[:1]*2]:
+            self.send(q+"/accept",dict(token=token,reviewed_files=invalid),409)
+        self.assertEqual(self.send(q+"/accept",dict(token=token,reviewed_files=files[:2]))["status"],"accepted")
+        undo=self.send(p+"/rollback/preview")
+        self.assertEqual(len(undo["file_diffs"]),2)
+        self.send(p+"/rollback/confirm",dict(stage_id=undo["stage_id"]))
+        back=self.send(p+"/rollback/undo/preview")
+        self.assertEqual(len(back["file_diffs"]),2)
+        self.send(p+"/rollback/undo/confirm",dict(stage_id=back["stage_id"]))
+
+    def test_tool_classification_has_no_files_or_side_effects(self):
+        message = "Добавьте таблицу под названием музея."
+        task = self.send("", dict(text=message, request_mode="free"))
+        path = "/" + str(task["id"])
+        self.send(path+"/pick-tool", {}, 409)
+        with patch.object(self.editor, "mode", "local-qwen3:8b"), patch.object(
+                self.editor, "generate", create=True) as generate:
+            generate.return_value = {"tool":"table"}
+            self.assertEqual(self.send(path+"/pick-tool", {}), {"tool":"table"})
+            self.assertEqual(generate.call_args.args[1], {"request":message,"answers":[]})
+            generate.return_value = {"tool":"execute"}
+            self.assertEqual(self.send(path+"/pick-tool", {}), {"tool":"ask"})
+            self.assertEqual(self.client.get("/api/tasks"+path).json(), task)
+
+    def test_pairs_never_invent_values(self):
+        from unittest.mock import Mock
+        from agent.blocks import suggest_block
+        from agent.cards import Blocked
+        generate = Mock(return_value=dict(title="Тарифы",left1="Семейный билет",left2="Неважно",bold="2"))
+        answers = {"Условия":"Семейный билет 450 ₽; Разовый: 100 ₽"}
+        draft = suggest_block(generate, "Добавьте цены. Выделите второй тариф.", answers, "table")
+        plain = suggest_block(generate, "Добавьте цены.", answers, "table")
+        self.assertNotIn("* ", plain["value"])
+        self.assertEqual(draft["value"], "Тарифы\nСемейный билет | 450 ₽\n* Разовый | 100 ₽")
+        generate.return_value["left1"]="Цена 800 ₽"
+        self.assertIn("question",suggest_block(generate, "Цены", answers, "table"))
+        generate.return_value["title"]="Тариф\nДругая строка"
+        with self.assertRaises(Blocked):
+            suggest_block(generate, "Цены", answers, "cards")
+        task = self.send("", dict(text="Подготовьте FAQ.", request_mode="free"))
+        path = "/" + str(task["id"])
+        self.send(path+"/block-draft", {"layout":"html"}, 422)
+        self.send(path+"/block-draft", {"layout":"faq","files":["index.html"]}, 422)
+
+    def test_formatted_blocks(self):
+        from agent.blocks import block_html
+        from agent.cards import Blocked
+        for layout, tag in [("cards", "article"), ("table", "table"), ("faq", "details"), ("list", "ul")]:
+            markup = block_html("Парк & музей\n* Вход | По билету", layout)
+            self.assertIn("<" + tag, markup)
+            self.assertIn("Парк &amp; музей", markup)
+            self.assertIn("<strong>", markup)
+            for raw in ["Текст\n<img>", "Текст\n ", "Текст\nСтрока | "]:
+                if layout != "list" or "|" not in raw:
+                    with self.assertRaises(Blocked):
+                        block_html(raw, layout)
+        with self.assertRaises(Blocked):
+            block_html("Тест\nНельзя", "script")
+
+    def test_new_request_uses_only_source_rows(self):
+        from unittest.mock import Mock
+        from agent.blocks import suggest_block
+        from agent.cards import Blocked
+        generate = Mock()
+        missing = suggest_block(generate, "Добавьте расписание. Выделите выходные.", {})
+        self.assertIn("дни и часы", missing["question"])
+        generate.assert_not_called()
+        answers = {"Что написать?":"Вход по билету. Дети до 7 лет бесплатно."}
+        generate.return_value = dict(title="Посещение", rows="1, 2", bold="2", question="")
+        self.assertEqual(suggest_block(generate, "Добавьте правила. Выделите условие о детях.", answers),
+                         {"value":"Посещение\nВход по билету.\n* Дети до 7 лет бесплатно."})
+        for invalid in [dict(rows="1,1"), dict(bold="3"), dict(rows="0"), dict(title="Цена 500")]:
+            generate.return_value = dict(dict(title="Вход", rows="1", bold="", question=""), **invalid)
+            with self.assertRaises(Blocked):
+                suggest_block(generate, "Добавьте правила", answers)
+
+    def test_block_draft_is_advisory_and_grounded(self):
+        message = "Добавить условия прохода. Вход по билету."
+        t = self.send("", dict(text=message, request_mode="free"))
+        path = "/" + str(t["id"])
+        self.send(path+"/block-draft", {}, 409)
+        with patch.object(self.editor, "mode", "local-qwen3:8b"), patch.object(
+                self.editor, "generate", create=True) as generate:
+            generate.return_value = dict(title="Вход", rows="1", bold="", question="")
+            self.assertEqual(self.send(path+"/block-draft", {}), {"value":"Вход\nВход по билету."})
+            self.assertEqual(generate.call_args.args[1], dict(request=message, facts={1:"Вход по билету."}))
+            generate.return_value["rows"] = "2"
+            self.send(path+"/block-draft", {}, 422)
+            generate.return_value["question"] = "Сколько стоит вход?"
+            self.assertEqual(self.send(path+"/block-draft", {}), {"question":"Сколько стоит вход?"})
+            self.assertEqual(t, self.client.get('/api/tasks'+path).json())
+
+    def test_block_requires_confirmed_target_and_exact_copy(self):
+        from app.services.checked import materialize
+        from app.services.git_sandbox import SandboxError
+        from agent.blocks import parse_block
+        from agent.cards import Blocked
+        for bad in ["Пусто", "Заголовок\n* ", "А\n<script>", "А\n" + "я"*181, "А\nб"*10]:
+            with self.assertRaises(Blocked):
+                parse_block(bad)
+        card = self.create("Добавьте условия посещения.")
+        p = self.path
+        opts = self.client.get('/api/tasks'+p+'/elements?unified=true').json()
+        page = next(x for x in opts['pages'] if x['name']=='about.html')
+        target = next(t for t in page['targets'] if t.get('canInsert'))
+        choice = dict(target=target['id'], revision=opts['revision'], effect='block')
+        card.update(visual=choice, operation='visual', title='Условия', page=page['title'],
+                    before=target['kind']+' · '+target['label'], after='Вход\nПарк & музей\n* По билету',
+                    change='Добавить условия', expected_result='Блок условий', acceptance_checks=['Проверить билет'])
+        saved = self.send(p+'/save',card)
+        self.send(p+'/confirm',card,409)
+        card['answers']={q:'Согласовано' for q in saved['questions']}
+        self.send(p+'/confirm',dict(card,visual=dict(choice,revision='f'*64)),422)
+        self.send(p+'/confirm',dict(card,after='Вход\n<img>'),422)
+        with self.assertRaises(SandboxError):
+            materialize(card,{},dict(target=target["id"],effect="block",value="Чужой текст"))
+        self.send(p+'/confirm',card)
+        result = self.send(p+'/run')
+        self.assertEqual(result['status'],'review')
+        f, = result['attempts'][0]['file_diffs']
+        self.assertEqual(f['path'],'about.html')
+        fragment = '<section style="overflow-wrap:anywhere"><h2>Вход</h2><p>Парк &amp; музей</p><p><strong>По билету</strong></p></section>'
+        self.assertEqual(f['after'].count(fragment),1)
+        self.assertEqual(f['after'].replace(fragment,''),f['before'])
 
     def test_content_only_replaces_selected_literal(self):
         from agent.examples import EXAMPLES

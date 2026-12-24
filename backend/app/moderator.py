@@ -12,11 +12,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent.dialogue import extract, interpret, topic, matches_topic
+from agent.dialogue import extract, interpret, topic, matches_topic, chat_tool, BLOCK_QUESTIONS, placement
 from agent.questions import known_details, suggest_questions, distinct_labels, catalog_edit
+from agent.routing import classify, quick_tool
+from agent.blocks import suggest_block
 from agent.cards import Blocked, draft, forbidden, normalize_page
 from app.config import REPO_DIR, BACKEND_DIR
-from app.services.visual import task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
+from app.services.visual import review_locations, task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
 from app.database import Base, SessionLocal, engine
 from app.main import PREVIEW_HEADERS, serve_live_project_preview, serve_staging_preview
 from app.models import Task, Attempt, Project, utc_now
@@ -45,8 +47,15 @@ class Selection(BaseModel):
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class BlockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    layout: Literal["note", "list", "table", "cards", "faq"] = "note"
+
+
 class Visual(Selection):
-    effect: Literal["text", "background", "frame", "content", "move", "image"]
+    copies: list[str] | None = Field(default=None, max_length=15)
+    layout: Literal["note", "list", "table", "cards", "faq"] | None = None
+    effect: Literal["text", "background", "frame", "content", "move", "image", "block"]
 
 
 class Anchor(Selection):
@@ -64,6 +73,7 @@ class Fields(BaseModel):
     before: str
     after: str
     operation: Literal["label", "color", "typo", "year", "filter", "visual"] = "label"
+    approved_targets: list[str] = Field(default_factory=list, max_length=16)
     visual: Visual | None = None
     anchor: Anchor | None = None
     scope_change: bool = False
@@ -79,6 +89,7 @@ class Clarification(BaseModel):
 
 
 class Decision(BaseModel):
+    reviewed_files: list[str] = Field(default_factory=list, max_length=16)
     token: str
     marks: list[int] = Field(default_factory=list)
 
@@ -131,6 +142,7 @@ def status(task):
     out.update(scope_change=card.get("scope_change", False), anchor=card.get("anchor"), visual=card.get("visual"), before=card["before"], after=card["after"], operation=card.get("operation", "label"),
                answers=card["answers"], lesson_id=card.get("lesson_id"), forbidden=forbidden(task.source_message),
                created_at=utc(task.created_at), updated_at=utc(task.updated_at))
+    out["locations"] = (info or {}).get("locations", {})
     out.update(history(task, out["attempts"]))
     return out
 
@@ -173,7 +185,7 @@ def prepare(t, body, db, *, confirming=False):
                 else body.operation in ("label", "color", "visual"),
                 "Вид правки не соответствует запросу.")
     require((body.operation == "visual") == bool(body.visual), "Проверьте выбранный элемент.")
-    card.update(body.model_dump(exclude_none=True, exclude={"question_edits","extra_questions"}), structured=structured, question_labels=labels, unresolved_critical_questions=[
+    card.update(body.model_dump(exclude_none=True, exclude={"question_edits","extra_questions","approved_targets"}), structured=structured, question_labels=labels, unresolved_critical_questions=[
         q for q in t.questions if not body.answers.get(q, "").strip()
     ], files=(card["files"] or ["index.html"]) if t.project.slug == "open-city" else [])
     # Resolve human-entered names against the site, preserving requested new copy.
@@ -196,10 +208,17 @@ def prepare(t, body, db, *, confirming=False):
         if marked_page:
             card["files"] = [marked_page]
     if body.visual:
+        require(body.visual.layout is None or body.visual.effect == "block", "Проверьте формат блока.")
         site = live(t.project.slug)
         name, _ = resolve(card, site)
         card["files"] = [name]
-        if body.visual.effect in ("move","image"):
+        if body.visual.copies:
+            require(body.visual.effect == "content", "Только замена текста допускает несколько мест.")
+            selection = [body.visual.target, *body.visual.copies]
+            require(not confirming or body.approved_targets == selection,
+                    "Подтвердите выбранные элементы и дополнительные файлы.")
+            card["files"] = list(dict.fromkeys(item.rsplit("/", 1)[0] for item in selection))
+        if body.visual.effect in ("move","image","block") or body.visual.copies:
             visual_html(card, site)
     if body.operation == "label":
         card.pop("operation")
@@ -376,8 +395,37 @@ def create_app(editor, access, port=8765, *, defense=False):
             original = draft(t.source_message)
             original["questions"] = t.questions if original["questions"] else []
             if unified or not training:
-                return editor_options(site, original, training)
+                return dict(editor_options(site, original, training), hint=quick_tool(t.source_message), blockDraft=editor.mode=="local-qwen3:8b")
             return task_options(site, original)
+
+    @app.post("/api/tasks/{tid}/pick-tool")
+    def pick_tool(tid: int):
+        require(editor.mode == "local-qwen3:8b", "Для подбора нужна локальная Qwen.")
+        with SessionLocal() as db:
+            task = tasks._get_task_or_404(db, tid)
+            require(task.status == "draft" and not forbidden(task.source_message))
+            message, answers = task.source_message, status(task)["answers"]
+        try:
+            return dict(tool=classify(editor.generate, message, answers))
+        except Exception:
+            raise HTTPException(502, "Не удалось подобрать инструмент. Выберите его вручную.") from None
+
+    @app.post("/api/tasks/{tid}/block-draft")
+    def block_draft(tid: int, body: BlockRequest):
+        # Advisory only. No site access, writes or automatic confirmation.
+        require(editor.mode == "local-qwen3:8b", "Для подсказки нужна локальная Qwen.")
+        with SessionLocal() as db:
+            task = tasks._get_task_or_404(db, tid)
+            require(task.status == "draft" and not forbidden(task.source_message))
+            current = status(task)
+            message = task.source_message
+            answers = {q: current["answers"][q] for q in task.questions if current["answers"].get(q)}
+        try:
+            return suggest_block(editor.generate, message, answers, body.layout)
+        except Blocked:
+            raise
+        except Exception:
+            raise HTTPException(502, "Не удалось получить подсказку. Введите текст вручную.") from None
 
     @app.get("/api/tasks/{tid}")
     def get(tid: int):
@@ -446,9 +494,10 @@ def create_app(editor, access, port=8765, *, defense=False):
             previous=history[-1]["key"] if history else ""
             custom=any(e.event_type=="questions_edited" for e in task.audit_logs)
         facts, suggestion, mode={}, "", "rules"
+        tool = chat_tool(turns)
         if editor.mode!="test":
             try:
-                facts,suggestion=extract(editor.generate,[turns[0],*turns[1:][-10:]])
+                facts,suggestion,tool=extract(editor.generate,[turns[0],*turns[1:][-10:]])
                 mode=editor.mode
             except Exception:
                 mode="fallback"
@@ -466,7 +515,7 @@ def create_app(editor, access, port=8765, *, defense=False):
                 if not proposal and goal and (facts.get("label","") or facts.get("background","")) in reply:
                     proposal = catalog_edit("",catalog_caption(),state["before"],goal)
                 require(proposal, "Укажите новую подпись в кавычках или цвет фона. Для смены элемента откройте карточку.")
-            if custom or any(topic(q)=="other" for q in t.questions):
+            if tool in ("table","note","cards","list","faq","move","image") or custom or any(topic(q)=="other" for q in t.questions):
                 proposal=None
             if not custom and training:
                 for q in t.questions:
@@ -474,6 +523,12 @@ def create_app(editor, access, port=8765, *, defense=False):
                            "place":(page+" · "+element) if proposal else ""}.get(topic(q))
                     if value and not answers.get(q):
                         answers[q]=value
+            block = tool in BLOCK_QUESTIONS and not custom
+            if block:
+                location = placement(t.source_message)
+                for q in t.questions:
+                    if location and topic(q) in ("place","element") and not answers.get(q):
+                        answers[q] = location
             pending=[q for q in t.questions if not answers.get(q,"").strip()]
             key=pending[0] if pending else ""
             card=initial_card(t.project,t.source_message,t.source_message_id)
@@ -498,13 +553,18 @@ def create_app(editor, access, port=8765, *, defense=False):
                             and suggestion.count("?")==1 and not forbidden(suggestion)
                             and not any(e["response"].casefold()==suggestion.casefold() for e in history)):
                         response=suggestion
+                    if block and topic(key)=="goal":
+                        response=BLOCK_QUESTIONS[tool]
+                    elif block and topic(key) in ("place","element"):
+                        response="Под каким заголовком или абзацем разместить блок?"
                 else:
-                    response="Уточните новую надпись или цвет фона. Для другого элемента откройте карточку и выберите его на сайте."
+                    response=("Покажите место на сайте и проверьте примерку. Я перенесу ваш выбор в карточку."
+                              if tool != "ask" else "Уточните, что изменить на странице, или выберите элемент на сайте.")
             card.update(answers=answers,questions=t.questions,unresolved_critical_questions=pending,
                         question_labels=state["question_labels"])
             for name in ("title","page","change","expected_result","files","acceptance_checks","unresolved_critical_questions"):
                 setattr(t,name,card[name])
-            event(db,t,"dialogue","Уточнение в свободном режиме.",message=reply,key=key,response=response,mode=mode)
+            event(db,t,"dialogue","Уточнение в свободном режиме.",message=reply,key=key,response=response,mode=mode,tool=tool)
             event(db,t,"draft_saved","Карточка обновлена по диалогу.",card=card)
             db.commit()
             return status(t)
@@ -629,7 +689,7 @@ def create_app(editor, access, port=8765, *, defense=False):
             check_card(card, site)
             card.update(human_confirmed=True, status="confirmed")
             event(db, t, "scope", "Зафиксированы ответы, объём правки и версия сайта.",
-                  card=card, base=snapshot_hash(site), mode=editor.mode)
+                  card=card, base=snapshot_hash(site), mode=editor.mode, locations=review_locations(card, site))
             tasks.confirm_task_card(tid, "operator", db)
             return status(t)
 
@@ -650,7 +710,8 @@ def create_app(editor, access, port=8765, *, defense=False):
                     "Сначала подтвердите заполненную карточку.")
             require(info["mode"] == editor.mode, "Модель изменилась. Создайте новую карточку.")
             try:
-                tasks.execute_attempt(tid, None, "operator", db, checked_generator(editor, full_files=defense, **info))
+                tasks.execute_attempt(tid, None, "operator", db, checked_generator(
+                    editor, info["card"], info["base"], info["mode"], full_files=defense))
             except HTTPException as error:
                 if t.status in ("confirmed", "rejected"):
                     db.add(Attempt(task_id=tid, number=len(t.attempts) + 1, mode=editor.mode,
@@ -723,6 +784,12 @@ def create_app(editor, access, port=8765, *, defense=False):
             t, a = current(db, tid, aid)
             require(reviews.get(tid) == (aid, verify(t, a), body.token),
                     "Откройте актуальную попытку для просмотра.")
+            if (snapshot(t)["card"].get("visual") or {}).get("copies"):
+                files = [f["path"] for f in a.file_diffs]
+                require(sorted(body.reviewed_files) == sorted(files),
+                        "Отметьте просмотр каждого изменённого файла.")
+                event(db, t, "files_reviewed", "Подтверждён просмотр файлов: " + ", ".join(files),
+                      attempt_id=aid, files=files)
             if body.marks:
                 criteria = snapshot(t)["card"]["acceptance_checks"]
                 require(all(0 <= i < len(criteria) for i in body.marks))
@@ -763,7 +830,7 @@ def create_app(editor, access, port=8765, *, defense=False):
             return status(tasks._get_task_or_404(db, tid))
 
     @app.get("/view/{key}/preview/{kind}/{owner}/{name:path}")
-    def view(key: str, kind: Literal["live","staging"], owner: str, name: str, pick: bool = False, measure: bool = False):
+    def view(key: str, kind: Literal["live","staging"], owner: str, name: str, pick: bool = False, measure: bool = False, compare: bool = False):
         if key != preview:
             raise HTTPException(404)
         if kind == "live":
@@ -775,6 +842,10 @@ def create_app(editor, access, port=8765, *, defense=False):
                     return Response(html, media_type="text/html", headers=PREVIEW_HEADERS)
         else:
             response = serve_staging_preview(owner, name)
+        if compare and name.lower().endswith((".html", ".htm")):
+            bridge = (BACKEND_DIR / "app" / "compare.js").read_bytes()
+            return Response(response.body + b"<script>" + bridge + b"</script>",
+                            media_type="text/html", headers=PREVIEW_HEADERS)
         if measure and name.lower().endswith((".html", ".htm")):
             bridge = (BACKEND_DIR / "app" / "measure.js").read_bytes()
             return Response(response.body + b"<script>" + bridge + b"</script>",

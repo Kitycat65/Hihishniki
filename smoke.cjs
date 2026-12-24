@@ -1,5 +1,6 @@
 // UI smoke test. Test editor, isolated home. No use of the operator's browser profile.
-const {chromium}=require('playwright')
+const edge=process.argv.includes('--edge')
+const {chromium}=require(edge?'playwright-core':'playwright')
 const {spawn}=require('node:child_process')
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os')
 const assert=require('node:assert/strict')
@@ -8,7 +9,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms))
 async function main(){
   const python=process.platform==='win32'?'backend/.venv/Scripts/python.exe':'backend/.venv/bin/python'
   const proc=spawn(python,['-B','backend/start_mvp.py','test','--picker'],
-    {env:{...process.env,HOME:temp,USERPROFILE:temp}})
+    {env:{...process.env,PYTHONUTF8:'1',HOME:temp,USERPROFILE:temp}})
   let buffer='',browser,page
   proc.stdout.on('data',d=>buffer+=d)
   proc.stderr.on('data',d=>process.stderr.write(d))
@@ -22,7 +23,7 @@ async function main(){
       await delay(150)
     }
     assert.ok(url)
-    browser=await chromium.launch({headless:true})
+    browser=await chromium.launch({headless:true,...(edge?{channel:'msedge'}:{})})
     page=await browser.newPage({viewport:{width:1380,height:910}})
     page.setDefaultTimeout(8500)
     await page.route('**/*',r=>new URL(r.request().url()).origin==='http://127.0.0.1:8787'?r.continue():r.abort())
@@ -137,7 +138,7 @@ async function main(){
       await page.locator('.pick-launch').click()
       await page.locator('.editor-tools').waitFor()
       assert.deepEqual(await page.locator('.editor-tools button').allTextContents(),
-        ['Оформление','Перемещение','Текст страницы','Картинка','Подписи кнопок','Фильтр','Год в подвале','Опечатка'])
+        ['Оформление','Перемещение','Текст страницы','Картинка','Новый блок','Подписи кнопок','Фильтр','Год в подвале','Опечатка'])
     }
     const frame=page.frameLocator('iframe[title="Выбор элемента"]:visible')
     const transfer=async()=>{
@@ -697,7 +698,7 @@ with zipfile.ZipFile(sys.argv[1],"w") as z:
     await snap('unified-free')
     await page.locator('.pick-launch').click()
     await page.locator('.editor-tools').waitFor()
-    assert.deepEqual(await page.locator('.editor-tools button').allTextContents(),['Оформление','Перемещение','Текст страницы','Картинка'])
+    assert.deepEqual(await page.locator('.editor-tools button').allTextContents(),['Оформление','Перемещение','Текст страницы','Картинка','Новый блок'])
     await page.getByLabel('Страница сайта').selectOption('pages/наш парк.html')
     await click('Текст страницы')
     await frame.locator('h1[data-pick]').click()
@@ -762,7 +763,12 @@ with zipfile.ZipFile(sys.argv[1],"w") as z:
     throw e
   } finally{
     if(browser)await browser.close()
-    if(proc.exitCode===null)proc.kill('SIGINT')
+    if(proc.pid && proc.exitCode===null){
+      const ended=new Promise(resolve=>proc.once('close',resolve))
+      proc.kill(process.platform==='win32'?'SIGTERM':'SIGINT')
+      await ended
+    }
+    fs.rmSync(temp,{recursive:true,force:true,maxRetries:4})
   }
 }
 main().catch(e=>{console.error(e.message.replace(/#[\w-]{25,}/g,'#private'));process.exitCode=1})

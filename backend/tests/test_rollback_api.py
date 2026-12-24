@@ -100,6 +100,14 @@ class RollbackApiTests(unittest.TestCase):
         archive = build_zip([*(("example/" + path, content) for path, content in original.items()),
                              ("example/images/logo.svg", asset)])
         upload = "/api/projects/upload"
+        legacy = build_zip([("park.html", "<h1>Парк</h1>")]).replace(b"park.html", "парк.html".encode("cp866"))
+        payload = {"file": ("legacy.zip", legacy)}
+        prompt = client.post(upload, data={"slug": slug}, files=payload)
+        self.assertEqual(prompt.status_code, 409)
+        self.assertEqual(prompt.json()["detail"]["cp866"], "парк.html")
+        invalid = client.post(upload, data={"slug": slug, "legacy_encoding":"invalid"}, files=payload)
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(client.get(project_path).status_code, 404)
         bad = build_zip([("index.html", "<p>test</p>"), ("../outside.html", "unsafe")])
         rejected = client.post(upload, data={"slug": slug}, files={"file": ("bad.zip", bad)})
         self.assertEqual(rejected.status_code, 400, rejected.text)

@@ -4,7 +4,7 @@ from collections import Counter
 from pathlib import Path
 import re
 import secrets
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, UploadFile
@@ -19,7 +19,7 @@ from app.services.agent_bridge import sandbox
 from app.services.fsm import log_audit
 from app.services.git_sandbox import SandboxError, git as run_sandbox_git, tracked_files
 from app.services.git_utils import get_git_log, get_head_commit
-from app.services.site_archive import MAX_ARCHIVE_BYTES, read_site_archive
+from app.services.site_archive import MAX_ARCHIVE_BYTES, LegacyNames, read_site_archive
 from app.services.site_files import TEXT_TYPES, extension, site_entry
 
 router = APIRouter(prefix="/api/projects", tags=["Projects"])
@@ -73,6 +73,7 @@ def upload_project(
     slug: str = Form(min_length=2, max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$"),
     name: str = Form(default="", max_length=255),
     description: str = Form(default=""),
+    legacy_encoding: Literal["cp866", "cp437"] | None = Form(default=None),
     x_actor: str = Header(default="operator"),
     db: Session = Depends(get_db),
 ) -> ProjectOut:
@@ -81,7 +82,9 @@ def upload_project(
     if file.size is not None and file.size > MAX_ARCHIVE_BYTES:
         raise HTTPException(status_code=413, detail="ZIP превышает 16 МБ.")
     try:
-        files = read_site_archive(file.file.read(MAX_ARCHIVE_BYTES + 1))
+        files = read_site_archive(file.file.read(MAX_ARCHIVE_BYTES + 1), legacy_encoding=legacy_encoding)
+    except LegacyNames as exc:
+        raise HTTPException(status_code=409, detail={"code": "zip_encoding", **exc.choices}) from exc
     except SandboxError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
     return _create_project(db, slug, name.strip() or slug, description, x_actor, files=files)
