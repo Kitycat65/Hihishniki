@@ -1,8 +1,8 @@
-import { useState, useEffect, useLayoutEffect } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { loadHome, uploadSite, ZipEncodingRequired, type ZipEncoding } from './api'
 import { motion } from 'framer-motion'
 import ProjectPanel from './ProjectPanel'
-import { ChartColumn } from 'lucide-react'
+import { ChartColumn, Menu } from 'lucide-react'
 import SiteFolders from './SiteFolders'
 import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown } from 'lucide-react'
 import { useDictation } from './useDictation'
@@ -179,6 +179,19 @@ export default function App() {
   const [expanded,setExpanded]=useState<number>()
   const [reset,setReset]=useState(0)
   const [note,setNote]=useState('')
+  const drawer = useRef<HTMLDialogElement>(null)
+  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 480px)').matches)
+
+  useEffect(() => {
+    const screen = window.matchMedia('(max-width: 480px)')
+    const update = () => {
+      if (!screen.matches) drawer.current?.close()
+      setMobile(screen.matches)
+    }
+    screen.addEventListener('change', update)
+    update()
+    return () => screen.removeEventListener('change', update)
+  }, [])
   const locked=!!busy
   const archivedChats=home?.archived_tasks || []
   const path='tasks/'+task?.id
@@ -241,6 +254,7 @@ export default function App() {
   }
 
   function openChat(id: number) {
+    drawer.current?.close()
     void act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')
   }
 
@@ -360,14 +374,32 @@ export default function App() {
   }
   const title=modal?.kind==='rollback'?(restoring?'Отмена отката':'Откат правки')+' · Задача №'+task?.id:
     (modal?.kind==='archive'?'История правок':home?.mode==='test'?'Результат теста без ИИ':'Результат работы агента')+' · Задача №'+task?.id+' · Попытка №'+modal?.attempt.number
-  return <div className="app-shell">
+  const overviewButton = (
+    <button type="button" className={mobile ? 'drawer-overview' : 'header-button'}
+      disabled={locked || !activeSite || task?.status === 'in_progress'}
+      onClick={()=>{
+        drawer.current?.close()
+        setError('')
+        setOverview(true)
+      }}>
+      <ChartColumn size={mobile ? 18 : 24}/>Обзор сайта
+    </button>
+  )
+  const sidebar = (
     <aside className="sidebar">
+      {mobile && <div className="tasks-drawer-heading">
+        <h2>Задачи</h2>
+      </div>}
       <div className="sidebar-logo">
         <div className="sidebar-logo-icon"><Bot size={24}/></div>
         <div><h1>ХИХИ<span>ШНИКИ</span></h1><p>{activeSite?.name || 'Сайт не выбран'}</p></div>
       </div>
       <div className="sidebar-actions">
-        <button type="button" className="new-chat-button" disabled={locked || !activeSite} onClick={()=>{show();setReset(x=>x+1)}}>
+        <button type="button" className="new-chat-button" disabled={locked || !activeSite} onClick={()=>{
+          drawer.current?.close()
+          show()
+          setReset(x=>x+1)
+        }}>
           <Plus size={18}/>Новая задача
         </button>
         {archivedChats.length > 0 && <button type="button" className="chat-archive-toggle"
@@ -376,6 +408,7 @@ export default function App() {
           <small>{archivedChats.length}</small><ChevronDown size={14} aria-hidden="true"/>
         </button>}
       </div>
+      {mobile && overviewButton}
       <div className="chat-list">
         {archivedChats.length > 0 && <div id="chat-archive-list" className="chat-archive-list" hidden={!archiveOpen}>
           {archivedChats.map(t=><ChatRow key={t.id} chat={t} current={task?.id===t.id}
@@ -390,8 +423,22 @@ export default function App() {
           locked={locked} open={openChat} changeArchive={changeChatArchive}/>)}
       </div>
     </aside>
+  )
+
+  return <div className="app-shell">
+    {mobile ? (
+      <dialog ref={drawer} id="tasks-drawer" className="tasks-drawer" aria-label="Задачи"
+        onClick={event=>{
+          if (event.target === event.currentTarget) event.currentTarget.close()
+        }}>
+        {sidebar}
+      </dialog>
+    ) : sidebar}
     <main>
       <header className="app-header">
+        {mobile && <button type="button" className="tasks-menu-button" aria-label="Открыть меню задач"
+          aria-haspopup="dialog" aria-controls="tasks-drawer"
+          onClick={()=>drawer.current?.showModal()}><Menu size={22}/></button>}
         <div className="header-logo">
           <Bot size={19}/>
           <span>
@@ -415,6 +462,7 @@ export default function App() {
       <nav className="project-bar" aria-label="Сайты">
         {home && home.sites.length > 0 && (
           <SiteFolders
+            mobile={mobile}
             sites={home.sites}
             active={home.active_project_id}
             onSelect={id => void changeSite(id)}
@@ -422,14 +470,15 @@ export default function App() {
           />
         )}
 
-        {home?.defense ? <span className="state">Защита · учебный сайт</span> : <label className="upload-site-button">
-          <Plus size={16} />
-          Загрузить ZIP
+        {home?.defense ? <span className="state">Защита · учебный сайт</span> : <label className="upload-site-button" title={mobile ? 'Загрузить ZIP' : undefined}>
+          <Plus size={mobile ? 20 : 16} />
+          {!mobile && 'Загрузить ZIP'}
 
           <input
             type="file"
             accept=".zip"
-            hidden
+            aria-label="Загрузить ZIP"
+            hidden={!mobile}
             disabled={
               !home || locked || task?.status === 'in_progress'
             }
@@ -469,8 +518,7 @@ export default function App() {
           </button>
         )}
 
-        <button className="header-button" disabled={locked || !activeSite || task?.status==='in_progress'}
-          onClick={()=>{setError('');setOverview(true)}}><ChartColumn/>Обзор сайта</button>
+        {!mobile && overviewButton}
       </nav>
       {!modal && !overview && (error || note || busy) && <div role={error?'alert':'status'} className={'status-line '+(error?'notice-warning':'')}>
         {busy?<><LoaderCircle className="spinner" size={16}/>{busy}</>:<>
@@ -556,4 +604,3 @@ export default function App() {
     </Window>}
   </div>
 }
-
