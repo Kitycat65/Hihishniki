@@ -99,10 +99,16 @@ function Landing({home,busy,create}:{
             </button>
           </div>
 
-          <p className="request-mode-description">
-            {requestMode === 'free'
-              ? (home.mode==='test'?'Диалог без ИИ. Используем правила сервиса.':'Уточнитель Qwen получит текст разговора без файлов сайта. Карточку заполним по ходу диалога.')
-              : 'Сформулируйте конкретную задачу или выберите готовый пример.'}
+          <p className="request-mode-description" aria-live="polite">
+            <span aria-hidden={requestMode !== 'free'}>
+              {home.mode === 'test'
+                ? 'Диалог без ИИ. Используем правила сервиса.'
+                : 'Уточнитель Qwen получит текст разговора без файлов сайта. Карточку заполним по ходу диалога.'}
+            </span>
+
+            <span aria-hidden={requestMode !== 'strict'}>
+              Сформулируйте конкретную задачу или выберите готовый пример.
+            </span>
           </p>
         </div>
         <div className="chat-input">

@@ -1151,3 +1151,98 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
     flex-shrink: 0;
   }
 }
+
+/* Плавное переключение режима заявки */
+.request-mode-switch {
+  --mode-gap: 4px;
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--mode-gap);
+  max-width: 100%;
+  --mode-bg: #3a2615;
+  --mode-text: #ffb456;
+  --mode-border: #ff9d24;
+}
+
+:root[data-theme='light'] .request-mode-switch {
+  --mode-bg: #ffe5c2;
+  --mode-text: #843d05;
+  --mode-border: #d97706;
+}
+
+/* Подложка занимает ту же ячейку, что и первая кнопка. */
+.request-mode-switch::before {
+  content: "";
+  grid-area: 1 / 1;
+  align-self: stretch;
+  border: 1px solid var(--mode-border);
+  border-radius: 11px;
+  background: var(--mode-bg);
+  box-shadow: 0 0 12px #ff9d2424;
+  pointer-events: none;
+}
+
+.request-mode-switch:has(button:last-child.active)::before {
+  transform: translateX(calc(100% + var(--mode-gap)));
+}
+
+.request-mode-switch button:first-child { grid-area: 1 / 1; }
+.request-mode-switch button:last-child { grid-area: 1 / 2; }
+
+#root .request-mode-switch button {
+  position: relative;
+  min-width: 0;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  scale: 1;
+}
+
+.welcome .request-mode-switch button.active {
+  color: var(--mode-text);
+}
+
+.request-mode-switch button.active svg {
+  transform: scale(1.14);
+}
+
+/* Оба пояснения занимают одно место, чтобы поле ввода не прыгало. */
+.request-mode-description {
+  display: grid;
+  align-items: center;
+}
+
+.request-mode-description > span {
+  grid-area: 1 / 1;
+}
+
+.request-mode-description > span[aria-hidden="true"] {
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .request-mode-switch::before {
+    transition: transform 320ms cubic-bezier(.22, 1, .36, 1);
+  }
+
+  .request-mode-switch button svg {
+    transition: transform 240ms cubic-bezier(.2, 1.5, .45, 1);
+  }
+
+  .request-mode-description > span {
+    transition: opacity 180ms ease-out 90ms;
+  }
+
+  .request-mode-description > span[aria-hidden="true"] {
+    transition: opacity 110ms ease-in;
+  }
+}
+
+@media (max-width: 360px) {
+  .welcome .request-mode-switch button {
+    padding-inline: 8px;
+    gap: 5px;
+  }
+}
