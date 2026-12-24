@@ -20,18 +20,25 @@
 - `GET /api/projects/{project_key}/report` — данные отчёта для заказчика по принятым задачам.
 
 ### Задачи (`Task` и `Attempt`)
-- `POST /api/tasks` — создание задачи (`text`, `project_id`, `request_mode: "free" | "strict"`, `photo`).
-- `GET /api/tasks/{tid}` — полная карточка задачи, история версий, попытки, диалог, `visual_edits`, `locations`.
+- `POST /api/tasks` — создание задачи (`text`, `project_id`, `request_mode: "free" | "strict"`, `photo`, опционально `acceptance_checks`; в `strict`-режиме явный пустой `acceptance_checks` возвращает `422`).
+- `GET /api/tasks/{tid}` — полная карточка задачи, история версий, попытки, диалог, `visual_edits`, `locations`, `scope_clarification`, `scope_extension`.
 - `POST /api/tasks/{tid}/archive` — архивация / разархивация (`{ "archived": true | false }`).
-- `GET /api/tasks/{tid}/elements?unified=true` — каталог доступных страниц, элементов, изображений и занятий (`lesson.html?id=N`) для `VisualPicker`.
+- `GET /api/tasks/{tid}/elements?unified=true` — каталог доступных страниц, элементов (включая `context` карточек), изображений и занятий (`lesson.html?id=N`) для `VisualPicker`.
 - `POST /api/tasks/{tid}/save` — сохранение черновика карточки (`Fields`, включая `visual` или `visual_edits`).
-- `POST /api/tasks/{tid}/confirm` — подтверждение границ правки (`human_confirmed = True`).
-- `POST /api/tasks/{tid}/dialogue` / `clarify` / `questions` — уточнение задачи (блокируются `409`, если уже выбран `visual`, `visual_edits` или `anchor`).
+- `POST /api/tasks/{tid}/confirm` — подтверждение границ правки (`human_confirmed = True`, проверка `acceptance_checks`, `approved_targets`, `forbidden()`).
+- `POST /api/tasks/{tid}/edit` — снятие подтверждения для редактирования карточки (`confirmed`/`rejected` → `draft`).
+- `POST /api/tasks/{tid}/decline` — отклонение заявки без запуска агента (`reason`).
+- `POST /api/tasks/{tid}/dialogue` — свободный диалог (продолжает чат даже при сохранённых `visual_edits` / `visual` / `anchor`, не затирая их).
+- `POST /api/tasks/{tid}/clarify` и `POST /api/tasks/{tid}/questions` — уточнение карточки (блокируются `409`, если уже выбран `visual`, `visual_edits` или `anchor`; `/clarify` также проверяет `forbidden()`).
+- `POST /api/tasks/{tid}/pick-tool` и `POST /api/tasks/{tid}/block-draft` — подбор инструмента и черновик блока (только локальная Qwen, advisory).
+- `POST /api/tasks/{tid}/return-for-clarification` и `POST /api/tasks/{tid}/clarify-scope` — возврат запрещённой заявки на уточнение и создание новой связанной задачи.
+- `GET /api/tasks/{tid}/scope-extension/candidates` и `POST /api/tasks/{tid}/scope-extension/{request|cancel|approve}` — согласование расширения области на дополнительные файлы.
 - `POST /api/tasks/{tid}/run` — запуск генерации в staging.
 - `POST /api/tasks/{tid}/{aid}/review` — получение проверок, токена приёмки и превью.
+- `POST /api/tasks/{tid}/{aid}/examine` — независимая проверка diff моделью (advisory).
 - `POST /api/tasks/{tid}/{aid}/accept` — применение staging в `live` (`token`, `reviewed_files`, `marks`).
 - `POST /api/tasks/{tid}/{aid}/reject` — отклонение попытки с комментарием.
-- `POST /api/tasks/{tid}/rollback/preview` и `rollback/confirm` — двухшаговый откат.
+- `POST /api/tasks/{tid}/rollback/preview` (алиас `/undo`), `rollback/confirm` (алиас `/restore`) и `rollback/undo/{preview|confirm}` — двухшаговый откат и отмена отката.
 
 ### Предпросмотр
 - `GET /view/{key}/preview/{live|staging}/{owner}/{name:path}?pick=1&compare=1&measure=1` — отдача файлов сайта в sandboxed `iframe`.
@@ -39,8 +46,10 @@
 ## 3. Каналы `window.postMessage` (iframe ↔ React)
 
 - **`channel: 'visual'`** (`src/features/editor/VisualPicker.tsx` ↔ `backend/app/preview_scripts/picker.js`):
-  - Родитель → iframe: выбранный элемент, эффект, цвет, `wholePage`, `original`, `position`, `preview`, `copies`.
-  - iframe → родитель: `{ ready }`, `{ select }`, `{ contextMenu }`, `{ inlineEdit }`, `{ dragMove }`, `{ bounds }`, `{ lowContrast }`.
+  - Родитель → iframe: `{ channel: 'visual', targets, moving, insertOnly, id, effect, copies, hoverCopy, free, position, original, wholePage, color, scroll, preview }`.
+  - iframe → родитель: `{ channel: 'visual', ready }`, `{ id }`, `{ id, caption }`, `{ id, position, bounds }`, `{ bounds }`, `{ cancel }`, `{ lowContrast }`, `{ contextMenu }`.
 - **`channel: 'compare'`** (`src/features/review/PreviewPair.tsx` ↔ `backend/app/preview_scripts/compare.js`):
-  - Родитель → iframe: список селекторов подсветки, активный индекс, синхронный скролл.
-  - iframe → родитель: `{ scroll }`, `{ navigate }` (переход по внутренней ссылке с сохранением `?compare=1`), `{ marks }`.
+  - Родитель → iframe: `{ channel: 'compare', type: 'init' | 'focus' | 'scroll', selectors, side, index, ratio }`.
+  - iframe → родитель: `{ channel: 'compare', ratio }`, `{ count }`, `{ navigate }` (переход по внутренней ссылке с сохранением `?compare=1`).
+- **Измерения `measure.js`** (`src/features/review/PageCheck.tsx` ↔ `backend/app/preview_scripts/measure.js`, `?measure=1&check=label|color|filter`):
+  - iframe → родитель: `{ kind: 'page-check', overflow, count, labels, hrefs, colors, filtered, restored, ... }`.

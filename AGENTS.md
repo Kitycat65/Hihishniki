@@ -53,5 +53,8 @@
 - **Бэкенд:** из каталога `backend/`:
   - `python -m unittest discover -s tests -p "test_*.py"`
   - `python -m unittest discover -s agent/tests -p "test_*.py"`
-- **QA юнит-тесты:** `node --test qa/attempt-comparison/compare.test.mjs`
+- **QA юнит-тесты и превью-скрипты:**
+  - `node --test qa/attempt-comparison/compare.test.mjs`
+  - `node --test qa/customer-report/logic.mjs`
+  - `node --check backend/app/preview_scripts/picker.js` (и `compare.js`, `measure.js`)
 - **Лаунчер:** `python run.py --check`

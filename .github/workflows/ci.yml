@@ -19,6 +19,15 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+      - name: Run frontend QA unit tests
+        run: |
+          node --test qa/attempt-comparison/compare.test.mjs
+          node --test qa/customer-report/logic.mjs
+      - name: Syntax-check preview scripts
+        run: |
+          node --check backend/app/preview_scripts/picker.js
+          node --check backend/app/preview_scripts/compare.js
+          node --check backend/app/preview_scripts/measure.js
 
   backend:
     name: Backend & Agent unit tests
@@ -34,6 +43,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r backend/requirements.txt
+      - name: Check launcher environment
+        run: python run.py --check
       - name: Configure Git for GitSandbox tests
         run: |
           git config --global user.name "CI Runner"

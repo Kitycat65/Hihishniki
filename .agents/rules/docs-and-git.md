@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: AGENTS.md, CLAUDE.md, README.md, docs/**/*.md, .github/workflows/*.yml
+globs: "**/AGENTS.md, CLAUDE.md, README.md, docs/**/*.md, .agents/**, .github/workflows/*.yml"
 description: Documentation synchronization, Git hygiene, and repository structure rules
 ---
 

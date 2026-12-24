@@ -10,8 +10,8 @@
 - `features/editor/` — интерактивный редактор сайта: `VisualPicker.tsx/.css`, `BlockEditor.tsx`, `ToolChoice.tsx`.
 - `features/review/` — проверка изменений «Было / Стало»: `Result.tsx`, `PreviewPair.tsx/.css`, `PageCheck.tsx/.css`, `attempt-comparison/`.
 - `features/tasks/` — карточка задачи, свободный чат, фото по `Ctrl+V`, уточнение и расширение области: `TaskBoard.tsx`, `FreeChat.tsx`, `ChatPhoto.tsx/.css`, `ClarifyScope.tsx/.css`, `scope-extension/`.
-- `features/projects/` — проекты, папки, журнал/древо версий и клиентский отчёт: `ProjectPanel.tsx`, `SiteFolders.tsx/.css`, `Journal.tsx/.css`, `customer-report/`.
-- `features/conversation/` — компоненты истории диалогов (`ConversationPanel`, `Thread`).
+- `features/projects/` — проекты, папки, меню действий, журнал/древо версий и клиентский отчёт: `ProjectPanel.tsx`, `SiteFolders.tsx/.css`, `SiteActionsMenu.tsx/.css`, `Journal.tsx/.css`, `customer-report/`.
+- `features/conversation/` — автономные компоненты истории диалогов (`ConversationPanel`, `Thread`; пока используются только в `qa/conversation-ui/`).
 - `assets/` — изображения (`logo_01.png`, `fon.png`).
 
 ## 2. Темы оформления — ОБЯЗАТЕЛЬНОЕ ПРАВИЛО
@@ -31,7 +31,15 @@
 - **`features/editor/VisualPicker.tsx`** + `backend/app/preview_scripts/picker.js`:
   - Общение с sandboxed `iframe` (`origin === 'null'`) идёт через `postMessage` (`channel: 'visual'`).
   - Вкладка `Текст страницы` поддерживает inline-редактирование (`contentEditable="plaintext-only"`): передавайте `caption` без `.trim()` в live-превью, чтобы не сбрасывать курсор на пробелах.
-  - ПКМ внутри `iframe` перехвачен кастомным контекстным меню; поддерживается список мульти-правок (`visual_edits`, до 16 шт.) и выбор конкретных страниц/занятий (`lesson.html?id=N`).
+  - ПКМ внутри `iframe` перехвачен кастомным контекстным меню (`Escape` закрывает только меню; выбор новой цели сбрасывает `copies`/`hoverCopy`/`position`); поддерживается список мульти-правок (`visual_edits`, до 16 шт.), выбор конкретных страниц/занятий (`lesson.html?id=N`), контекст карточек в «Ещё совпадений», кнопки «Выбрать все / Снять все» и подсветка совпадений при наведении (`hoverCopy`).
+- **`features/tasks/TaskBoard.tsx`**:
+  - Главный экран `Landing` не показывает дополнительных полей при смене режимов «Свободный» ↔ «Строгий» (без прыжков верстки).
+  - Обязательный блок **«Критерии проверки *»** расположен внутри секции «Название и детали задачи» (`<details>`, автооткрывается при пустом списке критериев и блокирует подтверждение карточки).
+- **`features/projects/SiteActionsMenu.tsx`** и `App.tsx`:
+  - На десктопе кнопки «Открыть сайт», «Журнал и древо» и «Обзор сайта» сгруппированы в выпадающую шестерёнку справа сверху (дубль «Журнал проекта» из верхней шапки убран).
+  - Переключение темы использует `document.startViewTransition` + `flushSync` с учётом `prefers-reduced-motion` (`src/styles/theme.css`).
+- **`shared/api.ts`**:
+  - Используйте `safeRandomId()` вместо прямого `crypto.randomUUID()` (для работы на не-HTTPS LAN-адресах Orange Pi) и `readJsonSafe()` при обработке ответов `fetch`.
 - **`features/review/PreviewPair.tsx`** + `backend/app/preview_scripts/compare.js`:
   - Канал `channel: 'compare'`, синхронный скролл и синхронные переходы по внутренним ссылкам (`navigate`) с сохранением `?compare=1`.
 - **`features/projects/Journal.tsx`**:
@@ -48,4 +56,5 @@
 ```sh
 npm run lint && npm run build
 node --test qa/attempt-comparison/compare.test.mjs
+node --test qa/customer-report/logic.mjs
 ```
