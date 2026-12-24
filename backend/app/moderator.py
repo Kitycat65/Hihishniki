@@ -47,6 +47,7 @@ class Selection(BaseModel):
 
 
 class Visual(Selection):
+    copies: list[str] | None = Field(default=None, max_length=15)
     layout: Literal["note", "list", "table", "cards", "faq"] | None = None
     effect: Literal["text", "background", "frame", "content", "move", "image", "block"]
 
@@ -66,6 +67,7 @@ class Fields(BaseModel):
     before: str
     after: str
     operation: Literal["label", "color", "typo", "year", "filter", "visual"] = "label"
+    approved_targets: list[str] = Field(default_factory=list, max_length=16)
     visual: Visual | None = None
     anchor: Anchor | None = None
     scope_change: bool = False
@@ -81,6 +83,7 @@ class Clarification(BaseModel):
 
 
 class Decision(BaseModel):
+    reviewed_files: list[str] = Field(default_factory=list, max_length=16)
     token: str
     marks: list[int] = Field(default_factory=list)
 
@@ -167,7 +170,7 @@ def prepare(t, body, db, *, confirming=False):
                 else body.operation in ("label", "color", "visual"),
                 "Вид правки не соответствует запросу.")
     require((body.operation == "visual") == bool(body.visual), "Проверьте выбранный элемент.")
-    card.update(body.model_dump(exclude_none=True, exclude={"question_edits","extra_questions"}), structured=structured, question_labels=labels, unresolved_critical_questions=[
+    card.update(body.model_dump(exclude_none=True, exclude={"question_edits","extra_questions","approved_targets"}), structured=structured, question_labels=labels, unresolved_critical_questions=[
         q for q in t.questions if not body.answers.get(q, "").strip()
     ], files=(card["files"] or ["index.html"]) if t.project.slug == "open-city" else [])
     # Resolve human-entered names against the site, preserving requested new copy.
@@ -194,7 +197,13 @@ def prepare(t, body, db, *, confirming=False):
         site = live(t.project.slug)
         name, _ = resolve(card, site)
         card["files"] = [name]
-        if body.visual.effect in ("move","image","block"):
+        if body.visual.copies:
+            require(body.visual.effect == "content", "Только замена текста допускает несколько мест.")
+            selection = [body.visual.target, *body.visual.copies]
+            require(not confirming or body.approved_targets == selection,
+                    "Подтвердите выбранные элементы и дополнительные файлы.")
+            card["files"] = list(dict.fromkeys(item.rsplit("/", 1)[0] for item in selection))
+        if body.visual.effect in ("move","image","block") or body.visual.copies:
             visual_html(card, site)
     if body.operation == "label":
         card.pop("operation")
@@ -644,6 +653,12 @@ def create_app(editor, access, port=8765, *, defense=False):
             t, a = current(db, tid, aid)
             require(reviews.get(tid) == (aid, verify(t, a), body.token),
                     "Откройте актуальную попытку для просмотра.")
+            if (snapshot(t)["card"].get("visual") or {}).get("copies"):
+                files = [f["path"] for f in a.file_diffs]
+                require(sorted(body.reviewed_files) == sorted(files),
+                        "Отметьте просмотр каждого изменённого файла.")
+                event(db, t, "files_reviewed", "Подтверждён просмотр файлов: " + ", ".join(files),
+                      attempt_id=aid, files=files)
             if body.marks:
                 criteria = snapshot(t)["card"]["acceptance_checks"]
                 require(all(0 <= i < len(criteria) for i in body.marks))

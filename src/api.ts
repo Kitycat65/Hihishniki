@@ -1,6 +1,6 @@
 export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'|'block'
 export type Layout = 'note'|'list'|'table'|'cards'|'faq'
-export type Visual = {layout?:Layout; target:string; revision:string; effect:Effect}
+export type Visual = {copies?:string[];layout?:Layout; target:string; revision:string; effect:Effect}
 export type Edit = {
   scope_change?: boolean
   visual?: Visual | null
@@ -64,10 +64,11 @@ export function previewBase(url:string){
   return url.split('/').slice(0,4).join('/')+'/'
 }
 
-export function previewUrl(prefix:string, url:string, task:Task, file='index.html') {
-  const entry = task.visual ? pagePath(task.files[0])+(task.training && task.files[0]==='lesson.html'?'?id=1':'') :
+export function previewUrl(prefix:string, url:string, task:Task, file?:string) {
+  const selected=file || task.files[0]
+  const entry = task.visual ? pagePath(selected)+(task.training && selected==='lesson.html'?'?id=1':'') :
     task.lesson_id ? 'lesson.html?id='+task.lesson_id :
-    task.operation==='year' ? file+(file==='lesson.html'?'?id=1':'') : ''
+    task.operation==='year' ? (file || 'index.html')+(file==='lesson.html'?'?id=1':'') : ''
   const page = entry ? previewBase(url)+entry : url
   return prefix+page
 }

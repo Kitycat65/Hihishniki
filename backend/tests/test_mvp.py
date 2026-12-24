@@ -425,6 +425,51 @@ class Flow(unittest.TestCase):
             self.assertEqual(set(result['attempts'][0]['changed_files']),set(reference['files']))
             self.assertTrue(result['versions'][-1]['card']['scope_change'])
 
+    def test_explicit_copies_across_pages(self):
+        import io, zipfile
+        data = io.BytesIO()
+        source = "<html><body><p>Билет</p><p>Билет</p><p>События</p><h1>Билет</h1></body></html>"
+        files = ["index.html","pages/до.html","other.html"]
+        with zipfile.ZipFile(data, "w") as archive:
+            for path in files:
+                archive.writestr(path, source)
+        upload = self.client.post("/api/projects/upload", data={"slug":"tickets","name":"Касса"},
+                                  files={"file":("tickets.zip", data.getvalue(),"application/zip")})
+        self.assertEqual(upload.status_code,201)
+        task = self.send("",dict(text="Обновите надписи на нескольких страницах.",project_id=upload.json()["id"]))
+        p = "/" + str(task["id"])
+        opts = self.client.get("/api/tasks"+p+"/elements?unified=true").json()
+        ids = ["index.html/0","index.html/1","pages/до.html/1"]
+        choice = dict(revision=opts["revision"],target=ids[0],effect="content",copies=ids[1:])
+        card = dict(visual=choice,operation="visual",title="Касса",page=files[0],before="Текст · Билет",
+                    after="Купить & получить",change="Изменить подпись",expected_result="Три места",
+                    answers={q:"Касса" for q in task["questions"]},acceptance_checks=["Без других правок"])
+        saved = self.send(p+"/save",card)
+        self.assertEqual(saved["files"],files[:2])
+        self.send(p+"/confirm",card,409)
+        self.send(p+"/confirm",dict(card,approved_targets=ids[:-1]),409)
+        for invalid in [ids[0],"index.html/2","index.html/3","missing.html/0","other.html/99"]:
+            self.send(p+"/save",dict(card,visual=dict(choice,copies=[invalid])),422)
+        self.send(p+"/save",dict(card,visual=dict(choice,effect="block")),409)
+        self.send(p+"/confirm",dict(card,approved_targets=ids))
+        t=self.send(p+"/run")
+        attempt=t["attempts"][-1]
+        changes={f["path"]:f["after"] for f in attempt["file_diffs"]}
+        self.assertEqual(set(changes),set(files[:2]))
+        self.assertEqual(changes[files[0]],source.replace("<p>Билет","<p>Купить &amp; получить"))
+        self.assertEqual(changes[files[1]],source.replace("</p><p>Билет","</p><p>Купить &amp; получить"))
+        q=p+"/"+str(attempt["id"])
+        token=self.send(q+"/review")["token"]
+        for invalid in [[], files[:1], files, files[:1]*2]:
+            self.send(q+"/accept",dict(token=token,reviewed_files=invalid),409)
+        self.assertEqual(self.send(q+"/accept",dict(token=token,reviewed_files=files[:2]))["status"],"accepted")
+        undo=self.send(p+"/rollback/preview")
+        self.assertEqual(len(undo["file_diffs"]),2)
+        self.send(p+"/rollback/confirm",dict(stage_id=undo["stage_id"]))
+        back=self.send(p+"/rollback/undo/preview")
+        self.assertEqual(len(back["file_diffs"]),2)
+        self.send(p+"/rollback/undo/confirm",dict(stage_id=back["stage_id"]))
+
     def test_tool_classification_has_no_files_or_side_effects(self):
         message = "Добавьте таблицу под названием музея."
         task = self.send("", dict(text=message, request_mode="free"))

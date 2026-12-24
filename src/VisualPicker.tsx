@@ -123,6 +123,7 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
   const carried = page.targets.find(t=>t.selector===carry?.selector || (focus==='label' && carry?.selector.endsWith(' > a.button')))
   const candidate = carried || page.targets.find(t=>t.id===selected?.target)
   const initialTarget = moving && !candidate?.move ? undefined : candidate
+  const [copies,setCopies]=useState<string[]>(saved?.effect==='content'?saved.copies || []:[])
   const [id,setId] = useState(initialTarget?.id)
   const [caption,setCaption] = useState(block ? (saved?.effect==='block'?form.after:'') : picture ? (saved?.effect==='image'?form.after:'') : content ?
     (saved?.effect==='content' && saved.target===id ? form.after : initialTarget?.content || '') :
@@ -141,6 +142,9 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
   const frame = useRef<HTMLIFrameElement>(null)
   const target = page.targets.find(t=>t.id===id)
   const group = target?.count ? target : page.targets.find(t=>t.selector===target?.group)
+  const matches=content && target?.content?pages.flatMap(p=>p.targets
+    .filter(t=>t.id!==id && t.kind===target.kind && t.content===target.content)
+    .map(t=>({id:t.id,page:p.name,selector:t.selector}))):[]
   const single = useRef<string | undefined>(undefined)
   const scroll = useRef(true)
   const base = prefix+previewBase(task.live_preview_url)
@@ -173,7 +177,7 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
         else if(id!==item.id)setPosition('')
       }
       remember({page:page.name,selector:item.selector})
-      if(content && id!==item.id)setCaption(item.content || '')
+      if(content && id!==item.id){setCaption(item.content || '');setCopies([])}
       single.current=item.id
       scroll.current=false
       setId(item.id)
@@ -188,18 +192,19 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
   useEffect(()=>{
     if(!ready)return
     frame.current?.contentWindow?.postMessage({channel:'visual',id,effect,
-      free,position,original,color:original || block || picture || content || moving?'':color,scroll:scroll.current,
+      copies,free,position,original,color:original || block || picture || content || moving?'':color,scroll:scroll.current,
       preview:original ? null : block && valid ? {operation:'block',after:caption,layout} : picture && valid ?
         {operation:'image',after:base+pagePath(caption)} : content && target?.content ?
         {operation:'content',before:target.content,after:caption.trim()} :
         focus ? {operation:focus,before:target?.text,after:caption.trim()} : null},'*')
     scroll.current=false
-  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,valid,layout])
+  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,valid,layout,copies])
 
   function changePage(next:Page) {
     remember({page:next.name,selector:""})
     setPage(next)
     setId(undefined)
+    setCopies([])
     setReady(undefined)
     setColor('')
     setPosition('')
@@ -269,9 +274,9 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
     if(content){
       const after=caption.trim()
       apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after,
-        visual:{revision,target:target.id,effect:'content'},title:'Изменить текст · '+target.label,
+        visual:{revision,target:target.id,effect:'content',...(copies.length?{copies}:{})},title:'Изменить текст · '+target.label,
         change:before+'. Заменить текст на «'+after+'».',expected_result:'На странице виден текст «'+after+'».',
-        acceptance_checks:['Изменён только выбранный текст.','Ссылки и оформление сохранены.']})
+        acceptance_checks:[copies.length?'Проверить все места замены · '+(copies.length+1):'Изменён только выбранный текст.','Ссылки и оформление сохранены.']})
       return
     }
     if(!color){
@@ -357,7 +362,16 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
               <h3>Новый текст</h3>
               <textarea rows={4} maxLength={400} aria-label="Новый текст" value={caption}
                 onChange={e=>{setCaption(e.target.value);setOriginal(false)}}/>
-              <p>До 400 символов, без HTML.</p></> :
+              <p>До 400 символов, без HTML.</p>
+              {matches.length>0 && <details className="copies" open={copies.length>0 || undefined}>
+                <summary>Ещё совпадений · {matches.length}</summary>
+                <p>Выберите до 15 мест с той же подписью. Другие страницы проверите перед приёмкой.</p>
+                {matches.map(item=><label key={item.id} title={item.selector}>
+                  <input type="checkbox" checked={copies.includes(item.id)} disabled={copies.length>=15 && !copies.includes(item.id)}
+                    onChange={e=>{setOriginal(false);setCopies(e.target.checked?[...copies,item.id]:copies.filter(key=>key!==item.id))}}/>
+                  {item.page} · №{Number(item.id.split('/').at(-1))+1}
+                </label>)}
+              </details>}</> :
               <p>У элемента нет отдельного текста в HTML. {task.training && 'Для кнопок каталога выберите «Подписи кнопок», для описания занятия — «Опечатка».'}</p>}
           </div> : focus ? <div className="pick-details">
             <h3>Было</h3>

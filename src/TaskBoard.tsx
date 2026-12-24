@@ -51,7 +51,10 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
     if(/где и что/i.test(q))return form.page+'. '+form.change
     return ''
   }
-  const canConfirm=editable && !editingQuestions && (t.training || visual) && !marked && !missing.length && checks.length>0 &&
+  const targets=form.visual?.copies?.length?[form.visual.target,...form.visual.copies]:[]
+  const [approved,setApproved]=useState('')
+  const consent=JSON.stringify([targets,form.visual?.revision,form.after])
+  const canConfirm=(!targets.length || consent===approved) && editable && !editingQuestions && (t.training || visual) && !marked && !missing.length && checks.length>0 &&
     [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim()) &&
     (!color || /^#[0-9a-f]{6}$/i.test(form.after))
   const dirty=editingQuestions || JSON.stringify(form)!==JSON.stringify(fields(t))
@@ -176,6 +179,12 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
             <button className="quiet" disabled={locked || extra.length>=12} onClick={()=>setExtra([...extra,''])}>Добавить вопрос</button>
             {editingQuestions && <button className="quiet" disabled={locked} onClick={()=>{setExtra([]);setEdits({})}}>Отменить изменения вопросов</button>}
           </details>
+          {!!targets.length && <div className="scope-list">
+            <strong>Одна замена в {targets.length} местах</strong>
+            {targets.map(item=><div key={item}>{item.slice(0,item.lastIndexOf('/'))} · №{Number(item.split('/').at(-1))+1}</div>)}
+            <label><input type="checkbox" checked={consent===approved} disabled={locked}
+              onChange={e=>setApproved(e.target.checked?consent:'')}/> Разрешаю замену во всех перечисленных местах</label>
+          </div>}
           <div className="task-row">
             {field('title','Название задачи','Как назвать задачу?')}
             {field('page','Целевая страница',t.training?'Каталог':'Выберите на сайте')}
@@ -202,7 +211,7 @@ export default function TaskBoard({task:t,home,busy,submit,review,undo,journal}:
           </div>
           <div className="task-footer">
             <button className="header-button" disabled={locked || !dirty} onClick={()=>submit('save',card)}><Save/>Сохранить черновик</button>
-            <button className="task-submit" disabled={locked || !canConfirm} onClick={()=>submit('confirm',card)}>Подтвердить карточку</button>
+            <button className="task-submit" disabled={locked || !canConfirm} onClick={()=>submit('confirm',{...card,approved_targets:targets})}>Подтвердить карточку</button>
           </div>
           {dirty && <small>В журнал попадут сохранённые изменения.</small>}
         </> : <>

@@ -111,9 +111,12 @@ export default function Result({task,comparison:c,prefix,busy,decide,journal}:Pr
     finally{setChecking(false)}
   }
   const [tab,setTab]=useState<'code'|'preview'|'checks'>(task.visual && c.kind!=='archive'?'preview':'code')
+  const [reviewed,setReviewed]=useState<string[]>([])
   const [index,setIndex]=useState(0)
   const [comment,setComment]=useState('')
   const files=c.kind==='rollback'?c.undo.file_diffs:c.attempt.file_diffs
+  const multi=!!task.visual?.copies?.length && c.kind==='review'
+  const path=files[index]?.path
   const proposed=c.kind==='rollback'?c.undo.rollback_preview_url:c.kind==='review'?c.attempt.staging_preview_url:null
   const right=proposed && previewUrl(prefix,proposed,task,files[index]?.path)
   const left=previewUrl(prefix,task.live_preview_url,task,files[index]?.path)
@@ -132,6 +135,11 @@ export default function Result({task,comparison:c,prefix,busy,decide,journal}:Pr
           onClick={()=>setIndex(i)}>{f.path} (+{f.lines_added} / −{f.lines_removed})</button>)}
       </div>
     </div>
+    {multi && path && <div className="file-check">
+      <label><input type="checkbox" checked={reviewed.includes(path)} disabled={busy || tab==='checks'}
+        onChange={e=>setReviewed(e.target.checked?[...reviewed,path]:reviewed.filter(p=>p!==path))}/> Проверил файл {path}</label>
+      <span>{reviewed.length} из {files.length}</span>
+    </div>}
     {conflict && <p className="task-notice notice-warning">Есть более поздние изменения. Откат заблокирован.</p>}
     {tab==='checks' && c.kind==='review' ? <div className="review-checks">
       <section><h3>Автоматические проверки</h3>
@@ -171,8 +179,8 @@ export default function Result({task,comparison:c,prefix,busy,decide,journal}:Pr
           value={comment} onChange={e=>setComment(e.target.value)}/>
         <button className="result-reject" disabled={busy || checking || comment.trim().length<3}
           onClick={()=>decide(c.attempt.id+'/reject',{comment:comment.trim()})}><X/>Отклонить с комментарием</button>
-        <button className="result-accept" disabled={busy || checking || !files.length}
-          onClick={()=>decide(c.attempt.id+'/accept',{token:c.token,marks})}><Check/>Принять правку №{c.attempt.number}</button>
+        <button className="result-accept" disabled={busy || checking || !files.length || (multi && reviewed.length!==files.length)}
+          onClick={()=>decide(c.attempt.id+'/accept',{token:c.token,marks,reviewed_files:reviewed})}><Check/>Принять правку №{c.attempt.number}</button>
       </>}
       {c.kind==='archive' && <>
         <span className="grow">{names[c.attempt.decision]} · Архивная копия кода</span>

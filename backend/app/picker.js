@@ -327,7 +327,10 @@
     if (scroll) entry.matches[0].scrollIntoView({block:'nearest',inline:'nearest'})
     if (moving) return
     if (selection.preview) {
-      restore = illustrate(entry.matches, selection.preview)
+      const extra=selection.preview.operation==='content' && Array.isArray(selection.copies)
+        ? selection.copies.flatMap(key=>nodes.get(key)?.matches || []) : []
+      extra.forEach(n=>n.dataset.chosen='')
+      restore = illustrate([...entry.matches,...extra], selection.preview)
       return
     }
     if (!/^#[a-f0-9]{6}$/i.test(color)) return
