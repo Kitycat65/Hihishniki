@@ -8,7 +8,7 @@ from threading import Lock
 from typing import Literal
 
 from sqlalchemy import func
-from fastapi import UploadFile, FastAPI, HTTPException, Request, Response
+from fastapi import UploadFile, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -392,6 +392,11 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             result = project_api.upload_project_asset(project_key, file, "operator", db)
             result["preview_url"] = f"/view/{preview}" + result["preview_url"]
             return result
+
+    @app.delete("/api/projects/{project_key}/assets")
+    def remove_asset(project_key: str, path: str = Query(..., min_length=1, max_length=255)):
+        with write, SessionLocal() as db:
+            return project_api.delete_project_asset(project_key, path, "operator", db)
 
     @app.get("/api/projects/{project_key}/report")
     def report(project_key: str):

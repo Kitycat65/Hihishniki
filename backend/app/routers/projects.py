@@ -7,7 +7,7 @@ import secrets
 from typing import Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, Header, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, UploadFile
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
@@ -444,6 +444,35 @@ def upload_project_asset(
         "size_bytes": len(raw),
         "commit_hash": head_commit,
         "preview_url": f"/preview/live/{proj.slug}/{rel_path}",
+    }
+
+
+@router.delete("/{project_key}/assets")
+def delete_project_asset(
+    project_key: str,
+    path: str = Query(..., min_length=1, max_length=255),
+    x_actor: str = Header(default="operator"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    proj = resolve_project(db, project_key)
+    try:
+        head_commit = sandbox.delete_asset(proj.slug, path)
+    except SandboxError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    normalized = "/".join(part for part in path.replace("\\", "/").split("/") if part)
+    log_audit(
+        db,
+        event_type="asset_deleted",
+        actor=x_actor,
+        project_id=proj.id,
+        summary=f"Удалено изображение {normalized} из проекта «{proj.name}»",
+        details={"path": normalized, "commit_hash": head_commit},
+    )
+    db.commit()
+    return {
+        "project_slug": proj.slug,
+        "path": normalized,
+        "commit_hash": head_commit,
     }
 
 

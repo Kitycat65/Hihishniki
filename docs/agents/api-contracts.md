@@ -17,6 +17,7 @@
 - `GET /api/projects/{project_key}/events` — единая лента событий проекта (Админ + ИИ-агент).
 - `GET /api/projects/{project_key}/diff/{commit_hash}` — diff выбранного коммита с текущим `HEAD`.
 - `POST /api/projects/{project_key}/assets` — загрузка изображения в проект (`preview_url` возвращается с префиксом `/view/{key}`).
+- `DELETE /api/projects/{project_key}/assets?path=<rel_path>` — удаление изображения из проекта с проверкой пути/расширения и коммитом в `GitSandbox` (`404` если файла нет, `422` для не-изображений и path traversal).
 - `GET /api/projects/{project_key}/report` — данные отчёта для заказчика по принятым задачам.
 
 ### Задачи (`Task` и `Attempt`)

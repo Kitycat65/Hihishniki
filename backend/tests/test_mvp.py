@@ -270,6 +270,37 @@ class Flow(unittest.TestCase):
         for lid in (btns[0]["lesson_id"], btns[1]["lesson_id"], btns[2]["lesson_id"]):
             self.assertIn(f'"{lid}": "Записаться"', after_html2)
 
+    def test_delete_project_asset_guard_and_git_commit(self):
+        project_id = self.client.get("/api/home").json()["active_project_id"]
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII="
+        )
+        up = self.client.post(
+            f"/api/projects/{project_id}/assets",
+            files={"file": ("sample.png", png, "image/png")},
+        )
+        self.assertEqual(up.status_code, 201, up.text)
+        rel_path = up.json()["path"]
+
+        # Non-image and path traversal rejected; missing image returns 404
+        r_html = self.client.delete(f"/api/projects/{project_id}/assets", params={"path": "index.html"})
+        self.assertEqual(r_html.status_code, 422)
+        r_trav = self.client.delete(f"/api/projects/{project_id}/assets", params={"path": "../evil.png"})
+        self.assertIn(r_trav.status_code, (400, 422))
+        r_404 = self.client.delete(f"/api/projects/{project_id}/assets", params={"path": "assets/missing.png"})
+        self.assertEqual(r_404.status_code, 404)
+
+        # Valid deletion removes file from project and records a Git commit
+        deleted = self.client.delete(f"/api/projects/{project_id}/assets", params={"path": rel_path})
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertEqual(deleted.json()["path"], rel_path)
+        self.assertTrue(deleted.json()["commit_hash"])
+        proj_files = self.client.get(f"/api/projects/{project_id}").json()["files"]
+        self.assertNotIn(rel_path, proj_files)
+        # Deleting again returns 404
+        r_again = self.client.delete(f"/api/projects/{project_id}/assets", params={"path": rel_path})
+        self.assertEqual(r_again.status_code, 404)
+
     def test_visual_batch_keeps_target_after_inserting_section(self):
         from app.services.visual import compile_visual_batch, options
 

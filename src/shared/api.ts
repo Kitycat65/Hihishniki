@@ -199,6 +199,20 @@ export async function uploadAsset(id:number,file:File){
   return upload(id+'/assets',form)
 }
 
+export async function deleteAsset(id:number, filePath:string): Promise<{project_slug:string; path:string; commit_hash:string}> {
+  const res = await fetch(`/api/projects/${id}/assets?path=${encodeURIComponent(filePath)}`, {
+    method: 'DELETE',
+    headers: { 'X-MVP': sessionStorage.getItem('mvp') || '' },
+    cache: 'no-store',
+  })
+  if (res.status === 403) throw new Error('Откройте личную ссылку из окна запуска MVP в Терминале.')
+  const data = await readJsonSafe(res)
+  if (!res.ok) {
+    throw new Error(typeof data.detail === 'string' ? data.detail : 'Не удалось удалить изображение.')
+  }
+  return data as {project_slug:string; path:string; commit_hash:string}
+}
+
 async function upload(path:string,form:FormData){
   const response = await fetch('/api/projects/'+path, {
     method: 'POST',
