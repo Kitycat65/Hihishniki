@@ -484,6 +484,26 @@ class Flow(unittest.TestCase):
             self.assertEqual(self.send(path+"/pick-tool", {}), {"tool":"ask"})
             self.assertEqual(self.client.get("/api/tasks"+path).json(), task)
 
+    def test_pairs_never_invent_values(self):
+        from unittest.mock import Mock
+        from agent.blocks import suggest_block
+        from agent.cards import Blocked
+        generate = Mock(return_value=dict(title="Тарифы",left1="Семейный билет",left2="Неважно",bold="2"))
+        answers = {"Условия":"Семейный билет 450 ₽; Разовый: 100 ₽"}
+        draft = suggest_block(generate, "Добавьте цены. Выделите второй тариф.", answers, "table")
+        plain = suggest_block(generate, "Добавьте цены.", answers, "table")
+        self.assertNotIn("* ", plain["value"])
+        self.assertEqual(draft["value"], "Тарифы\nСемейный билет | 450 ₽\n* Разовый | 100 ₽")
+        generate.return_value["left1"]="Цена 800 ₽"
+        self.assertIn("question",suggest_block(generate, "Цены", answers, "table"))
+        generate.return_value["title"]="Тариф\nДругая строка"
+        with self.assertRaises(Blocked):
+            suggest_block(generate, "Цены", answers, "cards")
+        task = self.send("", dict(text="Подготовьте FAQ.", request_mode="free"))
+        path = "/" + str(task["id"])
+        self.send(path+"/block-draft", {"layout":"html"}, 422)
+        self.send(path+"/block-draft", {"layout":"faq","files":["index.html"]}, 422)
+
     def test_formatted_blocks(self):
         from agent.blocks import block_html
         from agent.cards import Blocked
@@ -509,7 +529,7 @@ class Flow(unittest.TestCase):
         generate.assert_not_called()
         answers = {"Что написать?":"Вход по билету. Дети до 7 лет бесплатно."}
         generate.return_value = dict(title="Посещение", rows="1, 2", bold="2", question="")
-        self.assertEqual(suggest_block(generate, "Добавьте правила", answers),
+        self.assertEqual(suggest_block(generate, "Добавьте правила. Выделите условие о детях.", answers),
                          {"value":"Посещение\nВход по билету.\n* Дети до 7 лет бесплатно."})
         for invalid in [dict(rows="1,1"), dict(bold="3"), dict(rows="0"), dict(title="Цена 500")]:
             generate.return_value = dict(dict(title="Вход", rows="1", bold="", question=""), **invalid)

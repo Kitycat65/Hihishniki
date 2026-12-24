@@ -34,6 +34,22 @@ class LocalModel(unittest.TestCase):
         with self.assertRaises(ValueError):
             Ollama().propose({},files,"")
 
+    def test_block_lines_do_not_allow_insertions_or_autocorrection(self):
+        model = Ollama()
+        card = dict(operation="visual", visual=dict(effect="block",target="page.html/3"),
+                    after="Аренда\nПо воде | Каяки\nПо лесу | Велосипеды")
+        ok = dict(target="page.html/3",effect="block",line0="Аренда",line1="По воде | Каяки",line2="По лесу | Велосипеды")
+        with patch.object(model,"generate") as generate:
+            generate.return_value = ok
+            self.assertEqual(model.propose(card,{},"")["value"],card["after"])
+            self.assertEqual(generate.call_args.args[1]["approved"],ok)
+            for bad in (dict(ok,line1="\nЛишнее"),dict(ok,line3="Ещё"),dict(ok,line1="X\rY")):
+                generate.return_value=bad
+                with self.assertRaises(ValueError):
+                    model.propose(card,{},"")
+            generate.return_value=dict(ok,line2="Испорченная строка")
+            self.assertNotEqual(model.propose(card,{},"")["value"],card["after"])
+
     def test_caption_after_background(self):
         html = """<a class='button' href='lesson.html?id=" + lesson.id + "'>Выбрать</a>"""
         card = draft('В каталоге на всех карточках вместо «Выбрать» напишите «Перейти».')

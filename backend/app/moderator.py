@@ -46,6 +46,11 @@ class Selection(BaseModel):
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class BlockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    layout: Literal["note", "list", "table", "cards", "faq"] = "note"
+
+
 class Visual(Selection):
     copies: list[str] | None = Field(default=None, max_length=15)
     layout: Literal["note", "list", "table", "cards", "faq"] | None = None
@@ -397,7 +402,7 @@ def create_app(editor, access, port=8765, *, defense=False):
             raise HTTPException(502, "Не удалось подобрать инструмент. Выберите его вручную.") from None
 
     @app.post("/api/tasks/{tid}/block-draft")
-    def block_draft(tid: int):
+    def block_draft(tid: int, body: BlockRequest):
         # Advisory only. No site access, writes or automatic confirmation.
         require(editor.mode == "local-qwen3:8b", "Для подсказки нужна локальная Qwen.")
         with SessionLocal() as db:
@@ -407,7 +412,7 @@ def create_app(editor, access, port=8765, *, defense=False):
             message = task.source_message
             answers = {q: current["answers"][q] for q in task.questions if current["answers"].get(q)}
         try:
-            return suggest_block(editor.generate, message, answers)
+            return suggest_block(editor.generate, message, answers, body.layout)
         except Blocked:
             raise
         except Exception:

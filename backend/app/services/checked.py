@@ -6,7 +6,7 @@ import ssl
 import time
 
 from agent.cards import Blocked, corrected_description, expected_html, validate, forbidden
-from agent.editors import EditorHTTPError, IncompleteReply, instruction
+from agent.editors import BLOCK_LINES, Ollama, EditorHTTPError, IncompleteReply, instruction
 from app.services.visual import visual_html, preset, verify_anchor
 from app.services.agent_bridge import sandbox, stage_changes
 from app.services.git_sandbox import SandboxError, site_contents, snapshot_hash
@@ -196,6 +196,8 @@ def checked_generator(editor, card, base, mode, full_files=False):
         try:
             prompts = []
             complete = full_files and editor.mode != "test"
+            if not complete and isinstance(editor, Ollama) and (card.get("visual") or {}).get("effect") == "block":
+                prompts.append(BLOCK_LINES)
             proposal = (full_proposal(editor, card, files, comment, expected, prompts) if complete
                         else propose_with_retry(editor, card, files, comment))
         except SandboxError:

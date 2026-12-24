@@ -14,14 +14,14 @@ export function BlockEditor({taskId,local,value,change,layout,select}:{
     setBusy(true)
     setHint(undefined)
     try{
-      setHint(await api<Suggestion>('tasks/'+taskId+'/block-draft',{}))
+      setHint(await api<Suggestion>('tasks/'+taskId+'/block-draft',{layout}))
     }catch(error){
       setHint({question:error instanceof Error?error.message:'Введите текст вручную.'})
     }finally{setBusy(false)}
   }
   return <div className="pick-details block-editor">
     <label>Формат блока
-      <select value={layout} onChange={e=>select(e.target.value as Layout)}>
+      <select disabled={busy} value={layout} onChange={e=>{setHint(undefined);select(e.target.value as Layout)}}>
         {Object.entries(layouts).map(([key,title])=><option key={key} value={key}>{title}</option>)}
       </select>
     </label>

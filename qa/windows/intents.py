@@ -44,11 +44,26 @@ EXTRA = {
     "ask": ["Можно автоматически проверять остатки на складе?", "Хочу уведомления о новых письмах.", "Как-нибудь освежите страницу."],
 }
 
+# Holdout defined after shipping the classifier. Do not tune routing on these cases.
+BLIND = {
+    "content": ["В подвале у нас до сих пор 2024 год, поставьте там 2026.", "В слове «абонементт» уберите лишнюю т."],
+    "image": ["Сразу за вводным текстом пусть будет снимок кабины пилота.", "Прикрепите под условиями скан лицензии в JPG."],
+    "style": ["Залейте плашку скидки лиловым.", "Слово «Старт» покрасьте в бордовый."],
+    "move": ["Пусть сначала идёт программа и только за ней стоимость, сейчас наоборот.", "Прижмите слоган к левому краю."],
+    "list": ["Вынесите снаряжение в отдельные пункты с точками перед каждым.", "Нужен небольшой чеклист на утро старта."],
+    "table": ["Сведите данные о теплоходах в табличный вид, название и вместимость.", "Хочу видеть построчно, на какой день какой дежурный назначен, в двух колонках."],
+    "cards": ["Для каждого мастера сделайте свою плитку с именем и биографией.", "Добавьте ряд из трёх карточек, по одной на каждый пункт выдачи."],
+    "faq": ["Добавьте блок популярных вопросов, ответы спрячьте до клика.", "Ниже правил нужен аккордеон с вопросами гостей и нашими ответами."],
+    "note": ["Под меню допишите отдельным абзацем, что кухня закрывается в десять.", "В конце вставьте приписку о льготном проезде."],
+    "ask": ["Пусть расписание синхронизируется с нашим гугл-календарём.", "Напомните гостям за час до начала по СМС."],
+}
+
 if __name__ == "__main__":
     times = []
     hits = hints = 0
     model = Ollama()
-    for expected, messages in (EXTRA if "--extra" in sys.argv else CASES).items():
+    cases = BLIND if "--blind" in sys.argv else EXTRA if "--extra" in sys.argv else CASES
+    for expected, messages in cases.items():
         for message in messages:
             start = time.monotonic()
             try:
@@ -59,6 +74,6 @@ if __name__ == "__main__":
             hits += result == expected
             hints += quick_tool(message) == expected
             print(f"{len(times):02} {expected} -> {result} {times[-1]:.2f}s {message}",flush=True)
-    print(f"Qwen {hits}/{len(times)}, rules {hints}/{len(times)}, median {median(times):.2f}s, max {max(times):.2f}s")
+    print(f"Hybrid {hits}/{len(times)}, rules {hints}/{len(times)}, median {median(times):.2f}s, max {max(times):.2f}s")
     if hits < .8 * len(times):
         sys.exit(1)
