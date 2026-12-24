@@ -8,6 +8,7 @@
     [data-scope] { outline:2px dashed #df7917; }
     [data-pick]:not([data-page-frame]):is(:hover, :focus-visible) { outline:2px dashed #e37009 !important; }
     [data-chosen]:not([data-page-frame]) { outline:2px solid #f58210 !important; }
+    [data-queued]:not([data-page-frame]):not([data-chosen]) { outline:2px solid #16a34a !important; box-shadow:0 0 0 4px rgba(22,163,74,.22) !important; }
     [data-copy-chosen]:not([data-page-frame]) { outline:2px solid #f58210 !important; box-shadow:0 0 0 4px rgba(245,130,16,.24) !important; }
     [data-copy-hover]:not([data-page-frame]) { outline:3px solid #0ea5e9 !important; outline-offset:4px !important; box-shadow:0 0 0 6px rgba(14,165,233,.28) !important; }
     [data-move] [data-pick] { cursor:grab !important; touch-action:none; user-select:none; outline:1px dashed #d88a4088; }
@@ -457,8 +458,14 @@
     preview.textContent = ''
     document.body.removeAttribute('data-page-frame')
     document.querySelectorAll('[data-chosen]').forEach(n=>n.removeAttribute('data-chosen'))
+    document.querySelectorAll('[data-queued]').forEach(n=>n.removeAttribute('data-queued'))
     document.querySelectorAll('[data-copy-chosen]').forEach(n=>n.removeAttribute('data-copy-chosen'))
     document.querySelectorAll('[data-copy-hover]').forEach(n=>n.removeAttribute('data-copy-hover'))
+    if (Array.isArray(selection.queuedIds)) {
+      for (const qid of selection.queuedIds) {
+        if (nodes.has(qid)) nodes.get(qid).matches.forEach(n=>n.dataset.queued='')
+      }
+    }
     if (selection.hoverCopy && nodes.has(selection.hoverCopy)) {
       const hovered = nodes.get(selection.hoverCopy).matches
       hovered.forEach(n=>n.dataset.copyHover='')

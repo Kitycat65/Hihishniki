@@ -121,28 +121,40 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const stale=edits.some(edit=>edit.visual.revision!==data.revision)
   const sitePages=data.pages.flatMap(page=>page.name==='lesson.html' && data.lessons?.length
     ? data.lessons.map(lesson=>({...page,lessonId:lesson.id,lessonTitle:lesson.title})) : [page])
+  function mergeEdit(list:VisualEdit[], next:Edit, pages?:string[]): VisualEdit[] {
+    if(!next.visual)return list
+    const item:VisualEdit={visual:next.visual,page:next.page,before:next.before,after:next.after,pages}
+    const original:VisualEdit[]=form.visual && form.visual.revision===data.revision
+      ? [{visual:form.visual,page:form.page,before:form.before,after:form.after}] : []
+    const base=started.current ? list : original
+    return base.some(edit=>editKey(edit)===editKey(item))
+      ? base.map(edit=>editKey(edit)===editKey(item)?item:edit) : [...base,item]
+  }
   function addEdit(next:Edit, pages?:string[]) {
     if(!next.visual)return
-    const item={visual:next.visual,page:next.page,before:next.before,after:next.after,pages}
-    const original=form.visual && form.visual.revision===data.revision
-      ? [{visual:form.visual,page:form.page,before:form.before,after:form.after}] : []
-    const list=started.current ? edits : original
-    const updated=list.some(edit=>editKey(edit)===editKey(item))
-      ? list.map(edit=>editKey(edit)===editKey(item)?item:edit) : [...list,item]
+    const updated=mergeEdit(edits,next,pages)
     if(updated.length>16){setListError('В одну карточку можно добавить до 16 правок.');return}
     started.current=true
     setEdits(updated)
     setListError('')
   }
-  function applyEdits() {
-    if(!edits.length || stale)return
-    const page=edits.some(edit=>edit.all_pages || edit.pages?.length===sitePages.length)?'Все страницы':
-      edits.every(edit=>edit.page===edits[0].page && (edit.pages?.length || 0)<2)?edits[0].page:'Несколько страниц'
-    props.apply({...form,anchor:null,visual:null,visual_edits:edits,operation:'visual',scope_change:true,
-      title:'Изменения сайта',page,before:'Выбранные элементы',after:'Правок: '+edits.length,
-      change:edits.map(edit=>describeEdit(edit,sitePages)).join('\n'),expected_result:'На сайте видны все перечисленные правки.',
+  function applyEdits(extra?:{edit:Edit; pages?:string[]}) {
+    const finalEdits = extra ? mergeEdit(edits, extra.edit, extra.pages) : edits
+    if(!finalEdits.length || stale)return
+    if(finalEdits.length>16){setListError('В одну карточку можно добавить до 16 правок.');return}
+    const page=finalEdits.some(edit=>edit.all_pages || edit.pages?.length===sitePages.length)?'Все страницы':
+      finalEdits.every(edit=>edit.page===finalEdits[0].page && (edit.pages?.length || 0)<2)?finalEdits[0].page:'Несколько страниц'
+    props.apply({...form,anchor:null,visual:null,visual_edits:finalEdits,operation:'visual',scope_change:true,
+      title:'Изменения сайта',page,before:'Выбранные элементы',after:'Правок: '+finalEdits.length,
+      change:finalEdits.map(edit=>describeEdit(edit,sitePages)).join('\n'),expected_result:'На сайте видны все перечисленные правки.',
       acceptance_checks:['Проверьте перечисленные изменения на выбранных страницах.','Остальные элементы и ссылки сохранены.']})
   }
+  const [hoverQueued,setHoverQueued]=useState('')
+  const countForMode=(key:Mode)=>edits.filter(edit=>{
+    const eff=edit.visual.effect
+    if(key==='style') return eff==='background' || eff==='text' || eff==='frame'
+    return eff===key
+  }).length
   const toolbar=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     toolbar.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({inline:'nearest',block:'nearest'})
@@ -155,8 +167,8 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
     ? 'Для перемещения нужен новый запуск сервера. Сохраните черновик, нажмите Control + C в Терминале и запустите кабинет заново.'
     : tool?.error && `${tool.error} Выберите другой инструмент.`
   const listAction=edits.length>0 && <button type="button" className="task-submit"
-    disabled={stale || props.uploading} onClick={applyEdits}>
-    Перенести список в карточку <ArrowRight size={16}/>
+    disabled={stale || props.uploading} onClick={()=>applyEdits()}>
+    Перенести список в карточку ({edits.length}) <ArrowRight size={16}/>
   </button>
   return <>
     {!props.initialMode && !props.task.photo && !form.visual && !form.anchor && !data.suggestion && !props.uploading &&
@@ -174,17 +186,34 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
         if(!props.task.training) return false
         if(key==='filter') return true
         return key===data.suggestion || key===mode
-      }).map(([key,title,Icon])=><button key={key} disabled={props.uploading} aria-pressed={mode===key}
-        onClick={()=>setMode(key)}><Icon size={16}/>{title}</button>)}
+      }).map(([key,title,Icon])=>{
+        const count = countForMode(key)
+        return <button key={key} type="button" disabled={props.uploading} aria-pressed={mode===key}
+          className={count>0 ? 'has-queued' : undefined}
+          onClick={()=>setMode(key)}>
+          <Icon size={16}/>{title}
+          {count>0 && <span className="editor-tool-badge" aria-label={`В списке: ${count}`}>{count}</span>}
+        </button>
+      })}
     </div>
     {(edits.length>0 || listError) && <section className="editor-edit-list" aria-label="Список правок">
       {edits.length>0 && <>
-        <strong className="editor-edit-list-head">В списке · {edits.length}</strong>
-        <ul>{edits.map((edit,i)=><li key={editKey(edit)}>
-          <span>{describeEdit(edit,sitePages)}</span>
-          <button type="button" className="header-button" aria-label={'Убрать правку '+(i+1)}
-            onClick={()=>{setEdits(items=>items.filter((_,index)=>index!==i));setListError('')}}><X size={14}/></button>
-        </li>)}</ul>
+        <div className="editor-edit-list-bar">
+          <strong className="editor-edit-list-head">В списке правок</strong>
+          <span className="editor-edit-count"><Check size={12} aria-hidden="true"/>Добавлено · {edits.length}</span>
+        </div>
+        <ul>{edits.map((edit,i)=>{
+          const isHex = /^#[0-9a-f]{6}$/i.test(edit.after.trim())
+          return <li key={editKey(edit)} className="editor-edit-item"
+            onMouseEnter={()=>setHoverQueued(edit.visual.target)}
+            onMouseLeave={()=>setHoverQueued(cur=>cur===edit.visual.target?'':cur)}>
+            <span className="editor-edit-status" aria-hidden="true"><Check size={12}/></span>
+            {isHex && <span className="editor-edit-swatch" style={{backgroundColor:edit.after.trim()}} aria-hidden="true"/>}
+            <span className="editor-edit-text" title={describeEdit(edit,sitePages)}>{describeEdit(edit,sitePages)}</span>
+            <button type="button" className="header-button" aria-label={'Убрать правку '+(i+1)}
+              onClick={()=>{setEdits(items=>items.filter((_,index)=>index!==i));setListError('');setHoverQueued('')}}><X size={14}/></button>
+          </li>
+        })}</ul>
       </>}
       {(stale || listError) && <p role="alert" className="pick-warning">
         {stale?'Сайт изменился. Уберите устаревшие правки и выберите элементы заново.':listError}</p>}
@@ -198,15 +227,16 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
         if(location) setCarry(location)
         setSelection(n=>n+1)
       }} {...props} mode={mode} options={options} carry={carry} remember={setCarry}
-        addEdit={addEdit} queued={edits.length>0} listAction={listAction}/>}
+        addEdit={addEdit} applyEdits={applyEdits} edits={edits} hoverQueued={hoverQueued} stale={stale}/>}
   </>
 }
 
 type Carry = {page:string;selector:string}
-function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mode,carry,remember,addPicture,uploading,addEdit,queued,listAction}:Props & Library & {
+function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mode,carry,remember,addPicture,uploading,addEdit,applyEdits,edits,hoverQueued,stale}:Props & Library & {
   selectLayout:(layout:Layout)=>void;switchMode:(next:Mode,location?:Carry)=>void;options:Options;mode:Mode;carry?:Carry;remember:(item:Carry)=>void
-  addEdit:(edit:Edit,pages?:string[])=>void;queued:boolean;listAction:React.ReactNode
+  addEdit:(edit:Edit,pages?:string[])=>void;applyEdits:(extra?:{edit:Edit;pages?:string[]})=>void;edits:VisualEdit[];hoverQueued:string;stale:boolean
 }) {
+  const queued = edits.length > 0
   const {layout,revision,pages,focus,values,suggestion} = options
   const block=mode==='block'
   const pictureBackground=mode==='background-image'
@@ -396,16 +426,25 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     }
   },[ctxMenu])
 
+  const targetEdits = target
+    ? edits.filter(edit => edit.visual.target === target.id || edit.visual.copies?.includes(target.id))
+    : []
+  const queuedEffectsForTarget = new Set(targetEdits.map(edit => edit.visual.effect))
+  const activeHover = !original ? (hoverCopy || (hoverQueued.startsWith(page.name + '/') ? hoverQueued : '')) : ''
   useEffect(()=>{
     if(!ready)return
+    const queuedIds = Array.from(new Set(
+      edits.flatMap(edit => [edit.visual.target, ...(edit.visual.copies || [])])
+        .filter(key => key.startsWith(page.name + '/'))
+    ))
     frame.current?.contentWindow?.postMessage({channel:'visual',id,effect,
-      copies,hoverCopy:(content || styleMode) && !original ? hoverCopy : '',free,position,original,wholePage,color:original || !canPreview || block || picture || content || moving?'':color,scroll:scroll.current,
+      copies,queuedIds,hoverCopy:activeHover,free,position,original,wholePage,color:original || !canPreview || block || picture || content || moving?'':color,scroll:scroll.current,
       preview:original || !canPreview ? null : block && valid ? {operation:'block',after:caption,layout} : picture && valid ?
         {operation:pictureEffect,after:base+pagePath(caption)} : content && target?.content ?
         {operation:'content',before:target.content,after:caption} :
         focus ? {operation:focus,before:target?.text,after:caption.trim()} : null},'*')
     scroll.current=false
-  },[ready,id,color,effect,original,focus,caption,target,content,styleMode,moving,free,position,base,block,picture,pictureEffect,valid,layout,copies,hoverCopy,wholePage,canPreview])
+  },[ready,id,color,effect,original,focus,caption,target,content,styleMode,moving,free,position,base,block,picture,pictureEffect,valid,layout,copies,activeHover,edits,page.name,wholePage,canPreview])
 
   function changePage(next:Page) {
     remember({page:pageRef(next),selector:wholePage?'body':''})
@@ -419,10 +458,8 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     setOriginal(false)
     single.current=undefined
   }
-  function commit(addToList = false){
-    if(!target || !available || !valid)return
-    if(!addToList && replacing && !agreed)return
-    const save = (next:Edit) => addToList || scope ? addEdit(next,scope) : apply({...next,visual_edits:[]})
+  function buildDraftEdit(): Edit | null {
+    if(!target || !available || !valid)return null
     const answers={...form.answers}
     if(form.visual || (form.anchor && !form.scope_change)){
       const previous=form.visual?.target || form.anchor?.target
@@ -456,57 +493,66 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
           next.acceptance_checks=keepChecks(values.acceptance_checks)
         }
       }
-      save(next)
-      return
+      return next
     }
     const before=target.kind+' · '+target.label
     if(moving && target.move && destination){
-      const scope=task.training && page.name==='lesson.html'?'Во всех занятиях':page.title
-      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:position,
+      const scopeLabel=task.training && page.name==='lesson.html'?'Во всех занятиях':page.title
+      return {...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:position,
         visual:{revision,target:target.id,effect:'move'},title:'Переместить · '+target.label,
-        change:before+'. '+target.move.value+' → '+position+'.',expected_result:scope+'. '+before+'. '+position+'.',
-        acceptance_checks:keepChecks(['Новое место — '+position+'.','Текст и ссылки сохранены. Элементы не перекрывают друг друга.'])})
-      return
+        change:before+'. '+target.move.value+' → '+position+'.',expected_result:scopeLabel+'. '+before+'. '+position+'.',
+        acceptance_checks:keepChecks(['Новое место — '+position+'.','Текст и ссылки сохранены. Элементы не перекрывают друг друга.'])}
     }
     if(block){
       const heading=caption.split('\n')[0]
-      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
+      return {...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
         visual:{revision,target:target.id,effect:'block',layout},title:layouts[layout]+' · '+heading,
         change:'Разместить блок «'+heading+'» после «'+target.label+'». Формат — '+layouts[layout]+'.',
         expected_result:'Под выбранным элементом виден блок «'+heading+'».',
-        acceptance_checks:keepChecks(['Проверьте текст и порядок строк блока.','Строки с пометкой * выделены жирным. Остальной текст сохранён.'])})
-      return
+        acceptance_checks:keepChecks(['Проверьте текст и порядок строк блока.','Строки с пометкой * выделены жирным. Остальной текст сохранён.'])}
     }
     if(picture){
-      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
+      return {...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
         visual:{revision,target:target.id,effect:pictureEffect},title:labels[pictureEffect]+' · '+target.label,
         change:pictureBackground?'Установить '+caption+' фоном для «'+target.label+'».':'Разместить '+caption+' после «'+target.label+'».',
         expected_result:pictureBackground?'На выбранном фоне видна фотография.':'Картинка видна сразу под выбранным элементом.',
-        acceptance_checks:keepChecks([pictureBackground?'Фото заполняет фон, текст остаётся читаемым.':'Изображение видно целиком.','Текст и ссылки сохранены.'])})
-      return
+        acceptance_checks:keepChecks([pictureBackground?'Фото заполняет фон, текст остаётся читаемым.':'Изображение видно целиком.','Текст и ссылки сохранены.'])}
     }
     if(content){
       const after=caption.trim()
-      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after,
+      return {...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after,
         visual:{revision,target:target.id,effect:'content',...(copies.length?{copies}:{})},title:'Изменить текст · '+target.label,
         change:before+'. Заменить текст на «'+after+'».',expected_result:'На странице виден текст «'+after+'».',
-        acceptance_checks:keepChecks([copies.length?'Проверить все места замены · '+(copies.length+1):'Изменён только выбранный текст.','Ссылки и оформление сохранены.'])})
-      return
+        acceptance_checks:keepChecks([copies.length?'Проверить все места замены · '+(copies.length+1):'Изменён только выбранный текст.','Ссылки и оформление сохранены.'])}
     }
     if(!color){
-      save({...form,answers,page:page.title,anchor:{revision,target:target.id,label:before}})
-      return
+      return {...form,answers,page:page.title,anchor:{revision,target:target.id,label:before}}
     }
     const change=before+'. '+description+(copies.length?` (${copies.length+1} мест)`:'')+'.'
     const resultScope=task.training && page.name==='lesson.html'?'На всех страницах занятий':page.title
-    save({...form,answers,scope_change:changedScope,anchor:null,
+    return {...form,answers,scope_change:changedScope,anchor:null,
       visual:{revision,target:target.id,effect,...(copies.length?{copies}:{})},operation:'visual',
       page:page.title,before,after:color,title:labels[effect]+' · '+target.label,
       change,expected_result:resultScope+'. '+description+'. '+(effect==='frame'?'Рамка видна по всему контуру.':'Текст легко читается.'),
       acceptance_checks:keepChecks([
         copies.length?`${description} · проверить все выбранные места (${copies.length+1}).`:description+'.',
         'Остальные элементы, текст и адреса ссылок сохранены.',
-      ])})
+      ])}
+  }
+  function commit(addToList = false){
+    const next = buildDraftEdit()
+    if(!next)return
+    if(!addToList && replacing && !agreed)return
+    if(addToList || scope) addEdit(next, scope)
+    else apply({...next, visual_edits: []})
+  }
+  function transferQueued(){
+    const current = !focus && !original ? buildDraftEdit() : null
+    if(current?.visual){
+      applyEdits({edit: current, pages: scope})
+      return
+    }
+    applyEdits()
   }
   const groupToggle = showGroupToggle && group ? <div className="pick-toggle">
     <button type="button" aria-pressed={!allGroupSelected} onClick={()=>{
@@ -682,7 +728,18 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         {(form.visual || form.anchor) && !selected && <p className="pick-warning">Сайт изменился. Укажите элемент заново.</p>}
         {ready && (!ready.length || (target && !available)) && <p className="pick-warning">Не удалось найти элемент. Обновите страницу или выберите другой.</p>}
         {target && <>
-          <div className="pick-name"><small>{target.kind}</small>{target.label}</div>
+          <div className={'pick-name' + (targetEdits.length ? ' is-queued' : '')}>
+            <small>{target.kind}</small>
+            {target.label}
+            {targetEdits.length > 0 && <div className="pick-queued-badges">
+              {targetEdits.map(edit => (
+                <span key={editKey(edit)} className="pick-queued-badge">
+                  <Check size={11} aria-hidden="true"/>
+                  {labels[edit.visual.effect] || edit.visual.effect}
+                </span>
+              ))}
+            </div>}
+          </div>
           {block ? target.canInsert ? <BlockEditor layout={layout} select={next=>{selectLayout(next);setOriginal(false)}} taskId={task.id} local={!!options.blockDraft} value={caption}
             change={value=>{setCaption(value);setOriginal(false)}}/> :
             <p className="pick-warning">Для вставки выберите простой заголовок или абзац без вложенных элементов.</p> :
@@ -722,9 +779,17 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
           {task.training && page.name==='lesson.html' && !wholePage && <p className="pick-warning">Общий шаблон. Оформление элемента изменится у всех занятий.</p>}
           <h3>Что перекрасить</h3>
           <div className="pick-effects">
-            {effects.map(({id:key,title,icon:Icon})=><button key={key} aria-pressed={key===effect}
-              disabled={target.kind==='Изображение' && key!=='frame'}
-              onClick={()=>{setEffect(key);setOriginal(false)}}><Icon size={18}/>{wholePage && key==='frame'?'Контур':title}</button>)}
+            {effects.map(({id:key,title,icon:Icon})=>{
+              const already = queuedEffectsForTarget.has(key)
+              return <button key={key} type="button" aria-pressed={key===effect}
+                className={already ? 'is-queued' : undefined}
+                disabled={target.kind==='Изображение' && key!=='frame'}
+                onClick={()=>{setEffect(key);setOriginal(false)}}>
+                <Icon size={18}/>
+                <span>{wholePage && key==='frame'?'Контур':title}</span>
+                {already && <span className="pick-effect-queued" title="Уже добавлено в список"><Check size={11}/></span>}
+              </button>
+            })}
           </div>
           <h3>Цвет <small>{color && name}</small></h3>
           <div className="pick-palette">
@@ -752,7 +817,10 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
           disabled={uploading || !valid || !available || original} onClick={()=>commit(true)}>
           <Plus size={16}/>Добавить в список
         </button>}
-        {listAction}
+        {queued && <button type="button" className="task-submit"
+          disabled={stale || uploading} onClick={transferQueued}>
+          Перенести в карточку ({edits.length + (!focus && !original && valid && available && target && !edits.some(e=>e.visual.target===target.id && e.visual.effect===(block?'block':picture?pictureEffect:moving?'move':content?'content':effect)) ? 1 : 0)}) <ArrowRight size={16}/>
+        </button>}
         {!queued && !wholePage && <button type="button" className="task-submit"
           disabled={uploading || !valid || !available || original || (!!replacing && !agreed)} onClick={()=>commit()}>
           {needColor ? 'Сначала выберите цвет' : 'Перенести в карточку'} <ArrowRight/>
