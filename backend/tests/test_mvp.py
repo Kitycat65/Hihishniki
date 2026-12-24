@@ -97,6 +97,70 @@ class Flow(unittest.TestCase):
         self.assertEqual({item["path"] for item in undo["file_diffs"]}, set(diffs))
         self.send(path + "/rollback/confirm", {"stage_id": undo["stage_id"]})
 
+    def test_free_chat_continues_after_reject_and_edit_preserving_visual_edits(self):
+        created = self.send("", {"text": "Нужно поправить оформление каталога.", "request_mode": "free"})
+        tid = created["id"]
+        path = f"/{tid}"
+        initial = self.send(path + "/dialogue", {"message": ""})
+        self.assertEqual(len(initial["dialogue"]), 1)
+
+        catalog = self.client.get(f"/api/tasks/{tid}/elements?unified=true").json()
+        page = next(p for p in catalog["pages"] if p["name"] == "index.html")
+        body = next(item for item in page["targets"] if item["selector"] == "body")
+        heading = next(item for item in page["targets"]
+                       if item.get("content") == "Каталог занятий" and item["kind"] == "Заголовок")
+
+        edits = [
+            dict(page=page["title"], before=body["kind"] + " · " + body["label"], after="#E6F4F1",
+                 visual=dict(target=body["id"], revision=catalog["revision"], effect="background")),
+            dict(page=page["title"], before=heading["kind"] + " · " + heading["label"], after="#112233",
+                 visual=dict(target=heading["id"], revision=catalog["revision"], effect="text")),
+        ]
+        card = dict(
+            title="Изменения сайта", page=page["title"], change="Обновить фон и цвет заголовка",
+            expected_result="Видны новый фон и цвет заголовка", acceptance_checks=["Проверить фон и заголовок"],
+            before="Выбранные элементы", after="Правок: 2", operation="visual", scope_change=True,
+            answers={q: "Проверить фон и заголовок" for q in created["questions"]}, visual_edits=edits,
+        )
+        self.send(path + "/save", card)
+        self.send(path + "/confirm", card)
+        proposed = self.send(path + "/run", {})
+        attempt_id = proposed["attempts"][-1]["id"]
+        rejected = self.send(path + f"/{attempt_id}/reject", {"comment": "Нужен другой оттенок фона."})
+        self.assertEqual(rejected["status"], "rejected")
+
+        reopened = self.send(path + "/edit", {})
+        self.assertEqual(reopened["status"], "draft")
+        self.assertEqual(len(reopened["visual_edits"]), 2)
+
+        continued = self.send(path + "/dialogue", {"message": "Хочу сделать фон чуть темнее"})
+        self.assertEqual(continued["status"], "draft")
+        self.assertEqual(len(continued["dialogue"]), 2)
+        self.assertEqual(continued["dialogue"][-1]["message"], "Хочу сделать фон чуть темнее")
+        self.assertTrue(continued["dialogue"][-1]["response"].strip())
+        self.assertEqual(len(continued["visual_edits"]), 2)
+
+        # Single manual visual edit also allows continuing free chat after reject + edit
+        single_task = self.send("", {"text": "Покрасить заголовок.", "request_mode": "free"})
+        spath = f"/{single_task['id']}"
+        single_card = dict(
+            title="Цвет текста · Каталог занятий", page=page["title"],
+            change="Заголовок · Каталог занятий. Цвет текста — #112233.",
+            expected_result="Каталог. Цвет текста — #112233.", acceptance_checks=["Цвет текста — #112233."],
+            before="Заголовок · Каталог занятий", after="#112233", operation="visual", scope_change=True,
+            visual=dict(target=heading["id"], revision=catalog["revision"], effect="text"),
+            answers={q: "Покрасить заголовок" for q in single_task["questions"]},
+        )
+        self.send(spath + "/save", single_card)
+        self.send(spath + "/confirm", single_card)
+        sprop = self.send(spath + "/run", {})
+        self.send(spath + f"/{sprop['attempts'][-1]['id']}/reject", {"comment": "Слишком тёмный цвет."})
+        self.send(spath + "/edit", {})
+        scont = self.send(spath + "/dialogue", {"message": "Давай лучше светло-синий"})
+        self.assertEqual(scont["status"], "draft")
+        self.assertEqual(scont["dialogue"][-1]["message"], "Давай лучше светло-синий")
+        self.assertEqual(scont["visual"]["effect"], "text")
+
     def test_visual_batch_keeps_target_after_inserting_section(self):
         from app.services.visual import compile_visual_batch, options
 

@@ -25,12 +25,12 @@ export default function FreeChat({task:t,prefix,test,busy,ready,open,confirm,sub
   const chosen=!!(t.visual || t.anchor || batch)
   const preview=t.auto_planned || batch || !chosen
   const missing=t.questions.find(q=>!t.answers[q]?.trim())
-  const talk=pending && (t.auto_planned || (chosen?!!missing:t.questions.length>0 ||
-    (t.training && ['label','color'].includes(t.operation))))
+  const talk=pending
+  const lastRejected=t.attempts.at(-1)?.decision==='rejected' ? t.attempts.at(-1) : undefined
   const send=()=>{
     const text=message.trim()
     if(busy || (!text && !photo.file))return
-    if(!photo.file && chosen && !t.auto_planned)answer(text)
+    if(!photo.file && chosen && !t.auto_planned && !!missing)answer(text)
     else submit('dialogue',{message:text},photo.file)
   }
   return <section className="free-chat">
@@ -44,6 +44,9 @@ export default function FreeChat({task:t,prefix,test,busy,ready,open,confirm,sub
         {(turn.message || turn.photo) && <div className="user-message">{turn.message}<ChatPhoto base={photosBase} path={turn.photo}/></div>}
         <p className="assistant-message">{turn.response}</p>
       </div>)}
+      {pending && lastRejected?.comment && <p className="assistant-message">
+        Замечание по попытке №{lastRejected.number}: {lastRejected.comment}
+      </p>}
       {last?.mode==='fallback' && <small>Qwen не ответила. Использованы правила сервиса.</small>}
       {pending && <button className="header-button" disabled={!!busy} onClick={pick}>
         {chosen?'Изменить выбор':tool && tool!=='ask'?'Открыть редактор · '+toolNames[tool]:'Выбрать на сайте'}

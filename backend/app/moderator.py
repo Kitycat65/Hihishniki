@@ -580,15 +580,17 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         with SessionLocal() as db:
             task=tasks._get_task_or_404(db,tid)
             state=status(task)
-            require(not state["visual_edits"], "Добавьте или измените правки в редакторе сайта.")
             photo = body.photo or state["photo"]
+            reply=body.message.strip()
+            preserve_selection = bool(
+                state["visual_edits"]
+                or state["anchor"]
+                or (state["visual"] and not state["auto_planned"] and not body.photo)
+            )
             require(state["request_mode"]=="free" and task.status=="draft" and not state["forbidden"]
-                    and (body.photo or ((not state["visual"] or state["auto_planned"]) and not state["anchor"]))
-                    and (photo or task.questions or
-                    (body.message.strip() and state["training"] and state["operation"] in ("label","color"))))
+                    and (preserve_selection or photo or task.questions or bool(reply)))
             version=state["journal"][-1]["id"]
             history=state["dialogue"]
-            reply=body.message.strip()
             require(not forbidden(reply), "Удаление, команды и публикация недоступны.")
             require(reply or body.photo or not history)
             if reply and not re.search(r"[a-zA-Zа-яА-ЯёЁ0-9#]", reply):
@@ -598,6 +600,10 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             turns=[task.source_message]+[e["message"] for e in history if e["message"]]
             if reply:
                 turns.append(reply)
+            last_rejection = next(
+                (a["comment"] for a in reversed(state["attempts"]) if a.get("decision") == "rejected" and a.get("comment")),
+                "",
+            )
             previous=history[-1]["key"] if history else ""
             custom=any(e.event_type=="questions_edited" for e in task.audit_logs)
             prior = {}
@@ -608,6 +614,50 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             generic = (not custom and not state["structured"] and
                        all(topic(q) in ("goal","element","page","place") for q in task.questions)
                        and not any("заметность" in q for q in task.questions))
+        if preserve_selection:
+            require(reply, "Напишите комментарий или откройте редактор сайта для изменения правок.")
+            tool = chat_tool(turns)
+            mode = "rules"
+            count = len(state["visual_edits"])
+            if count:
+                response = (
+                    f"Учёл замечание в чате. Текущий список правок ({count} шт.) сохранён — "
+                    "нажмите «Изменить выбор», чтобы скорректировать элементы, или подтвердите карточку."
+                )
+            else:
+                response = (
+                    "Учёл замечание в чате. Текущая выбранная правка сохранена — "
+                    "нажмите «Изменить выбор», чтобы скорректировать элемент, или подтвердите карточку."
+                )
+            if editor.mode != "test":
+                try:
+                    chat_sys = (
+                        "Ты ассистент кабинета правок сайта. Пользователь продолжает диалог по уже выбранной правке "
+                        "(возможно, после отклонения черновика). Кратко ответь по-русски (1–3 предложения) на его реплику, "
+                        "подтверди, что текущие выбранные правки сохранены, и подскажи, что их можно скорректировать через «Изменить выбор» "
+                        "или подтвердить заново. Не подтверждай правки сам. Верни ТОЛЬКО JSON: {\"reply\": \"твой ответ\"}."
+                    )
+                    chat_out = editor.generate(
+                        chat_sys,
+                        {
+                            "dialogue": turns[-6:],
+                            "current_change": state["change"],
+                            "visual_edits_count": count,
+                            "last_rejection_comment": last_rejection,
+                        },
+                        ["reply"],
+                    )
+                    if isinstance(chat_out, dict) and isinstance(chat_out.get("reply"), str) and chat_out["reply"].strip():
+                        response = chat_out["reply"].strip()[:500]
+                        mode = editor.mode
+                except Exception:
+                    mode = "fallback"
+            with write, SessionLocal() as db:
+                t = tasks._get_task_or_404(db, tid)
+                require(t.status == "draft" and status(t)["journal"][-1]["id"] == version)
+                event(db, t, "dialogue", "Уточнение в свободном режиме.", message=reply, key="", response=response, mode=mode, tool=tool)
+                db.commit()
+                return status(t)
         facts, suggestion, mode={}, "", "rules"
         tool = chat_tool(turns)
         if not photo and editor.mode!="test":

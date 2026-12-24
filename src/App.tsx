@@ -500,6 +500,7 @@ export default function App() {
         return
       }
       const next=action==='clarify' ? (await api<{task:Task}>(path+'/clarify',body)).task : await api<Task>(path+'/'+action,body)
+      if(action==='edit' && next.request_mode==='free')setExpanded(undefined)
       show(next)
       if(action==='return-for-clarification')setNote('Заявка возвращена на уточнение. Введите допустимую формулировку.')
       if(action==='save')setNote('Черновик сохранён в журнале.')
