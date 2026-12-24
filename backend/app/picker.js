@@ -12,6 +12,7 @@
     [data-move] [data-chosen] { outline:2px solid #f58210; }
     [data-move] [data-dragging] { outline:3px solid #f58210 !important; outline-offset:3px; box-shadow:0 4px 12px #ae530933; }
     [data-grabbing], [data-grabbing] [data-pick] { cursor:grabbing !important; }
+    [data-inline-edit] { cursor:text !important; outline:2px solid #ff9d24 !important; outline-offset:4px !important; box-shadow:0 0 0 4px rgba(255,157,36,.28) !important; user-select:text !important; -webkit-user-select:text !important; }
     @media (prefers-reduced-motion:no-preference) {
       [data-pick] { transition:background-color .15s, color .15s, box-shadow .15s, outline-offset .15s }
       [data-pick]:hover { outline-offset:5px }
@@ -295,7 +296,64 @@
     else if(drag && !drag.free)finish(false)
   })
   window.addEventListener('dragstart', e=>{if(moving)e.preventDefault()}, true)
+  let inline = null
+  const origText = new WeakMap()
+  function rememberOrig(node) {
+    if (!origText.has(node)) origText.set(node, node.textContent)
+    return origText.get(node)
+  }
+  function clearInline() {
+    if (!inline) return
+    const {node, extras, onInput, onPaste} = inline
+    node.removeEventListener('input', onInput)
+    node.removeEventListener('paste', onPaste)
+    node.removeAttribute('contenteditable')
+    node.removeAttribute('data-inline-edit')
+    if (origText.has(node)) node.textContent = origText.get(node)
+    for (const ex of extras) if (origText.has(ex)) ex.textContent = origText.get(ex)
+    inline = null
+  }
+  function syncInline(primary, extra, id, after) {
+    rememberOrig(primary)
+    for (const ex of extra) rememberOrig(ex)
+    if (inline && inline.node === primary) {
+      for (const prev of inline.extras) {
+        if (!extra.includes(prev) && origText.has(prev)) prev.textContent = origText.get(prev)
+      }
+      inline.extras = extra
+      inline.id = id
+      if (document.activeElement !== primary && primary.textContent !== after) {
+        primary.textContent = after
+      }
+      for (const ex of extra) ex.textContent = after
+      return
+    }
+    clearInline()
+    primary.dataset.inlineEdit = ''
+    try { primary.contentEditable = 'plaintext-only' } catch { primary.contentEditable = 'true' }
+    if (primary.contentEditable !== 'plaintext-only') primary.contentEditable = 'true'
+    primary.textContent = after
+    for (const ex of extra) ex.textContent = after
+    const onInput = () => {
+      const raw = (primary.textContent || '').replace(/[\r\n<>]/g, ' ').slice(0, 400)
+      if (inline) for (const ex of inline.extras) ex.textContent = raw
+      send({id: inline ? inline.id : id, caption: raw})
+    }
+    const onPaste = e => {
+      e.preventDefault()
+      const plain = (e.clipboardData && e.clipboardData.getData('text/plain') || '').replace(/[\r\n<>]/g, ' ').slice(0, 400)
+      document.execCommand('insertText', false, plain)
+    }
+    primary.addEventListener('input', onInput)
+    primary.addEventListener('paste', onPaste)
+    inline = {node: primary, id, extras: extra, onInput, onPaste}
+    if (document.activeElement !== primary) primary.focus({preventScroll: true})
+  }
   function pick(e) {
+    if (inline && e.target && inline.node.contains(e.target)) {
+      if (e.target.closest && e.target.closest('a, button, form')) e.preventDefault()
+      return
+    }
     e.preventDefault()
     e.stopImmediatePropagation()
     const node = e.target.closest('[data-pick]')
@@ -304,6 +362,13 @@
   }
   for (const type of ['click','auxclick','submit']) window.addEventListener(type, pick, true)
   window.addEventListener('keydown', e => {
+    if (inline && (document.activeElement === inline.node || (e.target && inline.node.contains(e.target)))) {
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        e.preventDefault()
+        inline.node.blur()
+      }
+      return
+    }
     if (e.key === 'Escape' && drag) {
       e.preventDefault()
       finish(false)
@@ -321,6 +386,9 @@
   })
   function renderSelection(scroll) {
     const {targets, id, effect, color, focus} = selection
+    const stayingInline = !targets && !selection.original && selection.preview?.operation === 'content' &&
+      inline && nodes.get(id)?.matches?.[0] === inline.node
+    if (!stayingInline) clearInline()
     restore()
     restore = () => {}
     if (targets) {
@@ -360,6 +428,10 @@
       const extra=selection.preview.operation==='content' && Array.isArray(selection.copies)
         ? selection.copies.flatMap(key=>nodes.get(key)?.matches || []) : []
       extra.forEach(n=>n.dataset.chosen='')
+      if (selection.preview.operation==='content' && !original && entry.matches[0]) {
+        syncInline(entry.matches[0], extra, id, selection.preview.after)
+        return
+      }
       restore = illustrate([...entry.matches,...extra], selection.preview)
       return
     }

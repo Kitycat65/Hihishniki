@@ -194,6 +194,11 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
         setBounds(e.data.bounds)
         if(!e.data.id) return
       }
+      if(typeof e.data.caption==='string'){
+        setCaption(e.data.caption)
+        setOriginal(false)
+        return
+      }
       if(Array.isArray(e.data.ready)){
         setReady(page.targets.filter(t=>e.data.ready.includes(t.id)).map(t=>t.id))
         return
@@ -223,7 +228,7 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
       copies,free,position,original,color:original || block || picture || content || moving?'':color,scroll:scroll.current,
       preview:original ? null : block && valid ? {operation:'block',after:caption,layout} : picture && valid ?
         {operation:'image',after:base+pagePath(caption)} : content && target?.content ?
-        {operation:'content',before:target.content,after:caption.trim()} :
+        {operation:'content',before:target.content,after:caption} :
         focus ? {operation:focus,before:target?.text,after:caption.trim()} : null},'*')
     scroll.current=false
   },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,valid,layout,copies])
@@ -406,7 +411,7 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
               <h3>Новый текст</h3>
               <textarea rows={4} maxLength={400} aria-label="Новый текст" value={caption}
                 onChange={e=>{setCaption(e.target.value);setOriginal(false)}}/>
-              <p>До 400 символов, без HTML.</p>
+              <p>Можно печатать прямо по тексту на странице или здесь. До 400 символов, без HTML.</p>
               {matches.length>0 && <details className="copies" open={copies.length>0 || undefined}>
                 <summary>Ещё совпадений · {matches.length}</summary>
                 <p>Выберите до 15 мест с той же подписью. Другие страницы проверите перед приёмкой.</p>
