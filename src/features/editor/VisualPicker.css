@@ -120,8 +120,13 @@
 .picture-upload { margin-bottom:16px }
 .picture-upload .upload-site-button { margin:12px 0 }
 
-.copies summary { color:var(--theme-accent, #ffbd75); cursor:pointer }
-.copies label,.scope-list label,.file-check label { display:flex; gap:8px; align-items:center; padding:6px 0; overflow-wrap:anywhere; cursor:pointer }
+.copies summary { color:var(--theme-accent, #ffbd75); cursor:pointer; font-weight:600 }
+.copies-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:8px 0 6px }
+.copies-actions .header-button { padding:5px 10px; font-size:12px }
+.copies label,.scope-list label,.file-check label { display:flex; gap:8px; align-items:center; padding:6px 8px; border-radius:8px; overflow-wrap:anywhere; cursor:pointer; color:var(--theme-text, #f5e7d6) }
+.copies .copy-item { border:1px solid transparent; transition:background-color .15s, border-color .15s }
+.copies .copy-item:hover { background:var(--theme-surface-hover, #312415); border-color:var(--theme-border, #4a3928) }
+.copies .copy-item.is-checked { background:var(--theme-accent-soft, #392811); border-color:var(--theme-accent-border, #79512a); color:var(--theme-accent, #ffe0b9) }
 .copies label input,.scope-list input,.file-check input { flex:none; width:16px; height:16px; accent-color:var(--theme-accent, #ffac4a); margin:0 }
 .scope-list,.file-check { background:var(--theme-surface-hover, #312415); color:var(--theme-accent, #ffe0b9); border:1px solid var(--theme-border-strong, #79512a); font-size:13px; padding:10px 14px; border-radius:10px; overflow-wrap:anywhere }
 .file-check { display:flex; justify-content:space-between; align-items:center; margin:4px 12px; padding:2px 10px; gap:8px }

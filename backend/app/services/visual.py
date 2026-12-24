@@ -30,6 +30,7 @@ class Elements(HTMLParser):
         self.lines = [0] + [m.end() for m in re.finditer(r"\n", source)]
         self.stack = []
         self.counts = [Counter()]
+        self.containers = []
         self.items = []
 
     def handle_starttag(self, tag, attrs):
@@ -41,12 +42,17 @@ class Elements(HTMLParser):
         item = None
         row, col = self.getpos()
         offset = self.lines[row-1] + col
+        cur_path = " > ".join([s for _, s, _ in self.stack] + [segment])
+        cls_tokens = set((attrs.get("class") or "").split())
+        is_container = tag in ("article", "section", "li", "header", "footer", "nav") or (
+            tag == "div" and bool(cls_tokens & {"card", "item", "tile", "panel", "box"})
+        )
+        container_path = self.containers[-1] if self.containers else ""
         if tag in ("input", "select", "textarea") and attrs.get("type") != "hidden":
             field_id = attrs.get("id")
             caption = next((x["text"] for x in self.items if field_id and x.get("field_id")==field_id), "")
             if caption:
-                path = " > ".join([s for _, s, _ in self.stack] + [segment])
-                self.items.append(dict(kind="Поле формы", selector=path, text=caption, offset=offset))
+                self.items.append(dict(kind="Поле формы", selector=cur_path, text=caption, offset=offset, container=container_path))
         is_named_block = tag == "div" and (attrs.get("class") == "notice" or attrs.get("id") in ("catalog", "lesson"))
         if tag in KINDS or is_named_block:
             if tag == "div" and attrs.get("id") == "catalog":
@@ -55,9 +61,9 @@ class Elements(HTMLParser):
                 kind = "Блок"
             else:
                 kind = KINDS.get(tag, "Объявление")
-            if tag == "a" and "button" in (attrs.get("class") or "").split():
+            if tag == "a" and "button" in cls_tokens:
                 kind = "Кнопка"
-            path = " > ".join([s for _, s, _ in self.stack] + [segment])
+            path = cur_path
             # Browsers insert tbody around bare rows.
             path = re.sub(r"(table:nth-of-type\(\d+\)) > tr:", r"\1 tr:", path)
             default_text = (
@@ -66,7 +72,7 @@ class Elements(HTMLParser):
                 else "Карточка занятия" if tag == "div" and attrs.get("id") == "lesson"
                 else ""
             )
-            item = dict(kind=kind, selector=path, text=default_text, offset=offset)
+            item = dict(kind=kind, selector=path, text=default_text, offset=offset, container=container_path, tag=tag)
             if tag == "label":
                 item["field_id"] = attrs.get("for")
             start = offset + len(self.get_starttag_text())
@@ -81,11 +87,16 @@ class Elements(HTMLParser):
         if tag not in VOID:
             self.stack.append((tag, segment, item))
             self.counts.append(Counter())
+            if is_container:
+                self.containers.append(cur_path)
 
     def handle_endtag(self, tag):
         if self.stack and self.stack[-1][0] == tag:
-            _, _, item = self.stack.pop()
+            _, segment, item = self.stack.pop()
             self.counts.pop()
+            ended_path = " > ".join([s for _, s, _ in self.stack] + [segment])
+            if self.containers and self.containers[-1] == ended_path:
+                self.containers.pop()
             if (item is not None and "insert" not in item
                     and tag in ("div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "footer")):
                 row, col = self.getpos()
@@ -201,8 +212,20 @@ def targets(files, name):
         if title:
             result.append(dict(kind=kind, selector=selector, label=title[:80], **opts))
 
+    container_headings = {}
     for item in parser.items:
-        add(item["kind"], item["selector"], item["text"], content=item.get("content"), canInsert="insert" in item)
+        cpath = item.get("container") or ""
+        if cpath and cpath not in container_headings and item.get("tag") in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            heading_text = " ".join(item["text"].split())
+            if heading_text:
+                container_headings[cpath] = heading_text[:60]
+
+    for item in parser.items:
+        opts = dict(content=item.get("content"), canInsert="insert" in item)
+        ctx = container_headings.get(item.get("container") or "")
+        if ctx and ctx != " ".join(item["text"].split()):
+            opts["context"] = ctx
+        add(item["kind"], item["selector"], item["text"], **opts)
     if name == "index.html" and 'catalog.js' in files and 'container.appendChild(card)' in source:
         catalog_rows = _parse_catalog_lessons(files["catalog.js"])
         button_plain = re.search(r"""lesson\.id \+ "'>([^<]+)</a>""", source)
@@ -230,15 +253,15 @@ def targets(files, name):
                 path = f'#catalog > .card:has(> a[href="lesson.html?id={number}"]) > {child}'
                 if child == "a.button" and default_btn:
                     cur_btn = per_lesson_btn.get(str(number), default_btn)
-                    add(kind, path, cur_btn + " · " + lesson, group=group, content=cur_btn, lesson_id=number)
+                    add(kind, path, cur_btn + " · " + lesson, group=group, content=cur_btn, lesson_id=number, context=lesson)
                 elif child == "h2":
-                    add(kind, path, title + " · " + lesson, group=group, content=row["title"], lesson_id=number, catalog_field="title")
+                    add(kind, path, title + " · " + lesson, group=group, content=row["title"], lesson_id=number, catalog_field="title", context=lesson)
                 elif child == ".meta":
-                    add(kind, path, title + " · " + lesson, group=group, content=row["meta"], lesson_id=number, catalog_field="meta")
+                    add(kind, path, title + " · " + lesson, group=group, content=row["meta"], lesson_id=number, catalog_field="meta", context=lesson)
                 elif child == ".price":
-                    add(kind, path, title + " · " + lesson, group=group, content=row["price_text"], lesson_id=number, catalog_field="price")
+                    add(kind, path, title + " · " + lesson, group=group, content=row["price_text"], lesson_id=number, catalog_field="price", context=lesson)
                 else:
-                    add(kind, path, title + " · " + lesson, group=group)
+                    add(kind, path, title + " · " + lesson, group=group, context=lesson)
     if name == "lesson.html" and 'box.innerHTML' in source:
         for path, kind, text in [
             ("h1", "Заголовок", "Название занятия"), ("p:first-of-type", "Текст", "Описание"),

@@ -28,7 +28,7 @@ from app.routers import projects as project_api
 from app.routers import tasks
 from app.schemas import AttemptRejectRequest, RollbackConfirmRequest, TaskCreate, TaskDeclineRequest
 from app.seed import seed_initial_data, load_case_messages
-from app.services.chat_plan import plan as plan_visual, plan_photo
+from app.services.chat_plan import plan as plan_visual, plan_photo, normalize_acceptance_checks
 from app.services.review import automatic_checks, examine
 from app.services.checked import check_card, checked_generator, live
 from app.services.fsm import log_audit
@@ -59,6 +59,7 @@ class Input(BaseModel):
     project_id: int | None = Field(default=None, gt=0)
     request_mode: Literal["free", "strict"] = "strict"
     photo: str | None = Field(default=None, max_length=180)
+    acceptance_checks: list[str] = Field(default_factory=list, max_length=20)
 
 
 class ArchiveInput(BaseModel):
@@ -520,7 +521,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             db.commit()
         return {"archived": body.archived}
 
-    def _create_draft(db, text: str, project_id: int | None, request_mode: str, photo: str | None = None) -> Task:
+    def _create_draft(db, text: str, project_id: int | None, request_mode: str, photo: str | None = None,
+                      acceptance_checks: list[str] | None = None) -> Task:
         mid = next((
             m["id"] for m in load_case_messages()
             if m["message"].strip().casefold() == text.strip().casefold()
@@ -553,6 +555,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                 c["unresolved_critical_questions"] = c["questions"]
             c["title"] = result.card.get("title", "")
             reply = "Ответьте на вопросы или выберите элемент на сайте, чтобы уточнить задачу."
+        if acceptance_checks:
+            c["acceptance_checks"] = list(acceptance_checks)
 
         out = tasks.create_task(
             TaskCreate(**c, project_id=project_id),
@@ -569,9 +573,13 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
     @app.post("/api/tasks")
     def create(body: Input):
         require(body.text.strip() or body.photo, "Напишите пожелание или прикрепите фото.")
+        effective_mode = "free" if body.photo else body.request_mode
+        clean_checks = normalize_acceptance_checks(body.acceptance_checks)
+        if effective_mode == "strict" and "acceptance_checks" in body.model_fields_set and not clean_checks:
+            raise Blocked("В строгом режиме укажите хотя бы один критерий проверки.")
         with write, SessionLocal() as db:
             task = _create_draft(db, body.text if body.text.strip() else "Прикреплено фото.", body.project_id,
-                                 "free" if body.photo else body.request_mode, body.photo)
+                                 effective_mode, body.photo, acceptance_checks=clean_checks)
             db.commit()
             return status(task)
 
@@ -580,15 +588,17 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         with SessionLocal() as db:
             task=tasks._get_task_or_404(db,tid)
             state=status(task)
-            require(not state["visual_edits"], "Добавьте или измените правки в редакторе сайта.")
             photo = body.photo or state["photo"]
+            reply=body.message.strip()
+            preserve_selection = bool(
+                state["visual_edits"]
+                or state["anchor"]
+                or (state["visual"] and not state["auto_planned"] and not body.photo)
+            )
             require(state["request_mode"]=="free" and task.status=="draft" and not state["forbidden"]
-                    and (body.photo or ((not state["visual"] or state["auto_planned"]) and not state["anchor"]))
-                    and (photo or task.questions or
-                    (body.message.strip() and state["training"] and state["operation"] in ("label","color"))))
+                    and (preserve_selection or photo or task.questions or bool(reply)))
             version=state["journal"][-1]["id"]
             history=state["dialogue"]
-            reply=body.message.strip()
             require(not forbidden(reply), "Удаление, команды и публикация недоступны.")
             require(reply or body.photo or not history)
             if reply and not re.search(r"[a-zA-Zа-яА-ЯёЁ0-9#]", reply):
@@ -598,6 +608,10 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             turns=[task.source_message]+[e["message"] for e in history if e["message"]]
             if reply:
                 turns.append(reply)
+            last_rejection = next(
+                (a["comment"] for a in reversed(state["attempts"]) if a.get("decision") == "rejected" and a.get("comment")),
+                "",
+            )
             previous=history[-1]["key"] if history else ""
             custom=any(e.event_type=="questions_edited" for e in task.audit_logs)
             prior = {}
@@ -608,6 +622,50 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             generic = (not custom and not state["structured"] and
                        all(topic(q) in ("goal","element","page","place") for q in task.questions)
                        and not any("заметность" in q for q in task.questions))
+        if preserve_selection:
+            require(reply, "Напишите комментарий или откройте редактор сайта для изменения правок.")
+            tool = chat_tool(turns)
+            mode = "rules"
+            count = len(state["visual_edits"])
+            if count:
+                response = (
+                    f"Учёл замечание в чате. Текущий список правок ({count} шт.) сохранён — "
+                    "нажмите «Изменить выбор», чтобы скорректировать элементы, или подтвердите карточку."
+                )
+            else:
+                response = (
+                    "Учёл замечание в чате. Текущая выбранная правка сохранена — "
+                    "нажмите «Изменить выбор», чтобы скорректировать элемент, или подтвердите карточку."
+                )
+            if editor.mode != "test":
+                try:
+                    chat_sys = (
+                        "Ты ассистент кабинета правок сайта. Пользователь продолжает диалог по уже выбранной правке "
+                        "(возможно, после отклонения черновика). Кратко ответь по-русски (1–3 предложения) на его реплику, "
+                        "подтверди, что текущие выбранные правки сохранены, и подскажи, что их можно скорректировать через «Изменить выбор» "
+                        "или подтвердить заново. Не подтверждай правки сам. Верни ТОЛЬКО JSON: {\"reply\": \"твой ответ\"}."
+                    )
+                    chat_out = editor.generate(
+                        chat_sys,
+                        {
+                            "dialogue": turns[-6:],
+                            "current_change": state["change"],
+                            "visual_edits_count": count,
+                            "last_rejection_comment": last_rejection,
+                        },
+                        ["reply"],
+                    )
+                    if isinstance(chat_out, dict) and isinstance(chat_out.get("reply"), str) and chat_out["reply"].strip():
+                        response = chat_out["reply"].strip()[:500]
+                        mode = editor.mode
+                except Exception:
+                    mode = "fallback"
+            with write, SessionLocal() as db:
+                t = tasks._get_task_or_404(db, tid)
+                require(t.status == "draft" and status(t)["journal"][-1]["id"] == version)
+                event(db, t, "dialogue", "Уточнение в свободном режиме.", message=reply, key="", response=response, mode=mode, tool=tool)
+                db.commit()
+                return status(t)
         facts, suggestion, mode={}, "", "rules"
         tool = chat_tool(turns)
         if not photo and editor.mode!="test":
@@ -624,7 +682,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             files = live(slug)
             require(photo in images(files), "Фото не найдено в библиотеке этого сайта.")
             location = " ".join(filter(None, (prior.get("photo_location") or prior.get("location") or turns[0], reply)))
-            planned = plan_photo(files, photo, location)
+            planned = plan_photo(files, photo, location, existing_checks=state["acceptance_checks"])
             tool = "image"
         elif generic and tool!="ask" and not (state["training"] and tool in ("style","content")
                 and any("кноп" in m.casefold() or "далее" in m.casefold() for m in turns)
@@ -635,7 +693,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                         "Сайт изменился. Повторно выберите элемент в редакторе.")
             try:
                 planned = plan_visual(files,tool,turns[0],reply,prior,facts,
-                                      editor.generate if mode=="local-qwen3:8b" else None)
+                                      editor.generate if mode=="local-qwen3:8b" else None,
+                                      existing_checks=state["acceptance_checks"])
             except Blocked:
                 planned = None
         with write, SessionLocal() as db:

@@ -8,6 +8,8 @@
     [data-scope] { outline:2px dashed #df7917; }
     [data-pick]:not([data-page-frame]):is(:hover, :focus-visible) { outline:2px dashed #e37009 !important; }
     [data-chosen]:not([data-page-frame]) { outline:2px solid #f58210 !important; }
+    [data-copy-chosen]:not([data-page-frame]) { outline:2px solid #f58210 !important; box-shadow:0 0 0 4px rgba(245,130,16,.24) !important; }
+    [data-copy-hover]:not([data-page-frame]) { outline:3px solid #0ea5e9 !important; outline-offset:4px !important; box-shadow:0 0 0 6px rgba(14,165,233,.28) !important; }
     [data-move] [data-pick] { cursor:grab !important; touch-action:none; user-select:none; outline:1px dashed #d88a4088; }
     [data-move] [data-chosen] { outline:2px solid #f58210; }
     [data-move] [data-dragging] { outline:3px solid #f58210 !important; outline-offset:3px; box-shadow:0 4px 12px #ae530933; }
@@ -455,6 +457,13 @@
     preview.textContent = ''
     document.body.removeAttribute('data-page-frame')
     document.querySelectorAll('[data-chosen]').forEach(n=>n.removeAttribute('data-chosen'))
+    document.querySelectorAll('[data-copy-chosen]').forEach(n=>n.removeAttribute('data-copy-chosen'))
+    document.querySelectorAll('[data-copy-hover]').forEach(n=>n.removeAttribute('data-copy-hover'))
+    if (selection.hoverCopy && nodes.has(selection.hoverCopy)) {
+      const hovered = nodes.get(selection.hoverCopy).matches
+      hovered.forEach(n=>n.dataset.copyHover='')
+      if (hovered[0]) hovered[0].scrollIntoView({block:'nearest',inline:'nearest'})
+    }
     const entry = nodes.get(id)
     if (!entry) return
     entry.matches.forEach(n=>n.dataset.chosen='')
@@ -476,7 +485,7 @@
       }
       const extra=selection.preview.operation==='content' && Array.isArray(selection.copies)
         ? selection.copies.flatMap(key=>nodes.get(key)?.matches || []) : []
-      extra.forEach(n=>n.dataset.chosen='')
+      extra.forEach(n=>{n.dataset.chosen='';n.dataset.copyChosen=''})
       if (selection.preview.operation==='content' && !original && entry.matches[0]) {
         syncInline(entry.matches[0], extra, id, selection.preview.after)
         return
