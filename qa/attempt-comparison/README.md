@@ -2,7 +2,7 @@
 
 База `560871397526f23fb7254fa666ed5e2018bc9c2b` из `codex/unified-editor`.
 
-Из корня проекта соберите кабинет и подготовьте Python по [TEAM_START.md](../../TEAM_START.md). Модульные тесты используют Node.js 24.
+Из корня проекта соберите кабинет и подготовьте Python по [docs/TEAM_START.md](../../docs/TEAM_START.md). Модульные тесты используют Node.js 24.
 
 ```sh
 npm run build

@@ -1091,17 +1091,17 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             with SessionLocal() as db:
                 response = serve_live_project_preview(owner, name, db)
                 if pick and name.lower().endswith((".html", ".htm")):
-                    bridge = (BACKEND_DIR / "app" / "picker.js").read_bytes()
+                    bridge = (BACKEND_DIR / "app" / "preview_scripts" / "picker.js").read_bytes()
                     html = response.body + b"<script>" + bridge + b"</script>"
                     return Response(html, media_type="text/html", headers=PREVIEW_HEADERS)
         else:
             response = serve_staging_preview(owner, name)
         if compare and name.lower().endswith((".html", ".htm")):
-            bridge = (BACKEND_DIR / "app" / "compare.js").read_bytes()
+            bridge = (BACKEND_DIR / "app" / "preview_scripts" / "compare.js").read_bytes()
             return Response(response.body + b"<script>" + bridge + b"</script>",
                             media_type="text/html", headers=PREVIEW_HEADERS)
         if measure and name.lower().endswith((".html", ".htm")):
-            bridge = (BACKEND_DIR / "app" / "measure.js").read_bytes()
+            bridge = (BACKEND_DIR / "app" / "preview_scripts" / "measure.js").read_bytes()
             return Response(response.body + b"<script>" + bridge + b"</script>",
                             media_type="text/html", headers=PREVIEW_HEADERS)
         return response

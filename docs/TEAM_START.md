@@ -39,7 +39,7 @@ cd Hihishniki-main
 
 ## Промпт для ИИ-агента при первом развёртывании
 
-> Открой https://github.com/Kitycat65/Hihishniki, ветку `main`. Прочитай `AGENTS.md` и `TEAM_START.md`. Склонируй `main` в отдельную папку, если копии ещё нет. Проверь Git, Node.js, Python и наличие локальной Ollama с `qwen3:8b`. Запусти `python run.py local` (или `python run.py test`, если Ollama недоступна) и проверь, что кабинет открылся.
+> Открой https://github.com/Kitycat65/Hihishniki, ветку `main`. Прочитай `AGENTS.md` и `docs/TEAM_START.md`. Склонируй `main` в отдельную папку, если копии ещё нет. Проверь Git, Node.js, Python и наличие локальной Ollama с `qwen3:8b`. Запусти `python run.py local` (или `python run.py test`, если Ollama недоступна) и проверь, что кабинет открылся.
 
 ## Как вносить изменения в команде
 
