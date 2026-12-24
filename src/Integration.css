@@ -1132,3 +1132,22 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
   .drawer-overview svg { color: var(--theme-accent, #ffad42) }
   .drawer-overview:active { background: var(--theme-accent-soft, #392811) }
 }
+
+@media (min-width: 481px) {
+  .welcome .chat-toolbar {
+    flex-wrap: nowrap;
+    column-gap: 6px;
+  }
+
+  .welcome .chat-toolbar > .tool-button {
+    margin-left: auto;
+    flex: 0 0 34px;
+    height: 36px;
+    padding: 0;
+  }
+
+  .welcome .chat-toolbar > .send-button {
+    margin-left: 0;
+    flex-shrink: 0;
+  }
+}
