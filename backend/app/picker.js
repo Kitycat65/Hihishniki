@@ -12,6 +12,8 @@
     [data-move] [data-chosen] { outline:2px solid #f58210; }
     [data-move] [data-dragging] { outline:3px solid #f58210 !important; outline-offset:3px; box-shadow:0 4px 12px #ae530933; }
     [data-grabbing], [data-grabbing] [data-pick] { cursor:grabbing !important; }
+    [data-insert-mode] [data-pick] { outline:2px dashed #22c55e88; cursor:cell !important; }
+    [data-insert-mode] [data-chosen] { outline:3px solid #22c55e !important; box-shadow:0 0 0 4px rgba(34,197,94,.25) !important; }
     [data-inline-edit] { cursor:text !important; outline:2px solid #ff9d24 !important; outline-offset:4px !important; box-shadow:0 0 0 4px rgba(255,157,36,.28) !important; user-select:text !important; -webkit-user-select:text !important; }
     @media (prefers-reduced-motion:no-preference) {
       [data-pick] { transition:background-color .15s, color .15s, box-shadow .15s, outline-offset .15s }
@@ -349,7 +351,36 @@
     inline = {node: primary, id, extras: extra, onInput, onPaste}
     if (document.activeElement !== primary) primary.focus({preventScroll: true})
   }
+  const allTargets = new Map()
+  window.addEventListener('contextmenu', e => {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    let hit = e.target && e.target.closest ? e.target.closest('[data-pick]') : null
+    let hitId = hit ? hit.dataset.pick : null
+    if (!hitId && e.target && e.target.closest) {
+      for (const [tid, entry] of allTargets.entries()) {
+        if (entry.selector === 'body') continue
+        if (entry.matches.some(m => m === e.target || m.contains(e.target))) {
+          hitId = tid
+          break
+        }
+      }
+      if (!hitId) {
+        for (const [tid, entry] of allTargets.entries()) {
+          if (entry.selector === 'body') { hitId = tid; break }
+        }
+      }
+    }
+    if (hitId) {
+      send({contextMenu: {id: hitId, x: e.clientX, y: e.clientY, vw: innerWidth, vh: innerHeight}})
+    }
+  }, true)
   function pick(e) {
+    if (e.button === 2) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
     if (inline && e.target && inline.node.contains(e.target)) {
       if (e.target.closest && e.target.closest('a, button, form')) e.preventDefault()
       return
@@ -393,12 +424,21 @@
     restore = () => {}
     if (targets) {
       moving = !!selection.moving
+      const insertOnly = !!selection.insertOnly
       document.body.toggleAttribute('data-move',moving)
+      document.body.toggleAttribute('data-insert-mode',insertOnly)
       nodes.clear()
+      allTargets.clear()
+      document.querySelectorAll('[data-pick]').forEach(n=>{
+        n.removeAttribute('data-pick')
+        n.removeAttribute('data-scope')
+      })
       for (const t of targets) {
-        if (moving && !t.move) continue
         const matches = [...document.querySelectorAll(t.selector)]
         if (matches.length !== (t.count || 1)) continue
+        if (!t.count) allTargets.set(t.id, {matches, selector:t.selector, move:t.move})
+        if (moving && !t.move) continue
+        if (insertOnly && !t.canInsert) continue
         nodes.set(t.id,{matches, selector:t.selector, move:t.move})
         if (focus || !t.count) for (const match of matches) {
           match.dataset.pick = t.id

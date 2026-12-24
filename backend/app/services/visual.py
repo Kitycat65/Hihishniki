@@ -44,14 +44,26 @@ class Elements(HTMLParser):
             if caption:
                 path = " > ".join([s for _, s, _ in self.stack] + [segment])
                 self.items.append(dict(kind="Поле формы", selector=path, text=caption))
-        if tag in KINDS or (tag == "div" and attrs.get("class") == "notice"):
-            kind = KINDS.get(tag, "Объявление")
+        is_named_block = tag == "div" and (attrs.get("class") == "notice" or attrs.get("id") in ("catalog", "lesson"))
+        if tag in KINDS or is_named_block:
+            if tag == "div" and attrs.get("id") == "catalog":
+                kind = "Список"
+            elif tag == "div" and attrs.get("id") == "lesson":
+                kind = "Блок"
+            else:
+                kind = KINDS.get(tag, "Объявление")
             if tag == "a" and "button" in (attrs.get("class") or "").split():
                 kind = "Кнопка"
             path = " > ".join([s for _, s, _ in self.stack] + [segment])
             # Browsers insert tbody around bare rows.
             path = re.sub(r"(table:nth-of-type\(\d+\)) > tr:", r"\1 tr:", path)
-            item = dict(kind=kind, selector=path, text=(attrs.get("alt") or "Фото") if tag == "img" else "")
+            default_text = (
+                (attrs.get("alt") or "Фото") if tag == "img"
+                else "Список занятий в каталоге" if tag == "div" and attrs.get("id") == "catalog"
+                else "Карточка занятия" if tag == "div" and attrs.get("id") == "lesson"
+                else ""
+            )
+            item = dict(kind=kind, selector=path, text=default_text)
             if tag == "label":
                 item["field_id"] = attrs.get("for")
             row, col = self.getpos()
@@ -70,8 +82,15 @@ class Elements(HTMLParser):
 
     def handle_endtag(self, tag):
         if self.stack and self.stack[-1][0] == tag:
-            self.stack.pop()
+            _, _, item = self.stack.pop()
             self.counts.pop()
+            if (item is not None and "insert" not in item
+                    and tag in ("div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "footer")):
+                row, col = self.getpos()
+                pos = self.lines[row - 1] + col
+                end_pos = pos + len(f"</{tag}>")
+                if self.source[pos:end_pos].lower() == f"</{tag}>":
+                    item["insert"] = end_pos
 
     def handle_data(self, data):
         if self.stack:

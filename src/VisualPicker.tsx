@@ -110,17 +110,26 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
           setSelection(n=>n+1)
         }}/>}
     <div ref={toolbar} className="editor-tools" role="group" aria-label="Инструменты редактора">
-      {modes.filter(([key])=>props.task.training || ['style','move','content','image','block'].includes(key)).map(([key,title,Icon])=><button key={key} disabled={props.uploading} aria-pressed={mode===key}
+      {modes.filter(([key])=>{
+        if(['style','move','content','image','block'].includes(key)) return true
+        if(!props.task.training) return false
+        if(key==='filter') return true
+        return key===data.suggestion || key===mode
+      }).map(([key,title,Icon])=><button key={key} disabled={props.uploading} aria-pressed={mode===key}
         onClick={()=>setMode(key)}><Icon size={16}/>{title}</button>)}
     </div>
     {mode==='move' && data.movement!=='free' ? <p className="pick-wait">Для перемещения нужен новый запуск сервера. Сохраните черновик, нажмите Control + C в Терминале и запустите кабинет заново.</p> : tool?.error ? <p className="pick-wait">{tool.error} Выберите другой инструмент.</p> :
-      <Picker key={mode+data.revision+selection} selectLayout={setLayout} {...props} mode={mode} options={options} carry={carry} remember={setCarry}/>}
+      <Picker key={mode+data.revision+selection} selectLayout={setLayout} switchMode={(next,location)=>{
+        setMode(next)
+        if(location) setCarry(location)
+        setSelection(n=>n+1)
+      }} {...props} mode={mode} options={options} carry={carry} remember={setCarry}/>}
   </>
 }
 
 type Carry = {page:string;selector:string}
-function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,remember,addPicture,uploading}:Props & Library & {
-  selectLayout:(layout:Layout)=>void;options:Options;mode:Mode;carry?:Carry;remember:(item:Carry)=>void
+function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mode,carry,remember,addPicture,uploading}:Props & Library & {
+  selectLayout:(layout:Layout)=>void;switchMode:(next:Mode,location?:Carry)=>void;options:Options;mode:Mode;carry?:Carry;remember:(item:Carry)=>void
 }) {
   const {layout,revision,pages,focus,values,suggestion} = options
   const block=mode==='block'
@@ -133,7 +142,10 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
     pages.find(p=>p.targets.some(t=>t.id===selected?.target)) || pages[0])
   const carried = page.targets.find(t=>t.selector===carry?.selector || (focus==='label' && carry?.selector.endsWith(' > a.button')))
   const candidate = carried || page.targets.find(t=>t.id===selected?.target)
-  const initialTarget = moving && !candidate?.move ? undefined : candidate
+  const insertMode = block || picture
+  const firstInsert = insertMode ? page.targets.find(t=>t.canInsert) : undefined
+  const initialTarget = moving && !candidate?.move ? undefined : insertMode && !candidate?.canInsert ? firstInsert : candidate
+  const [ctxMenu,setCtxMenu] = useState<{target:Target; left:number; top:number} | null>(null)
   const [copies,setCopies]=useState<string[]>(saved?.effect==='content'?saved.copies || []:[])
   const [id,setId] = useState(initialTarget?.id)
   const [caption,setCaption] = useState(block ? (saved?.effect==='block'?form.after:'') : picture ? (saved?.effect==='image'?form.after:'') : content ?
@@ -194,15 +206,33 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
         setBounds(e.data.bounds)
         if(!e.data.id) return
       }
+      if(e.data.contextMenu && typeof e.data.contextMenu.id==='string'){
+        const ctxTarget = page.targets.find(t=>t.id===e.data.contextMenu.id)
+        const fRect = frame.current?.getBoundingClientRect()
+        if(ctxTarget && fRect){
+          const rx = e.data.contextMenu.vw ? e.data.contextMenu.x / e.data.contextMenu.vw : 0
+          const ry = e.data.contextMenu.vh ? e.data.contextMenu.y / e.data.contextMenu.vh : 0
+          const menuW = 240, menuH = 260
+          const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, Math.round(fRect.left + rx * fRect.width)))
+          const top = Math.max(8, Math.min(window.innerHeight - menuH - 8, Math.round(fRect.top + ry * fRect.height)))
+          setCtxMenu({target:ctxTarget, left, top})
+        }
+        return
+      }
       if(typeof e.data.caption==='string'){
         setCaption(e.data.caption)
         setOriginal(false)
         return
       }
       if(Array.isArray(e.data.ready)){
-        setReady(page.targets.filter(t=>e.data.ready.includes(t.id)).map(t=>t.id))
+        const readyIds = page.targets.filter(t=>e.data.ready.includes(t.id)).map(t=>t.id)
+        setReady(readyIds)
+        if(insertMode && (!id || !readyIds.includes(id)) && readyIds.length){
+          setId(readyIds[0])
+        }
         return
       }
+      setCtxMenu(null)
       const item=page.targets.find(t=>t.id===e.data.id && (focus || !t.count))
       if(!item || (moving && !item.move))return
       if(moving){
@@ -221,6 +251,18 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
     window.addEventListener('message',receive)
     return ()=>window.removeEventListener('message',receive)
   },[page,close,id,focus,content,moving,free,remember])
+
+  useEffect(()=>{
+    if(!ctxMenu) return
+    const hide = () => setCtxMenu(null)
+    const onKey = (e:KeyboardEvent) => { if(e.key==='Escape') setCtxMenu(null) }
+    window.addEventListener('pointerdown', hide)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', hide)
+      window.removeEventListener('keydown', onKey)
+    }
+  },[ctxMenu])
 
   useEffect(()=>{
     if(!ready)return
@@ -351,9 +393,40 @@ function Picker({selectLayout,options,task,prefix,form,apply,close,mode,carry,re
         <iframe style={{visibility:ready?'visible':'hidden'}} ref={frame} key={page.name} title="Выбор элемента" sandbox="allow-scripts" src={src}
           onLoad={()=>{
             if(viewport.current) scaleFrame(viewport.current, viewSize)
-            frame.current?.contentWindow?.postMessage({channel:'visual',targets:page.targets,focus,moving},'*')
+            frame.current?.contentWindow?.postMessage({channel:'visual',targets:page.targets,focus,moving,insertOnly:insertMode},'*')
           }}/>
       </div>
+      {ctxMenu && <div className="pick-context-menu" role="menu" style={{left:ctxMenu.left, top:ctxMenu.top}}
+        onPointerDown={e=>e.stopPropagation()}>
+        <div className="pick-context-head">
+          <small>{ctxMenu.target.kind}</small>
+          <strong>{ctxMenu.target.label}</strong>
+        </div>
+        {([
+          ['style', 'Изменить цвет / рамку', Palette, true],
+          ['content', 'Редактировать текст', Type, Boolean(ctxMenu.target.content)],
+          ['move', 'Переместить элемент', Move, Boolean(ctxMenu.target.move)],
+          ['block', 'Вставить блок ниже', SquarePlus, Boolean(ctxMenu.target.canInsert)],
+          ['image', 'Вставить картинку ниже', FileImage, Boolean(ctxMenu.target.canInsert)],
+        ] as const).map(([actionMode, actionLabel, Icon, allowed])=>(
+          <button key={actionMode} type="button" role="menuitem" disabled={!allowed}
+            onClick={()=>{
+              const chosen = ctxMenu.target
+              setCtxMenu(null)
+              const loc = {page:page.name, selector:chosen.selector}
+              remember(loc)
+              if(actionMode===mode){
+                setId(chosen.id)
+                if(actionMode==='content') setCaption(chosen.content || '')
+                setOriginal(false)
+              }else{
+                switchMode(actionMode, loc)
+              }
+            }}>
+            <Icon size={15}/><span>{actionLabel}</span>
+          </button>
+        ))}
+      </div>}
     </div>
     <aside className="pick-panel">
       <div className="pick-options">
