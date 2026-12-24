@@ -4,7 +4,7 @@ import { motion } from 'framer-motion'
 import ProjectPanel from './ProjectPanel'
 import { ChartColumn } from 'lucide-react'
 import SiteFolders from './SiteFolders'
-import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink } from 'lucide-react'
+import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch } from 'lucide-react'
 import { useDictation } from './useDictation'
 import logo from './assets/logo_01.png'
 import { api, names, previewUrl, type Home, type Task, type Review, type Undo } from './api'
@@ -125,17 +125,19 @@ export default function App() {
   const [busy,setBusy]=useState('')
   const [error,setError]=useState('')
   const [overview,setOverview]=useState(false)
-  const [modal,setModal]=useState<Comparison|'journal'>()
+  const [journalTab,setJournalTab]=useState<'tree'|'task'|null>(null)
+  const [modal,setModal]=useState<Comparison>()
   const [expanded,setExpanded]=useState<number>()
   const [reset,setReset]=useState(0)
   const [note,setNote]=useState('')
   const locked=!!busy
   const path='tasks/'+task?.id
   const last=task?.attempts.at(-1)
-  const journal=()=>{setError('');setModal('journal')}
+  const journal=(tab:'tree'|'task'='tree')=>{setError('');setModal(undefined);setOverview(false);setJournalTab(tab)}
   const close=()=>{setOverview(false);setError('');setModal(undefined)}
   const show=(next?:Task)=>{
     setTask(next)
+    setJournalTab(null)
     if(next)sessionStorage.setItem('task:'+home?.mode,String(next.id))
     else sessionStorage.removeItem('task:'+home?.mode)
     setNote('')
@@ -290,8 +292,7 @@ export default function App() {
       if(action==='run' && next.status==='review')await openReview(next)
     },action==='dialogue'?'Разбираем ответ…':action==='questions' || action==='continue'?'Qwen уточняет пожелание…':action==='run'?(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…'):'Сохраняем…')
   }
-  const title=modal==='journal'?'Журнал задачи №'+task?.id:
-    modal?.kind==='rollback'?(restoring?'Отмена отката':'Откат правки')+' · Задача №'+task?.id:
+  const title=modal?.kind==='rollback'?(restoring?'Отмена отката':'Откат правки')+' · Задача №'+task?.id:
     (modal?.kind==='archive'?'История правок':home?.mode==='test'?'Результат теста без ИИ':'Результат работы агента')+' · Задача №'+task?.id+' · Попытка №'+modal?.attempt.number
   return <div className="app-shell">
     <aside className="sidebar">
@@ -327,7 +328,7 @@ export default function App() {
 
         {task && <div className="header-right">
           <button className="header-button" disabled={locked || !last} onClick={review}><Eye/><span className="wide-action">Открыть последнюю правку</span><span className="compact-action">Правка</span></button>
-          <button className="header-button" disabled={locked} onClick={journal}><Clock/>Журнал</button>
+          <button className={'header-button '+(journalTab==='task'?'selected':'')} disabled={locked} onClick={()=>journalTab==='task'?setJournalTab(null):journal('task')}><Clock/>Журнал задачи</button>
           <button className="header-button" disabled={locked || (!restoring && task?.status!=='accepted')} onClick={undo}><Undo2/>{restoring?'Отменить откат':'Откатить'}</button>
         </div>}
       </header>
@@ -377,6 +378,17 @@ export default function App() {
           </a>
         )}
 
+        {home && activeSite && (
+          <button
+            className={'header-button '+(journalTab==='tree'?'selected':'')}
+            disabled={locked}
+            onClick={()=>journalTab==='tree'?setJournalTab(null):journal('tree')}
+            title="Открыть древо версий и историю изменений сайта"
+          >
+            <GitBranch size={15}/>Древо изменений
+          </button>
+        )}
+
         <button className="header-button" disabled={locked || !activeSite || task?.status==='in_progress'}
           onClick={()=>{setError('');setOverview(true)}}><ChartColumn/>Обзор сайта</button>
       </nav>
@@ -395,6 +407,17 @@ export default function App() {
               чтобы начать работу с задачами
             </p>
           </div>
+        ) : journalTab ? (
+          <Journal
+            key={activeSite.slug + '-' + journalTab + '-' + (task?.id || 0)}
+            site={activeSite}
+            prefix={home.preview}
+            task={task}
+            initialTab={journalTab}
+            close={()=>setJournalTab(null)}
+            compare={attempt=>setModal({kind:'archive',attempt})}
+            openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}
+          />
         ) : task ? (
           <TaskBoard
             key={task.id + '-' + task.journal.at(-1)?.id}
@@ -406,7 +429,7 @@ export default function App() {
             submit={submit}
             review={review}
             undo={undo}
-            journal={journal}
+            journal={()=>journal('task')}
             openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}
           />
         ) : (
@@ -449,9 +472,7 @@ export default function App() {
     {home && activeSite && overview && <ProjectPanel site={activeSite} prefix={home.preview} close={close} error={error}
       busy={locked} openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}/>}
     {home && task && modal && <Window key={title} title={title} error={error} close={close} busy={locked}>
-      {modal==='journal'?<Journal task={task} compare={attempt=>setModal({kind:'archive',attempt})}
-        openTask={id=>act(async()=>show(await api<Task>('tasks/'+id)),'Загружаем…')}/>:
-        <Result comparison={modal} task={task} prefix={home.preview} decide={submit} busy={locked} journal={journal}/>}
+      <Result comparison={modal} task={task} prefix={home.preview} decide={submit} busy={locked} journal={()=>{close();journal('task')}}/>
     </Window>}
   </div>
 }
