@@ -157,6 +157,19 @@ def resolve(card, files):
     return name, target
 
 
+def review_locations(card, files):
+    """Persist only server-built selectors, tied to the confirmed site revision."""
+    choice = card.get("visual")
+    if choice:
+        ids = {choice["target"], *(choice.get("copies") or [])}
+        return {name: [t["selector"] for t in targets(files, name) if t["id"] in ids]
+                for name in card["files"]}
+    selector = {"label": "#catalog > .card > a.button", "color": "#catalog > .card > a.button",
+                "filter": "#catalog", "typo": "#lesson > p:first-of-type",
+                "year": "footer"}.get(card.get("operation", "label"))
+    return {name: [selector] for name in card["files"]} if selector else {}
+
+
 def replace_literals(card, files, primary):
     """Only explicit literal spans, computed from the pinned snapshot."""
     choice = card["visual"]

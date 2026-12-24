@@ -17,7 +17,7 @@ from agent.blocks import suggest_block
 from agent.questions import known_details, suggest_questions
 from agent.cards import Blocked, draft, forbidden, normalize_page
 from app.config import REPO_DIR, BACKEND_DIR
-from app.services.visual import task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
+from app.services.visual import review_locations, task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
 from app.database import Base, SessionLocal, engine
 from app.main import PREVIEW_HEADERS, serve_live_project_preview, serve_staging_preview
 from app.models import Task, Attempt, Project, utc_now
@@ -128,6 +128,7 @@ def status(task):
     out.update(scope_change=card.get("scope_change", False), anchor=card.get("anchor"), visual=card.get("visual"), before=card["before"], after=card["after"], operation=card.get("operation", "label"),
                answers=card["answers"], lesson_id=card.get("lesson_id"), forbidden=forbidden(task.source_message),
                created_at=utc(task.created_at), updated_at=utc(task.updated_at))
+    out["locations"] = (info or {}).get("locations", {})
     out.update(history(task, out["attempts"]))
     return out
 
@@ -559,7 +560,7 @@ def create_app(editor, access, port=8765, *, defense=False):
             check_card(card, site)
             card.update(human_confirmed=True, status="confirmed")
             event(db, t, "scope", "Зафиксированы ответы, объём правки и версия сайта.",
-                  card=card, base=snapshot_hash(site), mode=editor.mode)
+                  card=card, base=snapshot_hash(site), mode=editor.mode, locations=review_locations(card, site))
             tasks.confirm_task_card(tid, "operator", db)
             return status(t)
 
@@ -580,7 +581,8 @@ def create_app(editor, access, port=8765, *, defense=False):
                     "Сначала подтвердите заполненную карточку.")
             require(info["mode"] == editor.mode, "Модель изменилась. Создайте новую карточку.")
             try:
-                tasks.execute_attempt(tid, None, "operator", db, checked_generator(editor, full_files=defense, **info))
+                tasks.execute_attempt(tid, None, "operator", db, checked_generator(
+                    editor, info["card"], info["base"], info["mode"], full_files=defense))
             except HTTPException as error:
                 if t.status in ("confirmed", "rejected"):
                     db.add(Attempt(task_id=tid, number=len(t.attempts) + 1, mode=editor.mode,
@@ -699,7 +701,7 @@ def create_app(editor, access, port=8765, *, defense=False):
             return status(tasks._get_task_or_404(db, tid))
 
     @app.get("/view/{key}/preview/{kind}/{owner}/{name:path}")
-    def view(key: str, kind: Literal["live","staging"], owner: str, name: str, pick: bool = False, measure: bool = False):
+    def view(key: str, kind: Literal["live","staging"], owner: str, name: str, pick: bool = False, measure: bool = False, compare: bool = False):
         if key != preview:
             raise HTTPException(404)
         if kind == "live":
@@ -711,6 +713,10 @@ def create_app(editor, access, port=8765, *, defense=False):
                     return Response(html, media_type="text/html", headers=PREVIEW_HEADERS)
         else:
             response = serve_staging_preview(owner, name)
+        if compare and name.lower().endswith((".html", ".htm")):
+            bridge = (BACKEND_DIR / "app" / "compare.js").read_bytes()
+            return Response(response.body + b"<script>" + bridge + b"</script>",
+                            media_type="text/html", headers=PREVIEW_HEADERS)
         if measure and name.lower().endswith((".html", ".htm")):
             bridge = (BACKEND_DIR / "app" / "measure.js").read_bytes()
             return Response(response.body + b"<script>" + bridge + b"</script>",

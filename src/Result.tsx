@@ -1,3 +1,4 @@
+import {PreviewPair} from './PreviewPair'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { CodeXml, Eye, X, Check, History, Undo2 } from 'lucide-react'
 import { api, type Verification, type Opinion, names, previewUrl, type Attempt, type FileDiff, type Task, type Undo } from './api'
@@ -163,16 +164,9 @@ export default function Result({task,comparison:c,prefix,busy,decide,journal}:Pr
             onChange={e=>setMarks(e.target.checked?[...marks,i]:marks.filter(k=>k!==i))}/>{text}</label>)}
         <small>Отметки попадут в журнал при приёмке.</small>
       </section>
-    </div> : tab==='preview' && right ? <div className="result-content" key={files[index]?.path}>
-      <div className="result-column preview-column">
-        <div className="result-column-title">БЫЛО · Рабочая версия</div>
-        <iframe title="Сайт до изменений" sandbox="allow-scripts" src={left}/>
-      </div>
-      <div className="result-column preview-column">
-        <div className="result-column-title">СТАЛО · {c.kind==='rollback'?(returning?'После возврата правки':'После отката'):c.attempt.mode==='test'?'Тест без ИИ':'Предложение агента'}</div>
-        <iframe title="Сайт после изменений" sandbox="allow-scripts" src={right}/>
-      </div>
-    </div> : files[index] ? <Code file={files[index]} key={files[index].path}/> : <div className="empty-code">Нет изменений</div>}
+    </div> : tab==='preview' && right ? <PreviewPair key={path} task={task} path={path}
+      left={left} right={right} reverse={c.kind==='rollback' && !returning}
+      caption={c.kind==='rollback'?(returning?'После возврата правки':'После отката'):c.attempt.mode==='test'?'Тест без ИИ':'Предложение агента'}/> : files[index] ? <Code file={files[index]} key={files[index].path}/> : <div className="empty-code">Нет изменений</div>}
     <div className="result-footer">
       {c.kind==='review' && <>
         <input aria-label="Комментарий" placeholder="Что исправить при доработке?" maxLength={1500}

@@ -46,7 +46,8 @@ with zipfile.ZipFile(sys.argv[1],"w") as z:
     await click('Подтвердить карточку')
     await click(local?'Передать агенту':'Выполнить тест')
     await after.locator(rows).nth(1).waitFor({timeout:180000})
-    await before.locator('h1').waitFor()
+    await before.locator('h1[data-review-current]').waitFor()
+    await after.locator('section[data-review-current]').waitFor()
     assert.equal(await before.locator('section').count(),0)
     if(layout==='faq'){
       await after.locator('summary').first().click()
