@@ -1,0 +1,49 @@
+# backend/AGENTS.md — Правила и архитектура бэкенда
+
+Стек: **FastAPI**, **SQLAlchemy + SQLite**, **GitSandbox** (изолированные Git-репозитории и staging-клоны). Подробные контракты эндпоинтов — в [`../docs/agents/api-contracts.md`](../docs/agents/api-contracts.md).
+
+## 1. Структура `backend/`
+
+- `start_mvp.py`, `start_gemini.py` — точки входа кабинета (`test`, `local`, `tusur`, `gemini`, `--defense`, `--bind`, `--port`, `--public-host`, `OPEN_CITY_ACCESS_TOKEN`). Не переносите их: на них завязаны `run.py`, `qa/` и `systemd` на Orange Pi.
+- `app/moderator.py` — главный роутер кабинета, middleware `guard` (проверка `Host`, `Origin`, `x-mvp`, CSP), жизненный цикл задачи и маршруты `/view/{key}/preview/*`.
+- `app/models.py` — SQLite-схема: `Project`, `Task`, `Attempt`, `AuditLog`, `ArchivedChat`.
+- `app/routers/projects.py` — загрузка `.zip`, `/stats`, Git-журнал `/journal`, лента событий `/events`, `/diff/{commit_hash}`, ассеты `/assets`.
+- `app/services/visual.py` — парсер HTML/каталога (`Elements`), `compile_visual_batch`, генерация патчей (`style`, `content`, `image`, `background-image`, `block`, `move`), `review_locations`, таргетинг занятий `lesson.html?id=N`.
+- `app/services/checked.py` — оркестратор генерации, единый слой ретраев `propose_with_retry` (учитывает `Retry-After` и `TimeoutError`), материализация и сверка с `check_card`.
+- `app/services/placement.py` — позиционирование элементов (`Слева Xpx, сверху Ypx` относительно стабильного контейнера и слоты внутри блока).
+- `app/services/git_sandbox.py` — песочница, staging, коммиты, двухшаговый откат (`git revert`) и отмена отката.
+- `app/services/chat_plan.py`, `clarify_scope.py`, `scope_extension.py` — планировщик чата, возврат запрещённых заявок на уточнение и расширение области файлов.
+- `app/preview_scripts/` — `picker.js`, `compare.js`, `measure.js`: скрипты, инжектируемые **только** в sandbox-превью (`?pick=1`, `?compare=1`, `?measure=1`), никогда не записываются в сайт.
+
+## 2. Критические инварианты — НЕ ЛОМАТЬ
+
+1. **Безопасность `guard` (`moderator.py::create_app`):**
+   - По умолчанию (`allowed_hosts=None`) разрешён строго `127.0.0.1:<port>`.
+   - Внешние хосты (`--public-host` / `OPEN_CITY_PUBLIC_HOSTS`) валидируются через `_host_allowed` (точное совпадение или одноуровневый wildcard `*.domain` с безопасными символами) + строгая проверка same-origin `Origin` и constant-time проверка заголовка `x-mvp`.
+2. **Схема БД и обратная совместимость (`models.py`):**
+   - `AuditLog` привязан к `Task` (`task_id`, nullable) и `Project` (`project_id`), а не к `Attempt`.
+   - Архивация чатов хранится в отдельной таблице **`ArchivedChat(task_id PK FK)`**, чтобы `Base.metadata.create_all()` безопасно работал на старых SQLite-базах без `ALTER TABLE`.
+3. **Каталог (`catalog.js`) и конкретные занятия (`lesson.html?id=N`):**
+   - Поля карточек (`Название`, `Дата и место`, `Стоимость`) редактируются напрямую в `catalog.js`, чтобы не ломать фильтр «Бесплатно» (`lesson.price === 0`) и синхронно обновлять `lesson.html`.
+   - `review_locations` привязывается к конкретному `lesson.html?id=<N>`.
+4. **Список правок (`visual_edits`):**
+   - Карточка принимает до 16 правок одной ревизии сайта; фазы в `compile_visual_batch`: `content` → `block`/`image` (с конца файла) → пересчёт смещений (`markup_offsets`) → `style`/`move`.
+   - Эндпоинты `/dialogue`, `/questions` и `/clarify` обязаны блокировать черновик с `visual_edits` (`409`), чтобы не затирать сохранённый список.
+   - Приёмка требует `reviewed_files` по всем изменённым файлам.
+5. **Пиксельное перемещение (`placement.py`):**
+   - Свободное перемещение сохраняется в целых пикселях (`Слева Xpx, сверху Ypx`) относительно `main`/`header`/`footer` (иначе `body`) без `transform: translate(-@x%,-@y%)`. Старый `%`-формат сохранён для обратной совместимости.
+6. **Скрипты превью (`app/preview_scripts/`):**
+   - В `compare.js` **не ставьте `!important`** на `outline-color`, `outline-width` и `box-shadow` у `[data-review-current]` — это глушит `@keyframes`-пульсацию.
+   - В `picker.js` при каждом `renderSelection()` обязательно снимается `data-page-frame` с `document.body`.
+   - В `visual.py` `Elements` выставляет `insert` для `h1..h6`, `p`, `div.notice`, `#catalog`, `#lesson`, `footer` (проверяется `test_visual_static_markup`).
+7. **Ретраи внешних LLM (`start_gemini.py`, `checked.py`):**
+   - Единственный слой ретраев — `checked.py::propose_with_retry`. Не добавляйте внутренние циклы ретраев в `Editor.generate()`; при `429`/`503` передавайте `EditorHTTPError(status, retry_after=...)` (fail-fast при `retry_after > 10s`), а сетевые таймауты (`httpx.TimeoutException`) транслируйте в `TimeoutError`.
+
+## 3. Тестирование
+
+```sh
+cd backend
+python -m unittest discover -s tests -p "test_*.py" -v
+```
+
+*(На Windows без Developer Mode `agent/tests/test_agent.py::test_symlink` требует прав администратора; на Linux в CI проходят все тесты.)*

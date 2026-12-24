@@ -48,6 +48,130 @@ class Flow(unittest.TestCase):
         fields=('title','page','change','expected_result','acceptance_checks','answers','before','after','operation')
         return {key:task[key] for key in fields}
 
+    def test_visual_batch_previews_all_pages_and_one_text_edit(self):
+        created = self.send("", {"text": "Изменить фон страниц и заголовок каталога."})
+        tid = created["id"]
+        path = f"/{tid}"
+        catalog = self.client.get(f"/api/tasks/{tid}/elements?unified=true").json()
+        page = next(page for page in catalog["pages"] if page["name"] == "index.html")
+        body = next(item for item in page["targets"] if item["selector"] == "body")
+        heading = next(item for item in page["targets"]
+                       if item.get("content") == "Каталог занятий" and item["kind"] == "Заголовок")
+
+        def edit(target, effect, value, **extra):
+            return dict(page=page["title"], before=target["kind"] + " · " + target["label"], after=value,
+                        visual=dict(target=target["id"], revision=catalog["revision"], effect=effect), **extra)
+
+        edits = [edit(body, "background", "#D2F2EC", all_pages=True),
+                 edit(heading, "content", "Программа занятий"),
+                 edit(heading, "text", "#152F43")]
+        card = dict(title="Изменения сайта", page="Все страницы", change="Изменить фон и заголовок",
+                    expected_result="Показаны все перечисленные правки", acceptance_checks=["Проверить фон и заголовок"],
+                    before="Выбранные элементы", after="Правок: 3", operation="visual", scope_change=True,
+                    answers={q: "Проверить новые фон и заголовок" for q in created["questions"]}, visual_edits=edits)
+        self.send(path + "/save", {**card, "visual_edits": [*edits, edits[0]]}, 422)
+        saved = self.send(path + "/save", card)
+        self.assertEqual(len(saved["visual_edits"]), 3)
+        self.assertEqual(len(saved["versions"][-1]["card"]["visual_edits"]), 3)
+        self.send(path + "/clarify", {"message": "Случайное уточнение"}, 409)
+        after_blocked = self.client.get("/api/tasks" + path).json()
+        self.assertEqual(len(after_blocked["visual_edits"]), 3)
+        self.send(path + "/confirm", card)
+        proposed = self.send(path + "/run", {})
+        self.assertEqual(proposed["status"], "review")
+        attempt = proposed["attempts"][-1]
+        diffs = {item["path"]: item for item in attempt["file_diffs"]}
+        self.assertEqual(set(diffs), {p["name"] for p in catalog["pages"]})
+        for item in diffs.values():
+            self.assertIn("background-color: #D2F2EC", item["after"])
+            self.assertNotIn("background-color: #D2F2EC", item["before"])
+        self.assertIn("<h1>Программа занятий</h1>", diffs["index.html"]["after"])
+        self.assertIn("color: #152F43", diffs["index.html"]["after"])
+        reviewed = self.send(path + f"/{attempt['id']}/review", {})
+        self.assertTrue(all(check["passed"] for check in reviewed["checks"]))
+        self.send(path + f"/{attempt['id']}/accept", {"token": reviewed["token"]}, 409)
+        accepted = self.send(path + f"/{attempt['id']}/accept",
+                             {"token": reviewed["token"], "reviewed_files": list(diffs)})
+        self.assertEqual(accepted["status"], "accepted")
+        undo = self.send(path + "/rollback/preview")
+        self.assertEqual({item["path"] for item in undo["file_diffs"]}, set(diffs))
+        self.send(path + "/rollback/confirm", {"stage_id": undo["stage_id"]})
+
+    def test_visual_batch_keeps_target_after_inserting_section(self):
+        from app.services.visual import compile_visual_batch, options
+
+        files = {"index.html": "<html><head></head><body><h1>Заголовок</h1>"
+                               "<section><p>Выбранный текст</p></section></body></html>"}
+        catalog = options(files)
+        page = catalog["pages"][0]
+        heading = next(item for item in page["targets"] if item["kind"] == "Заголовок")
+        target = next(item for item in page["targets"] if item["label"] == "Выбранный текст")
+        edits = [
+            dict(page=page["title"], before="Заголовок · Заголовок", after="Объявление\nНовая строка",
+                 visual=dict(target=heading["id"], revision=catalog["revision"], effect="block", layout="note")),
+            dict(page=page["title"], before="Текст · Выбранный текст", after="#123456",
+                 visual=dict(target=target["id"], revision=catalog["revision"], effect="text")),
+        ]
+        result = compile_visual_batch(edits, files)["index.html"]
+        self.assertIn("section:nth-of-type(2) > p:nth-of-type(1)) { color: #123456", result)
+
+    def test_visual_batch_styles_only_checked_pages_and_lessons(self):
+        created = self.send("", {"text": "Перекрасить текст и контур нескольких страниц."})
+        path = f"/{created['id']}"
+        catalog = self.client.get(f"/api/tasks{path}/elements?unified=true").json()
+        self.assertEqual([lesson["id"] for lesson in catalog["lessons"]], list(range(1, 7)))
+        page = next(item for item in catalog["pages"] if item["name"] == "index.html")
+        body = next(item for item in page["targets"] if item["selector"] == "body")
+
+        def style(effect, value, *refs):
+            return dict(page=page["title"], before=body["kind"] + " · " + body["label"], after=value,
+                        visual=dict(target=body["id"], revision=catalog["revision"], effect=effect), pages=list(refs))
+
+        edits = [style("text", "#152F43", "index.html", "lesson.html?id=2"),
+                 style("frame", "#5C3077", "lesson.html?id=3"),
+                 style("background", "#D2F2EC", "about.html", "lesson.html?id=2")]
+        card = dict(title="Оформление страниц", page="Несколько страниц", change="Изменить фон, текст и контур",
+                    expected_result="Обновлено оформление выбранных страниц", acceptance_checks=["Проверить цвета"],
+                    before="Выбранные страницы", after="Правок: 3", operation="visual", scope_change=True,
+                    answers={q: "Проверить оформление выбранных страниц" for q in created["questions"]}, visual_edits=edits)
+        for invalid in [[], ["lesson.html?id=99"], ["lesson.html?id=2", "lesson.html?id=2"]]:
+            self.send(path + "/save", {**card, "visual_edits": [{**edits[0], "pages": invalid}]}, 422)
+        self.send(path + "/save", {**card, "visual_edits": [*edits, style("text", "#123456", "lesson.html?id=2")]}, 422)
+        self.send(path + "/confirm", card)
+        proposed = self.send(path + "/run", {})
+        self.assertEqual(proposed["status"], "review")
+        self.assertEqual(proposed["locations"]["lesson.html?id=2"], ["body"])
+        self.assertEqual(proposed["locations"]["lesson.html?id=3"], ["body"])
+        self.assertNotIn("lesson.html?id=1", proposed["locations"])
+        attempt = proposed["attempts"][-1]
+        diffs = {item["path"]: item["after"] for item in attempt["file_diffs"]}
+        self.assertEqual(set(diffs), {"index.html", "lesson.html", "about.html"})
+        self.assertIn(":where(body, body *) { color: #152F43", diffs["index.html"])
+        self.assertIn(":where(body) { background-color: #D2F2EC", diffs["about.html"])
+        lesson_two = 'body:has(#lesson > a[href$="?lesson=2"])'
+        lesson_three = 'body:has(#lesson > a[href$="?lesson=3"])'
+        self.assertIn(f":where({lesson_two}, {lesson_two} *) {{ color: #152F43", diffs["lesson.html"])
+        self.assertIn(f":where({lesson_three}) {{ outline: 3px solid #5C3077", diffs["lesson.html"])
+        self.assertIn(f":where({lesson_two}) {{ background-color: #D2F2EC", diffs["lesson.html"])
+        reviewed = self.send(path + f"/{attempt['id']}/review", {})
+        self.assertTrue(all(check["passed"] for check in reviewed["checks"]))
+
+    def test_visual_batch_all_pages_skips_background_already_applied(self):
+        from app.services.visual import compile_visual_batch, options
+
+        original = "<html><head></head><body><h1>Заголовок</h1></body></html>"
+        files = {"index.html": original, "about.html": original}
+        catalog = options(files)
+        page = catalog["pages"][0]
+        body = next(item for item in page["targets"] if item["selector"] == "body")
+        edit = dict(page=page["title"], before=body["kind"] + " · " + body["label"], after="#123456",
+                    visual=dict(target=body["id"], revision=catalog["revision"], effect="background"))
+        files.update(compile_visual_batch([edit], files))
+        edit["all_pages"] = True
+        edit["visual"]["revision"] = options(files)["revision"]
+        updated = compile_visual_batch([edit], files)
+        self.assertEqual(updated, {"about.html": files["index.html"]})
+
     def test_chat_archive_keeps_task_and_restores_sidebar_entry(self):
         created = self.send("", {"text": "В каталоге замените подпись «Далее» на «Перейти»."})
         tid = created["id"]

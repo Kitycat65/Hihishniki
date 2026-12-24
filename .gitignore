@@ -16,6 +16,8 @@ dist-ssr
 .vscode/*
 !.vscode/extensions.json
 .idea
+.vs/
+.worktrees/
 .DS_Store
 *.suo
 *.ntvs*
@@ -26,6 +28,7 @@ dist-ssr
 # Local integration
 .env
 .env.*
+.deploy.env
 !.env.example
 *.sqlite*
 *.db

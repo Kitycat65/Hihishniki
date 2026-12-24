@@ -19,7 +19,8 @@ from agent.routing import classify, quick_tool
 from agent.blocks import suggest_block
 from agent.cards import Blocked, draft, forbidden, normalize_page
 from app.config import REPO_DIR, BACKEND_DIR
-from app.services.visual import images, review_locations, task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
+from app.services.visual import compile_visual_batch, images, review_locations, task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
+from app.services.site_archive import MAX_MEMBERS
 from app.database import Base, SessionLocal, engine
 from app.main import PREVIEW_HEADERS, serve_live_project_preview, serve_staging_preview
 from app.models import ArchivedChat, Task, Attempt, Project, utc_now
@@ -86,6 +87,16 @@ class Anchor(Selection):
     label: str = Field(max_length=240)
 
 
+class VisualEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    visual: Visual
+    page: str = Field(max_length=255)
+    before: str = Field(max_length=240)
+    after: str = Field(max_length=4000)
+    all_pages: bool = False
+    pages: list[str] | None = Field(default=None, max_length=MAX_MEMBERS)
+
+
 class Fields(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(max_length=160)
@@ -99,6 +110,7 @@ class Fields(BaseModel):
     operation: Literal["label", "color", "typo", "year", "filter", "visual"] = "label"
     approved_targets: list[str] = Field(default_factory=list, max_length=16)
     visual: Visual | None = None
+    visual_edits: list[VisualEdit] = Field(default_factory=list, max_length=16)
     anchor: Anchor | None = None
     scope_change: bool = False
     question_edits: dict[str, str] = Field(default_factory=dict)
@@ -117,7 +129,7 @@ class DialogueInput(Clarification):
 
 
 class Decision(BaseModel):
-    reviewed_files: list[str] = Field(default_factory=list, max_length=16)
+    reviewed_files: list[str] = Field(default_factory=list, max_length=MAX_MEMBERS)
     token: str
     marks: list[int] = Field(default_factory=list)
 
@@ -173,6 +185,7 @@ def status(task):
     out.update(scope_change=card.get("scope_change", False), anchor=card.get("anchor"), visual=card.get("visual"), before=card["before"], after=card["after"], operation=card.get("operation", "label"),
                answers=card["answers"], lesson_id=card.get("lesson_id"), forbidden=forbidden(task.source_message),
                created_at=utc(task.created_at), updated_at=utc(task.updated_at))
+    out["visual_edits"] = card.get("visual_edits", [])
     out["auto_planned"] = bool(card.get("chat_plan"))
     out["locations"] = (info or {}).get("locations", {})
     out["scope_clarification"] = scope_info(task)
@@ -200,25 +213,27 @@ def prepare(t, body, db, *, confirming=False):
         t.questions = questions
         event(db, t, "questions_edited", "Модератор изменил вопросы.", labels=labels)
     original = initial_card(t.project, t.source_message, t.source_message_id)
+    visual_selected = bool(body.visual or body.visual_edits)
+    require(not body.visual_edits or not (body.visual or body.anchor), "Подтвердите один список правок.")
     if t.project.slug != "open-city":
-        require(not body.anchor and (body.visual or not confirming), "Для загруженного сайта выберите правку в редакторе.")
+        require(not body.anchor and (visual_selected or not confirming), "Для загруженного сайта выберите правку в редакторе.")
     structured = not t.questions or not original["questions"]
     original["questions"] = list(t.questions)
     card = original.copy()
     require(not forbidden(t.source_message), "Запрос запрещён.")
     if body.scope_change:
-        require(bool(body.anchor) != bool(body.visual), "Выберите одну правку.")
+        require(bool(body.anchor) != visual_selected, "Проверьте выбранную правку.")
         card.pop("lesson", None)
         if body.anchor:
             reference = preset(live(t.project.slug), body.operation, year=body.after, lesson=original.get("lesson"))
             card.update(reference)
             original = dict(reference, questions=[])
     else:
-        require(t.project.slug != "open-city" or not body.visual or not structured, "Подтвердите смену правки.")
+        require(t.project.slug != "open-city" or not visual_selected or not structured, "Подтвердите смену правки.")
         require(body.operation == card.get("operation") if card.get("operation")
                 else body.operation in ("label", "color", "visual"),
                 "Вид правки не соответствует запросу.")
-    require((body.operation == "visual") == bool(body.visual), "Проверьте выбранный элемент.")
+    require((body.operation == "visual") == visual_selected, "Проверьте выбранный элемент.")
     card.update(body.model_dump(exclude_none=True, exclude={"question_edits","extra_questions","approved_targets"}), structured=structured, question_labels=labels, unresolved_critical_questions=[
         q for q in t.questions if not body.answers.get(q, "").strip()
     ], files=(card["files"] or ["index.html"]) if t.project.slug == "open-city" else [])
@@ -229,7 +244,7 @@ def prepare(t, body, db, *, confirming=False):
     if t.project.slug == "open-city":
         known = [*PAGES.values(), "Все страницы", original.get("page", "")]
         card["page"] = next((title for title in known if title and title.casefold() == page_title.casefold()), page_title)
-    elif body.visual:
+    elif visual_selected:
         # Spaces and case can distinguish real archive paths.
         card["page"] = body.page
     if t.project.slug == "open-city" and body.operation in ("label", "color") and body.before and not body.anchor:
@@ -241,7 +256,9 @@ def prepare(t, body, db, *, confirming=False):
         marked_page = verify_anchor(card, live(t.project.slug), dict(original, questions=[]) if structured else original)
         if marked_page:
             card["files"] = [marked_page]
-    if body.visual:
+    if body.visual_edits:
+        card["files"] = list(compile_visual_batch(card["visual_edits"], live(t.project.slug)))
+    elif body.visual:
         require(body.visual.layout is None or body.visual.effect == "block", "Проверьте формат блока.")
         site = live(t.project.slug)
         name, target = resolve(card, site)
@@ -269,7 +286,25 @@ def require(ok, msg="Обновите карточку и проверьте с�
         raise HTTPException(409, msg)
 
 
-def create_app(editor, access, port=8765, *, defense=False):
+_SAFE_SUBDOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def _host_allowed(req_host: str, patterns: list[str]) -> bool:
+    if not req_host:
+        return False
+    for pattern in patterns:
+        if req_host == pattern:
+            return True
+        if pattern.startswith("*."):
+            suffix = pattern[1:]
+            if req_host.endswith(suffix):
+                sub = req_host[: -len(suffix)]
+                if _SAFE_SUBDOMAIN_RE.fullmatch(sub):
+                    return True
+    return False
+
+
+def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
     @asynccontextmanager
     async def lifespan(_):
         Base.metadata.create_all(bind=engine)
@@ -288,17 +323,23 @@ def create_app(editor, access, port=8765, *, defense=False):
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     host = f"127.0.0.1:{port}"
+    extra_hosts = [h.strip().lower() for h in (allowed_hosts or []) if h and h.strip()]
+    allowed_patterns = list(dict.fromkeys([host, *extra_hosts]))
     preview = secrets.token_urlsafe(24)
     reviews = {}
     write = Lock()
 
     @app.middleware("http")
     async def guard(req: Request, call_next):
-        origin = req.headers.get("origin")
+        req_host = (req.headers.get("host") or "").strip().lower()
+        origin = (req.headers.get("origin") or "").strip().lower()
         is_preview = req.url.path.startswith("/view/")
-        if req.headers.get("host") != host or (origin and origin != "http://" + host
-                                                and not (is_preview and origin == "null")):
+        if not _host_allowed(req_host, allowed_patterns):
             return Response(status_code=403)
+        if origin and not (is_preview and origin == "null"):
+            allowed_origins = (f"http://{host}",) if not extra_hosts else (f"http://{req_host}", f"https://{req_host}")
+            if origin not in allowed_origins:
+                return Response(status_code=403)
         if req.method != "GET" or req.url.path.startswith("/api"):
             if not secrets.compare_digest(req.headers.get("x-mvp", "").encode(), access.encode()):
                 return Response(status_code=403)
@@ -539,6 +580,7 @@ def create_app(editor, access, port=8765, *, defense=False):
         with SessionLocal() as db:
             task=tasks._get_task_or_404(db,tid)
             state=status(task)
+            require(not state["visual_edits"], "Добавьте или измените правки в редакторе сайта.")
             photo = body.photo or state["photo"]
             require(state["request_mode"]=="free" and task.status=="draft" and not state["forbidden"]
                     and (body.photo or ((not state["visual"] or state["auto_planned"]) and not state["anchor"]))
@@ -759,7 +801,7 @@ def create_app(editor, access, port=8765, *, defense=False):
             task = tasks._get_task_or_404(db, tid)
             current = status(task)
             require(task.status == "draft" and not forbidden(task.source_message)
-                    and not current["visual"] and not current["anchor"])
+                    and not current["visual"] and not current["visual_edits"] and not current["anchor"])
             answers = {current["question_labels"].get(q, q): current["answers"][q]
                        for q in task.questions if current["answers"].get(q, "").strip()}
             pending = [q for q in task.questions if not current["answers"].get(q, "").strip()]
@@ -787,7 +829,7 @@ def create_app(editor, access, port=8765, *, defense=False):
             t = tasks._get_task_or_404(db, tid)
             current = status(t)
             require(t.status=="draft" and not forbidden(t.source_message)
-                    and not current["visual"] and not current["anchor"],
+                    and not current["visual"] and not current["visual_edits"] and not current["anchor"],
                     "Уточняйте задачу до выбора правки.")
             require(set(body.answers) <= set(t.questions))
             answers = {**current["answers"], **body.answers}
@@ -968,7 +1010,8 @@ def create_app(editor, access, port=8765, *, defense=False):
             t, a = current(db, tid, aid)
             require(reviews.get(tid) == (aid, verify(t, a), body.token),
                     "Откройте актуальную попытку для просмотра.")
-            if (snapshot(t)["card"].get("visual") or {}).get("copies"):
+            card = snapshot(t)["card"]
+            if card.get("visual_edits") or (card.get("visual") or {}).get("copies"):
                 files = [f["path"] for f in a.file_diffs]
                 require(sorted(body.reviewed_files) == sorted(files),
                         "Отметьте просмотр каждого изменённого файла.")
@@ -1048,17 +1091,17 @@ def create_app(editor, access, port=8765, *, defense=False):
             with SessionLocal() as db:
                 response = serve_live_project_preview(owner, name, db)
                 if pick and name.lower().endswith((".html", ".htm")):
-                    bridge = (BACKEND_DIR / "app" / "picker.js").read_bytes()
+                    bridge = (BACKEND_DIR / "app" / "preview_scripts" / "picker.js").read_bytes()
                     html = response.body + b"<script>" + bridge + b"</script>"
                     return Response(html, media_type="text/html", headers=PREVIEW_HEADERS)
         else:
             response = serve_staging_preview(owner, name)
         if compare and name.lower().endswith((".html", ".htm")):
-            bridge = (BACKEND_DIR / "app" / "compare.js").read_bytes()
+            bridge = (BACKEND_DIR / "app" / "preview_scripts" / "compare.js").read_bytes()
             return Response(response.body + b"<script>" + bridge + b"</script>",
                             media_type="text/html", headers=PREVIEW_HEADERS)
         if measure and name.lower().endswith((".html", ".htm")):
-            bridge = (BACKEND_DIR / "app" / "measure.js").read_bytes()
+            bridge = (BACKEND_DIR / "app" / "preview_scripts" / "measure.js").read_bytes()
             return Response(response.body + b"<script>" + bridge + b"</script>",
                             media_type="text/html", headers=PREVIEW_HEADERS)
         return response
