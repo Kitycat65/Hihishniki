@@ -71,25 +71,32 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
   const [tab, setTab] = useState<'tree' | 'events'>(initialTab)
   const [entries, setEntries] = useState<ProjectJournalEntry[]>([])
   const [events, setEvents] = useState<ProjectEvent[]>([])
-  const [loading, setLoading] = useState(true)
+  const [reloadTick, setReloadTick] = useState(0)
+  const [loadedKey, setLoadedKey] = useState('')
   const [loadError, setLoadError] = useState('')
   const [treeFilter, setTreeFilter] = useState<'all' | 'accepted' | 'rollbacks'>('all')
   const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'ai'>('all')
   const [taskFilter, setTaskFilter] = useState<string>('all')
   const [selectedHash, setSelectedHash] = useState<string>('')
   const [flashHash, setFlashHash] = useState<string>('')
-  const [diffData, setDiffData] = useState<CommitDiff | null>(null)
-  const [diffLoading, setDiffLoading] = useState(false)
-  const [diffError, setDiffError] = useState('')
+  const [diffState, setDiffState] = useState<{hash: string; data: CommitDiff | null; error: string}>({hash: '', data: null, error: ''})
+
+  const fetchKey = `${site.slug}|${task?.status || ''}|${task?.journal.length || 0}|${reloadTick}`
+  const loading = loadedKey !== fetchKey
 
   function loadAll() {
-    setLoading(true)
-    setLoadError('')
+    setReloadTick(n => n + 1)
+  }
+
+  useEffect(() => {
+    let active = true
     Promise.all([
       api<ProjectJournalEntry[]>(`projects/${site.slug}/journal`),
       api<ProjectEvent[]>(`projects/${site.slug}/events`),
     ])
       .then(([treeList, eventList]) => {
+        if (!active) return
+        setLoadError('')
         setEntries(treeList)
         setEvents(eventList)
         if (treeList.length) {
@@ -98,30 +105,30 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
         } else {
           setSelectedHash('')
         }
+        setLoadedKey(fetchKey)
       })
-      .catch(e => setLoadError(e instanceof Error ? e.message : 'Не удалось загрузить журнал проекта.'))
-      .finally(() => setLoading(false))
-  }
+      .catch(e => {
+        if (!active) return
+        setLoadError(e instanceof Error ? e.message : 'Не удалось загрузить журнал проекта.')
+        setLoadedKey(fetchKey)
+      })
+    return () => { active = false }
+  }, [site.slug, fetchKey])
 
   useEffect(() => {
-    loadAll()
-  }, [site.slug, task?.status, task?.journal.length])
-
-  useEffect(() => {
-    if (!selectedHash) {
-      setDiffData(null)
-      setDiffError('')
-      return
-    }
+    if (!selectedHash) return
     let active = true
-    setDiffLoading(true)
-    setDiffError('')
     api<CommitDiff>(`projects/${site.slug}/diff/${selectedHash}`)
-      .then(data => { if (active) setDiffData(data) })
-      .catch(e => { if (active) setDiffError(e instanceof Error ? e.message : 'Не удалось загрузить diff.') })
-      .finally(() => { if (active) setDiffLoading(false) })
+      .then(data => { if (active) setDiffState({hash: selectedHash, data, error: ''}) })
+      .catch(e => {
+        if (active) setDiffState({hash: selectedHash, data: null, error: e instanceof Error ? e.message : 'Не удалось загрузить diff.'})
+      })
     return () => { active = false }
   }, [site.slug, selectedHash])
+
+  const diffLoading = Boolean(selectedHash && diffState.hash !== selectedHash)
+  const diffData = selectedHash && diffState.hash === selectedHash ? diffState.data : null
+  const diffError = selectedHash && diffState.hash === selectedHash ? diffState.error : ''
 
   const versionMap = new Map<string, number>()
   entries.forEach((e, idx) => versionMap.set(e.commit_hash, idx + 1))

@@ -9,6 +9,7 @@
 - **Бэкенд (FastAPI, SQLite, GitSandbox, сервисы правок)**: [`backend/AGENTS.md`](backend/AGENTS.md)
 - **ИИ-агент, валидация карточек и промпты моделей**: [`backend/agent/AGENTS.md`](backend/agent/AGENTS.md)
 - **Фронтенд (React, TypeScript, темы, редактор, сравнение, журнал)**: [`src/AGENTS.md`](src/AGENTS.md)
+- **Архитектурные решения (почему сделано именно так)**: [`docs/agents/decisions.md`](docs/agents/decisions.md)
 - **Запуск и тестирование**: [`README.md`](README.md) и [`TEAM_START.md`](TEAM_START.md)
 
 ## 2. Главные правила работы с Git и репозиторием
