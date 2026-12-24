@@ -39,6 +39,16 @@ from app.services.clarify_scope import (
     mark_returned_for_clarification,
     scope_info,
 )
+from app.services.scope_extension import (
+    ScopeExtensionDecisionInput,
+    ScopeExtensionRequestInput,
+    approve_scope_extension,
+    cancel_scope_extension,
+    extension_candidates,
+    extension_state,
+    has_pending_extension,
+    request_scope_extension,
+)
 
 
 class Input(BaseModel):
@@ -152,6 +162,7 @@ def status(task):
     out["auto_planned"] = bool(card.get("chat_plan"))
     out["locations"] = (info or {}).get("locations", {})
     out["scope_clarification"] = scope_info(task)
+    out["scope_extension"] = extension_state(task)
     out.update(history(task, out["attempts"]))
     return out
 
@@ -786,6 +797,7 @@ def create_app(editor, access, port=8765, *, defense=False):
         with write, SessionLocal() as db:
             t = tasks._get_task_or_404(db, tid)
             require(not forbidden(t.source_message), "Запрещённую заявку нельзя передать редактору.")
+            require(not has_pending_extension(t), "Сначала завершите согласование расширения объёма правки.")
             info = snapshot(t)
             require(info and t.human_confirmed and t.status in ("confirmed", "rejected"),
                     "Сначала подтвердите заполненную карточку.")
@@ -889,6 +901,33 @@ def create_app(editor, access, port=8765, *, defense=False):
             tasks.reject_attempt(tid, aid, body, "operator", db)
             reviews.pop(tid, None)
             return status(t)
+
+    @app.get("/api/tasks/{tid}/scope-extension/candidates")
+    def get_scope_extension_candidates(tid: int):
+        with SessionLocal() as db:
+            t = tasks._get_task_or_404(db, tid)
+            return extension_candidates(t, live(t.project.slug))
+
+    @app.post("/api/tasks/{tid}/scope-extension/request")
+    def create_scope_extension_request(tid: int, body: ScopeExtensionRequestInput):
+        with write, SessionLocal() as db:
+            t = tasks._get_task_or_404(db, tid)
+            request_scope_extension(db, t, live(t.project.slug), body)
+            return status(t)
+
+    @app.post("/api/tasks/{tid}/scope-extension/cancel")
+    def cancel_scope_extension_request(tid: int, body: ScopeExtensionDecisionInput):
+        with write, SessionLocal() as db:
+            t = tasks._get_task_or_404(db, tid)
+            cancel_scope_extension(db, t, body)
+            return status(t)
+
+    @app.post("/api/tasks/{tid}/scope-extension/approve")
+    def approve_scope_extension_request(tid: int, body: ScopeExtensionDecisionInput):
+        with write, SessionLocal() as db:
+            t = tasks._get_task_or_404(db, tid)
+            target_task, _ = approve_scope_extension(db, t, live(t.project.slug), body, reviews)
+            return status(target_task)
 
     @app.post("/api/tasks/{tid}/rollback/undo/preview")
     @app.post("/api/tasks/{tid}/rollback/preview")

@@ -2,6 +2,8 @@ import { useState } from 'react'
 import FreeChat from './FreeChat'
 import VisualPicker from './VisualPicker'
 import ClarifyScope from './ClarifyScope'
+import ScopeExtension from './scope-extension/ScopeExtension'
+import type { ScopeExtensionState } from './scope-extension/types'
 import { MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save } from 'lucide-react'
 import { names, previewUrl, time, type Edit, type Home, type Task } from './api'
 import { CardSummary } from './Journal'
@@ -84,7 +86,8 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
       {lines?<textarea id={key} rows={lines} {...props}/>:<input id={key} {...props}/>}
     </div>
   }
-  const chat=t.request_mode==='free' && !t.forbidden && (pending || t.status==='confirmed')
+  const waitingForScope=Boolean((t as Task & {scope_extension?: ScopeExtensionState}).scope_extension?.has_pending)
+  const chat=!waitingForScope && t.request_mode==='free' && !t.forbidden && (pending || t.status==='confirmed')
   const scope=targets.length>0 && <div className="scope-list">
             <strong>Одна замена в {targets.length} местах</strong>
             {targets.map(item=><div key={item}>{item.slice(0,item.lastIndexOf('/'))} · №{Number(item.split('/').at(-1))+1}</div>)}
@@ -179,6 +182,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
         <span className={'state '+t.status}>{names[t.status]}</span>
       </div>
       <div className="task-form">
+        <ScopeExtension task={t} busy={busy} submit={submit}/>
         {editable ? <>
           <button className="pick-launch" disabled={locked} onClick={()=>setPicking(true)}>
             <MousePointer2 size={20}/><span>{visual || form.anchor?'Изменить выбор':'Выбрать на сайте'}
@@ -254,7 +258,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
           <CardSummary card={t}/>
           {canRun && <div className="task-footer">
             <button className="header-button" disabled={locked} onClick={()=>submit('edit')}><Pencil/>Изменить карточку</button>
-            <button className="task-submit" disabled={locked} onClick={()=>submit('run')}>
+            <button className="task-submit" disabled={locked || waitingForScope} onClick={()=>submit('run')}>
               <SendHorizontal/>{home.mode==='test'?'Выполнить тест':last?'Повторить попытку':'Передать агенту'}
             </button>
           </div>}

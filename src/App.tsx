@@ -273,7 +273,13 @@ export default function App() {
       }
       if(action==='clarify-scope'){
         const res=await api<{source_task:Task; new_task:Task; duplicate:boolean}>(path+'/clarify-scope',body)
-        show(res.new_task)
+        const next=res.new_task
+        setExpanded(undefined)
+        show(next)
+        if(!res.duplicate && next.request_mode==='free' && !next.forbidden && next.questions.length){
+          setBusy('Уточняем задачу…')
+          show(await api<Task>('tasks/'+next.id+'/dialogue',{message:''}))
+        }
         setNote(res.duplicate?'Открыта уже созданная уточнённая заявка №'+res.new_task.id+'.':'Создана уточнённая заявка №'+res.new_task.id+'.')
         return
       }
