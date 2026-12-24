@@ -269,7 +269,25 @@ def require(ok, msg="Обновите карточку и проверьте с�
         raise HTTPException(409, msg)
 
 
-def create_app(editor, access, port=8765, *, defense=False):
+_SAFE_SUBDOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def _host_allowed(req_host: str, patterns: list[str]) -> bool:
+    if not req_host:
+        return False
+    for pattern in patterns:
+        if req_host == pattern:
+            return True
+        if pattern.startswith("*."):
+            suffix = pattern[1:]
+            if req_host.endswith(suffix):
+                sub = req_host[: -len(suffix)]
+                if _SAFE_SUBDOMAIN_RE.fullmatch(sub):
+                    return True
+    return False
+
+
+def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
     @asynccontextmanager
     async def lifespan(_):
         Base.metadata.create_all(bind=engine)
@@ -288,17 +306,23 @@ def create_app(editor, access, port=8765, *, defense=False):
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     host = f"127.0.0.1:{port}"
+    extra_hosts = [h.strip().lower() for h in (allowed_hosts or []) if h and h.strip()]
+    allowed_patterns = list(dict.fromkeys([host, *extra_hosts]))
     preview = secrets.token_urlsafe(24)
     reviews = {}
     write = Lock()
 
     @app.middleware("http")
     async def guard(req: Request, call_next):
-        origin = req.headers.get("origin")
+        req_host = (req.headers.get("host") or "").strip().lower()
+        origin = (req.headers.get("origin") or "").strip().lower()
         is_preview = req.url.path.startswith("/view/")
-        if req.headers.get("host") != host or (origin and origin != "http://" + host
-                                                and not (is_preview and origin == "null")):
+        if not _host_allowed(req_host, allowed_patterns):
             return Response(status_code=403)
+        if origin and not (is_preview and origin == "null"):
+            allowed_origins = (f"http://{host}",) if not extra_hosts else (f"http://{req_host}", f"https://{req_host}")
+            if origin not in allowed_origins:
+                return Response(status_code=403)
         if req.method != "GET" or req.url.path.startswith("/api"):
             if not secrets.compare_digest(req.headers.get("x-mvp", "").encode(), access.encode()):
                 return Response(status_code=403)

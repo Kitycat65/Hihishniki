@@ -185,6 +185,9 @@ def main():
     parser.add_argument("--cable", action="store_true", help="Только через проводной адаптер ТУСУРа")
     parser.add_argument("--keychain", choices=["auto", "manage"], help="Ключ запуска 08 в связке macOS")
     parser.add_argument("--defense", action="store_true", help="Отдельный профиль учебного сайта без ZIP")
+    parser.add_argument("--bind", default=HOST, help="IP-интерфейс прослушивания (по умолчанию 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=None, help="Переопределить порт сервера")
+    parser.add_argument("--public-host", action="append", default=[], help="Разрешённый внешний Host")
     args = parser.parse_args()
     if args.defense and args.picker_demo:
         parser.error("--defense нельзя сочетать с --picker-demo")
@@ -213,6 +216,13 @@ def main():
     if args.defense:
         port = {"local": 8794, "tusur": 8795, "test": 8797}[args.mode]
         storage = Path.home() / data / ("defense-" + args.mode)
+    if args.port:
+        port = args.port
+    bind_host = args.bind.strip() or HOST
+    raw_hosts = [*args.public_host, *(os.environ.get("OPEN_CITY_PUBLIC_HOSTS", "").split(","))]
+    allowed_hosts = [item.strip() for chunk in raw_hosts for item in chunk.split(",") if item.strip()]
+    if bind_host not in ("127.0.0.1", "0.0.0.0"):
+        allowed_hosts.append(f"{bind_host}:{port}")
     storage.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not (ROOT / "dist/index.html").is_file():
         raise SystemExit("Сначала соберите фронтенд из корня репозитория командой npm run build.")
@@ -228,7 +238,7 @@ def main():
     with socket.socket() as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            sock.bind((HOST, port))
+            sock.bind((bind_host, port))
         except OSError:
             raise SystemExit(f"Порт {port} занят. Остановите предыдущий запуск через Control + C в его Терминале.")
         child = local_process() if args.mode == "local" and not args.running_ollama else None
@@ -249,14 +259,19 @@ def main():
                 editor = TestEditor()
             if args.mode != "test":
                 editor.attempt_limit = 3
-            access = secrets.token_urlsafe(32)
-            app = create_app(editor, access, port, defense=args.defense)
+            env_token = (os.environ.get("OPEN_CITY_ACCESS_TOKEN") or "").strip()
+            access = env_token if len(env_token) >= 24 else secrets.token_urlsafe(32)
+            app = create_app(editor, access, port, defense=args.defense, allowed_hosts=allowed_hosts or None)
             url = f"http://{HOST}:{port}/#{access}"
             print("Редактор —", editor.mode, flush=True)
             print("Личная ссылка на кабинет. Не пересылайте её и не показывайте на записи.", flush=True)
             print(url, flush=True)
+            for pub in allowed_hosts:
+                if not pub.startswith("*."):
+                    scheme = "http" if ":" in pub else "https"
+                    print(f"{scheme}://{pub}/#{access}", flush=True)
             print("Для остановки нажмите Control + C в этом окне.",flush=True)
-            server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port, proxy_headers=False,
+            server = uvicorn.Server(uvicorn.Config(app, host=bind_host, port=port, proxy_headers=bool(allowed_hosts),
                                                   access_log=False, log_level="warning"))
             if args.open_browser:
                 import threading, webbrowser
