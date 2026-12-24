@@ -4,10 +4,10 @@ import { motion } from 'framer-motion'
 import ProjectPanel from './ProjectPanel'
 import { ChartColumn } from 'lucide-react'
 import SiteFolders from './SiteFolders'
-import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square } from 'lucide-react'
+import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink } from 'lucide-react'
 import { useDictation } from './useDictation'
 import logo from './assets/logo_01.png'
-import { api, names, type Home, type Task, type Review, type Undo } from './api'
+import { api, names, previewUrl, type Home, type Task, type Review, type Undo } from './api'
 import Journal from './Journal'
 import TaskBoard from './TaskBoard'
 import Result, { Window, type Comparison } from './Result'
@@ -363,6 +363,19 @@ export default function App() {
             }}
           />
         </label>}
+
+        {home && activeSite && (
+          <a
+            className="header-button"
+            style={{ textDecoration: 'none' }}
+            href={task ? previewUrl(home.preview, task.live_preview_url, task) : `${home.preview}/preview/live/${activeSite.slug}/index.html`}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Открыть текущую рабочую версию сайта в новой вкладке"
+          >
+            <ExternalLink size={15}/>Открыть сайт
+          </a>
+        )}
 
         <button className="header-button" disabled={locked || !activeSite || task?.status==='in_progress'}
           onClick={()=>{setError('');setOverview(true)}}><ChartColumn/>Обзор сайта</button>
