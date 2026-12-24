@@ -2,6 +2,7 @@ import {PreviewPair} from './PreviewPair'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { CodeXml, Eye, X, Check, History, Undo2 } from 'lucide-react'
 import { api, type Verification, type Opinion, names, previewUrl, type Attempt, type FileDiff, type Task, type Undo } from './api'
+import AttemptComparison from './attempt-comparison/AttemptComparison'
 
 export type Comparison = (Verification & {kind:'review'; attempt:Attempt; token:string})
   | {kind:'archive'; attempt:Attempt} | {kind:'rollback'; undo:Undo}
@@ -124,6 +125,7 @@ export default function Result({task,comparison:c,prefix,busy,decide,journal}:Pr
   const returning=task.status==='rolled_back'
   const conflict=c.kind==='rollback' && !c.undo.can_rollback_cleanly
   return <>
+    {c.kind!=='rollback' && <AttemptComparison key={`${task.id}:${c.attempt.id}`} attempts={task.attempts} current={c.attempt}/>}
     <div className="result-toolbar">
       <div className="result-tabs">
         <button className={tab==='code'?'active':''} onClick={()=>setTab('code')}><CodeXml/>Код · Было / Стало</button>
