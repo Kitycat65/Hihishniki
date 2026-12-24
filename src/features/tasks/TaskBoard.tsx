@@ -1,0 +1,491 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { readPreviewSize, scaleFrame } from '../../shared/previewViewport'
+import FreeChat from './FreeChat'
+import VisualPicker, { type PickerMode } from '../editor/VisualPicker'
+import ClarifyScope from './ClarifyScope'
+import ScopeExtension from './scope-extension/ScopeExtension'
+import type { ScopeExtensionState } from './scope-extension/types'
+import {
+  MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save, ExternalLink,
+  Palette, Move, Type, FileImage, SquarePlus, CheckCircle2, CircleAlert, Plus, X
+} from 'lucide-react'
+import { names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from '../../shared/api'
+import { CardSummary } from '../projects/Journal'
+import { ChatPhoto } from './ChatPhoto'
+
+const QUICK_TOOLS: readonly [PickerMode, string, typeof Palette][] = [
+  ['style', 'Оформление', Palette],
+  ['move', 'Перемещение', Move],
+  ['content', 'Текст', Type],
+  ['image', 'Картинка', FileImage],
+  ['block', 'Новый блок', SquarePlus],
+]
+const EFFECT_TITLES: Record<string, string> = {
+  background: 'Фон',
+  text: 'Цвет текста',
+  frame: 'Рамка',
+  move: 'Перемещение',
+  content: 'Текст',
+  image: 'Картинка',
+  'background-image': 'Фото на фон',
+  block: 'Новый блок',
+  label: 'Подписи кнопок',
+  color: 'Цвет кнопок',
+  filter: 'Фильтр',
+  year: 'Год в подвале',
+  typo: 'Опечатка',
+}
+
+function activeModeOf(form: Edit): PickerMode | undefined {
+  if (form.visual) {
+    const e = form.visual.effect
+    if (e === 'move' || e === 'content' || e === 'image' || e === 'background-image' || e === 'block') return e
+    return 'style'
+  }
+  if (!form.after.trim()) return undefined
+  if (form.operation === 'label' || form.operation === 'filter' || form.operation === 'year' || form.operation === 'typo') {
+    return form.operation
+  }
+  if (form.operation === 'color') return 'style'
+  return undefined
+}
+
+type Props={
+  expanded:boolean; toggleCard:()=>void
+  task:Task; home:Home; busy:string; submit:(action:string,body?:object)=>void
+  review:()=>void; undo:()=>void; journal:()=>void; openTask?:(id:number)=>void
+}
+
+function fields(t:Task):Edit {
+  const {title,page,change,expected_result,acceptance_checks,answers,before,after,operation,visual,visual_edits,anchor,scope_change}=t
+  return {title,page,change,expected_result,acceptance_checks,answers,before,after,operation,visual,visual_edits,anchor,scope_change}
+}
+
+export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,review,undo,journal,openTask}:Props){
+  const [form,setForm]=useState(()=>fields(t))
+  const [picking,setPicking]=useState(false)
+  const [pickerMode,setPickerMode]=useState<PickerMode | undefined>(undefined)
+  const [manual,setManual]=useState<Edit | null>(null)
+  const [newCheck,setNewCheck]=useState('')
+  const [reason,setReason]=useState('')
+  const [declining,setDeclining]=useState(false)
+  const pending=t.status==='draft'
+  const editable=pending && !t.forbidden
+  const canRun=['confirmed','rejected'].includes(t.status)
+  const last=t.attempts.at(-1)
+  const checks=form.acceptance_checks.map(s=>s.trim()).filter(Boolean)
+  const [edits,setEdits]=useState<Record<string,string>>({})
+  const [extra,setExtra]=useState<string[]>([])
+  const editingQuestions=!!Object.keys(edits).length || !!extra.length
+  const card={...form,acceptance_checks:checks,question_edits:edits,extra_questions:extra}
+  const missing=t.questions.filter(q=>!form.answers[q]?.trim())
+  const aiQuestions=t.has_suggestions
+  const [allQuestions,setAllQuestions]=useState(false)
+  const dialogue=aiQuestions && t.request_mode==='free' && !form.anchor && !form.visual && home.mode!=='test'
+  const nextQuestion=t.questions.find(q=>!t.answers[q]?.trim())
+  const visibleQuestions=dialogue && !allQuestions && nextQuestion
+    ? t.questions.filter(q=>q===nextQuestion || t.answers[q]?.trim()) : t.questions
+  const visual=form.operation==='visual'
+  const structured=t.structured ?? !t.questions.length
+  const marked=!structured && !!form.anchor && !form.scope_change
+  const fixed=!['label','color','visual'].includes(form.operation), color=form.operation==='color'
+  function suggestion(q:string,selection=form) {
+    const hasEdit = Boolean(selection.visual || (selection.before.trim() && selection.after.trim()))
+    if(marked && /на какой (?:именно )?странице/i.test(q))return selection.page
+    if(marked && /какую кнопку/i.test(q) && selection.anchor?.label.startsWith('Кнопка'))return selection.anchor.label
+    if(marked && /где и что/i.test(q) && selection.anchor)return `${selection.page} · ${selection.anchor.label}`
+    if(!hasEdit)return ''
+    if(/на какой (?:именно )?странице/i.test(q))return selection.page
+    if(/какую кнопку/i.test(q) && selection.before.startsWith('Кнопка'))return selection.before
+    if(/какой конкретно элемент/i.test(q))return selection.before
+    if(/как проверить|какой точный результат|что именно изменить и как проверить/i.test(q))return selection.expected_result
+    if(/где и что/i.test(q))return [selection.page, selection.change].filter(Boolean).join('. ')
+    return ''
+  }
+  function autoFillAnswers(selection:Edit) {
+    const nextAnswers={...selection.answers}
+    if(t.journal.some(e=>e.kind==='questions_edited')) return nextAnswers
+    for(const q of t.questions){
+      if(nextAnswers[q]?.trim())continue
+      const value=suggestion(q,selection)
+      if(value)nextAnswers[q]=value
+    }
+    return nextAnswers
+  }
+  const targets=form.visual?.copies?.length?[form.visual.target,...form.visual.copies]:[]
+  const [approved,setApproved]=useState('')
+  const consent=JSON.stringify([targets,form.visual?.revision,form.after])
+  const canConfirm=(!targets.length || consent===approved) && editable && !editingQuestions && (t.training || visual) && !marked && !missing.length && checks.length>0 &&
+    [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim()) &&
+    (!color || /^#[0-9a-f]{6}$/i.test(form.after))
+  const dirty=editingQuestions || JSON.stringify(form)!==JSON.stringify(fields(t))
+  const locked=Boolean(busy)
+  const rebuild=editable && t.training && !visual && !form.anchor && !missing.length && !form.after && !!t.questions.length
+  const statusText:Record<string,string>={
+    draft: t.forbidden?(t.scope_clarification?.forbidden_reason || 'Запрос запрещён. Удаление, публикация и команды недоступны.'):
+      missing.length?'Уточните детали у заказчика и внесите ответы ниже.':
+      !canConfirm && t.training && !visual?'Ещё не определена точная правка. Уточните результат или выберите элемент на сайте.':
+      !t.training && !visual?'Укажите место правки через «Выбрать на сайте».':'Проверьте объём правки и подтвердите карточку.',
+    confirmed:'Карточка подтверждена. Можно передать её агенту.',
+    rejected:'Попытка возвращена. При повторном запуске агент получит ваш комментарий.',
+    in_progress:'Агент готовит предложение. Рабочий сайт не меняется.',
+    review:'Черновик готов. Сравните его с рабочей версией и примите решение.',
+    accepted:'Правка принята. Ниже показана текущая рабочая версия сайта.',
+    rolled_back:'Правка отменена. Ниже показана текущая рабочая версия сайта.',
+    declined:t.decline_reason
+  }
+  function field(key:'title'|'page'|'change'|'expected_result'|'before'|'after',label:string,hint='',lines=0) {
+    const props={value:form[key], placeholder:hint, required:true, 'aria-label':label,disabled:locked,
+      onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>setForm({...form,[key]:e.target.value})}
+    return <div className="task-field">
+      <label htmlFor={key}>{label}<span>*</span></label>
+      {lines?<textarea id={key} rows={lines} {...props}/>:<input id={key} {...props}/>}
+    </div>
+  }
+  const waitingForScope=Boolean((t as Task & {scope_extension?: ScopeExtensionState}).scope_extension?.has_pending)
+  const chat=!waitingForScope && t.request_mode==='free' && !t.forbidden && (pending || t.status==='confirmed')
+  const scope=targets.length>0 && <div className="scope-list">
+            <strong>Одна замена в {targets.length} местах</strong>
+            {targets.map(item=><div key={item}>{item.slice(0,item.lastIndexOf('/'))} · №{Number(item.split('/').at(-1))+1}</div>)}
+            <label><input type="checkbox" checked={consent===approved} disabled={locked}
+              onChange={e=>setApproved(e.target.checked?consent:'')}/> Разрешаю замену во всех перечисленных местах</label>
+          </div>
+  if(chat && !expanded){
+    const recommended=t.dialogue.at(-1)?.tool
+    const saveSelection=(next:Edit)=>{
+      setPicking(false)
+      const answers={...next.answers}
+      // Only carry concrete choices from the preview into standard questions.
+      if((next.visual || next.visual_edits?.length) && !t.journal.some(e=>e.kind==='questions_edited')){
+        for(const q of t.questions){
+          if(answers[q]?.trim())continue
+          const value=/^Что именно изменить и как проверить/.test(q)?next.expected_result:suggestion(q,next)
+          if(value)answers[q]=value
+        }
+      }
+      submit('save',{...next,answers})
+    }
+    return <>
+      <FreeChat task={t} prefix={home.preview} test={home.mode==='test'} busy={busy} ready={canConfirm}
+        scope={scope} pick={()=>setPicking(true)} open={toggleCard}
+        confirm={preview=>submit(preview?'confirm-preview':'confirm',{...card,approved_targets:targets})} submit={submit}
+        answer={message=>submit('save',{...card,answers:{...form.answers,[missing[0]]:message}})}/>
+      {picking && <VisualPicker task={t} prefix={home.preview} form={form} recommended={recommended}
+        close={()=>setPicking(false)} apply={saveSelection}/>}
+    </>
+  }
+  const openPicker=(mode?:PickerMode)=>{
+    setPickerMode(mode)
+    setPicking(true)
+  }
+  const applyVisual=(next:Edit)=>{
+    const answers=autoFillAnswers(next)
+    if(!manual)setManual(form)
+    setForm({...next,answers})
+    setPicking(false)
+    setPickerMode(undefined)
+  }
+  const activeMode=activeModeOf(form)
+  const hasConcreteEdit=Boolean(!marked && (visual || (form.before.trim() && form.after.trim())))
+  const hasSelection=Boolean(hasConcreteEdit || form.anchor)
+  const activeTypeLabel=form.visual_edits?.length ? 'Правок в списке: '+form.visual_edits.length :
+    form.visual ? (EFFECT_TITLES[form.visual.effect] || 'Правка')
+    : hasConcreteEdit ? (EFFECT_TITLES[form.operation] || 'Правка')
+    : marked ? 'Не выбрано действие' : ''
+  const isHexColor=/^#[0-9a-f]{6}$/i.test(form.after.trim())
+  const isImageEdit=(form.visual?.effect==='image' || form.visual?.effect==='background-image') && Boolean(form.after.trim())
+  const isPixelMove=form.visual?.effect==='move'
+  const effectiveAnswers=hasConcreteEdit ? autoFillAnswers(form) : form.answers
+  const unresolvedQuestions=t.questions.filter(q=>!effectiveAnswers[q]?.trim())
+  const confirmReady=(!targets.length || consent===approved) && editable && !editingQuestions && (t.training || visual) && hasConcreteEdit && !unresolvedQuestions.length && checks.length>0 &&
+    [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim()) &&
+    (!color || /^#[0-9a-f]{6}$/i.test(form.after))
+  const nextBlocker = !hasSelection ? 'Нажмите «Выбрать на сайте» или выберите тип правки выше'
+    : marked ? 'Выберите, что именно сделать с этим элементом (цвет, текст или перемещение)'
+    : editingQuestions ? 'Сохраните изменённые вопросы в черновик'
+    : unresolvedQuestions.length ? `Ответьте на уточняющий вопрос слева (${unresolvedQuestions.length})`
+    : targets.length && consent!==approved ? 'Подтвердите замену во всех выбранных местах'
+    : !checks.length ? 'Добавьте хотя бы один пункт проверки перед приёмкой'
+    : !confirmReady ? 'Проверьте обязательные поля в «Название и детали задачи»'
+    : ''
+  const previewPrefix = home.preview + previewBase(t.live_preview_url)
+  const updateCheck=(idx:number,val:string)=>setForm({
+    ...form,
+    acceptance_checks: form.acceptance_checks.map((item,i)=>i===idx?val:item)
+  })
+  const removeCheck=(idx:number)=>setForm({
+    ...form,
+    acceptance_checks: form.acceptance_checks.filter((_,i)=>i!==idx)
+  })
+  const addCheck=()=>{
+    const text=newCheck.trim()
+    if(!text)return
+    setForm({...form, acceptance_checks:[...form.acceptance_checks.filter(s=>s.trim()), text]})
+    setNewCheck('')
+  }
+  const showLeftQuestions = editable && t.questions.length > 0 && (!hasConcreteEdit || unresolvedQuestions.length > 0)
+  const leftQuestions = hasConcreteEdit ? visibleQuestions.filter(q => !effectiveAnswers[q]?.trim()) : visibleQuestions
+  return <div className="workspace workspace-active">
+    <section className="chat-panel">
+      <div className="discussion">
+        <div className="user-message">
+          <div className="message-author">Заказчик · {t.source_message_id || 'Заявка №'+t.id} · {time(t.created_at)}</div>
+          <p>{t.source_message}</p>
+          <ChatPhoto base={previewPrefix} path={t.request_photo}/>
+        </div>
+        <div className="assistant-message">
+          <div className="message-author"><Bot size={16}/>ХИХИШНИКИ · Задача №{t.id}</div>
+          <p>{statusText[t.status]}</p>
+          {editable && canConfirm && !visual && !fixed && <blockquote>{form.change}</blockquote>}
+          {rebuild && !dirty && <button className="header-button" disabled={locked}
+            onClick={()=>submit('clarify',{answers:t.answers})}>Собрать карточку заново</button>}
+          <ClarifyScope task={t} busy={busy} submit={submit} openTask={openTask}/>
+          {editable && !visual && !form.anchor && t.questions.length>0 && <>
+            <small>{aiQuestions ? 'Вопросы уточнителя Qwen' : 'Уточнения к заявке'}
+              {t.page==='Каталог' && ' · Главная страница — каталог'}
+              {t.before && !fixed && ' · Кнопка «'+t.before+'»'}
+            </small>
+            {home.mode!=='test' && missing.length>0 && <>
+              <button className="header-button" disabled={locked || dirty}
+                onClick={()=>submit('questions',{})}><Bot/>{aiQuestions?'Обновить вопросы':'Уточнить с Qwen'}</button>
+              {dialogue && !allQuestions && <small>Ответьте на текущий вопрос. Кнопка «Ответить и продолжить» сохранит ответ и запросит следующий вопрос у Qwen.</small>}
+              <small>{dirty?'Сначала сохраните черновик или учтите ответы.':
+                'Уточнитель получит сообщение, темы вопросов и сохранённые ответы. Файлы сайта останутся в кабинете.'}</small>
+            </>}
+            {t.helper_reply?.startsWith('Ответы учтены') && <small>{t.helper_reply}</small>}
+          </>}
+          {editable && dialogue && nextQuestion && t.questions.length>1 &&
+            <button className="quiet" onClick={()=>setAllQuestions(!allQuestions)} disabled={locked}>
+              {allQuestions?'По одному вопросу':'Все вопросы · '+t.questions.length}</button>}
+          {showLeftQuestions && <div className="questions">{leftQuestions.map(q=>
+            <div key={q}><label>{t.question_labels?.[q] || q}<input value={form.answers[q]||''} placeholder="Ответ модератора"
+              disabled={locked} onChange={e=>setForm({...form,answers:{...form.answers,[q]:e.target.value}})}/></label>
+              {suggestion(q) && !form.answers[q]?.trim() && <button className="pick-answer" disabled={locked}
+                onClick={()=>setForm({...form,answers:{...form.answers,[q]:suggestion(q)}})}>
+                Подставить · {suggestion(q)}</button>}
+            </div>
+          )}</div>}
+          {editable && (t.request_mode==='free' || aiQuestions) && !form.anchor && !visual && t.questions.length>0 &&
+            <button className="header-button" disabled={locked || editingQuestions || !dirty || !Object.values(form.answers).some(a=>a.trim()) ||
+              JSON.stringify({...form,answers:t.answers})!==JSON.stringify(fields(t))}
+              onClick={()=>submit(dialogue && !allQuestions && missing.length?'continue':'clarify',{answers:form.answers})}>
+              {dialogue && !allQuestions && missing.length?'Ответить и продолжить':'Учесть ответы в карточке'}</button>}
+        </div>
+        {last && <div className="assistant-message">
+          <div className="message-author">Попытка №{last.number} · {names[last.mode]} · {time(last.created_at)}</div>
+          <p>{names[last.decision]} · {last.summary}</p>
+          {last.comment && <blockquote>{last.comment}</blockquote>}
+          <div className="buttons">
+            {t.status==='review' && <button className="result-accept" disabled={locked} onClick={review}><Eye/>Сравнить версии</button>}
+            <button className="header-button" disabled={locked} onClick={journal}><Clock/>Все попытки</button>
+          </div>
+        </div>}
+        {['accepted','rolled_back'].includes(t.status) && <>
+          <div className="buttons">
+            <a
+              className="header-button"
+              style={{ textDecoration: 'none' }}
+              href={previewUrl(home.preview, t.live_preview_url, t)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <ExternalLink size={15}/>Открыть сайт в новой вкладке
+            </a>
+          </div>
+          <LivePreviewFrame src={previewUrl(home.preview,t.live_preview_url,t)}/>
+        </>}
+      </div>
+    </section>
+    <section className="task-panel">
+      <div className="task-header row-between">{chat?
+        <button className="header-button" disabled={dirty || locked} onClick={toggleCard}>Вернуться в чат</button>:'Карточка задачи и уточнения'}
+        <span className={'state '+t.status}>{names[t.status]}</span>
+      </div>
+      <div className="task-form">
+        <ScopeExtension task={t} busy={busy} submit={submit}/>
+        {editable ? <>
+          {picking && <VisualPicker task={t} prefix={home.preview} form={form} initialMode={pickerMode}
+            close={()=>{setPicking(false);setPickerMode(undefined)}} apply={applyVisual}/>}
+
+          {/* Зона 1 · Правка на сайте */}
+          <section className="card-section">
+            <div className="card-section-head">
+              <h3>Правка на сайте</h3>
+              {activeTypeLabel && <span className={'card-chip '+(hasConcreteEdit?'card-chip-ready':'card-chip-warn')}>{activeTypeLabel}</span>}
+            </div>
+
+            <div className="tool-tiles" role="group" aria-label="Тип правки">
+              {QUICK_TOOLS.map(([mode,label,Icon])=>(
+                <button key={mode} type="button" className="tool-tile" disabled={locked}
+                  aria-pressed={activeMode===mode} onClick={()=>openPicker(mode)}>
+                  <Icon size={14}/><span>{label}</span>
+                </button>
+              ))}
+            </div>
+
+            {hasSelection ? <div className="selection-preview">
+              <div className="selection-row">
+                <span className="selection-key">Страница</span>
+                <span className="selection-val">{form.page || '—'}</span>
+              </div>
+              <div className="selection-row">
+                <span className="selection-key">Элемент</span>
+                <span className="selection-val">{form.before || form.anchor?.label || '—'}</span>
+              </div>
+              {hasConcreteEdit && <div className="selection-row">
+                <span className="selection-key">Станет</span>
+                <span className="selection-val selection-after">
+                  {isHexColor ? <><span className="color-dot" style={{backgroundColor:form.after.trim()}}/><code>{form.after.trim()}</code></>
+                    : isImageEdit ? <><img className="selection-thumb" src={previewPrefix+pagePath(form.after.trim())} alt=""/><span>{form.after.trim()}</span></>
+                    : isPixelMove ? <code className="coord-pill">{form.after.trim()}</code>
+                    : <span>{form.after.trim()}</span>}
+                </span>
+              </div>}
+              <div className="selection-actions">
+                <button type="button" className="header-button" disabled={locked} onClick={()=>openPicker(activeMode)}>
+                  <MousePointer2 size={14}/>{marked ? 'Выбрать, что изменить' : 'Изменить на сайте'}
+                </button>
+                {manual && <button type="button" className="quiet" disabled={locked} onClick={()=>{
+                  setForm({...manual,answers:form.answers});setManual(null)
+                }}>Отменить</button>}
+                {!manual && form.anchor && !form.scope_change && <button type="button" className="quiet" disabled={locked}
+                  onClick={()=>setForm({...form,anchor:null})}>Сбросить</button>}
+              </div>
+            </div> : <button type="button" className="pick-launch" disabled={locked} onClick={()=>openPicker()}>
+              <MousePointer2 size={18}/><span>Выбрать на сайте
+                <small>Укажите элемент кликом и посмотрите примерку</small>
+              </span><ChevronRight size={17}/>
+            </button>}
+
+            {scope}
+            {form.scope_change && <p className="card-inline-warn">Правка отличается от исходного шаблона — сверьте с заказчиком.</p>}
+          </section>
+
+          {/* Зона 2 · Критерии приёмки и доп. поля */}
+          <section className="card-section">
+            <div className="card-section-head">
+              <h3>Что проверим перед приёмкой</h3>
+              {checks.length > 0 && <span className="card-chip card-chip-ready">{checks.length}</span>}
+            </div>
+
+            <div className="checklist-editor">
+              {form.acceptance_checks.map((item,idx)=>(
+                <div key={idx} className="checklist-row">
+                  <CheckCircle2 size={14} className="icon-ok"/>
+                  <input disabled={locked} aria-label={`Пункт проверки ${idx+1}`} value={item}
+                    placeholder="Например: на карточке написано «500 ₽»"
+                    onChange={e=>updateCheck(idx,e.target.value)}/>
+                  <button type="button" className="checklist-remove" aria-label="Удалить пункт" disabled={locked}
+                    onClick={()=>removeCheck(idx)}><X size={13}/></button>
+                </div>
+              ))}
+              <div className="checklist-add">
+                <input disabled={locked} value={newCheck} placeholder="Например: на карточке написано «500 ₽»"
+                  onChange={e=>setNewCheck(e.target.value)}
+                  onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addCheck()}}}/>
+                <button type="button" className="header-button" disabled={locked || !newCheck.trim()} onClick={addCheck}>
+                  <Plus size={14}/>
+                </button>
+              </div>
+            </div>
+
+            <details className="card-details">
+              <summary>
+                <span>Название и детали задачи</span>
+                <small>{form.title.trim() || 'заполнится само'}</small>
+              </summary>
+              <div className="card-details-body">
+                <div className="task-row">
+                  {field('title','Название задачи','Сформируется автоматически')}
+                  {field('page','Страница',t.training?'Каталог':'Выберите на сайте')}
+                </div>
+                {field('change','Что изменить','Краткое описание правки',2)}
+                {field('expected_result','Ожидаемый результат','Что увидит посетитель?',2)}
+                {!marked && <div className="task-row">
+                  {field('before',visual?'Выбранный элемент':fixed?'Было':'Текущее значение')}
+                  {field('after',visual?'Новое значение':fixed?'Стало':color?'Цвет фона':'Новое значение',color?'#FF9D24':'',form.visual?.effect==='block'?4:0)}
+                </div>}
+                {t.questions.length > 0 && <div className="card-subdetails">
+                  <strong>Вопросы уточнения ({t.questions.length+extra.length})</strong>
+                  {t.questions.map((q,i)=><div className="task-field" key={q}>
+                    <label>Вопрос {i+1}<input disabled={locked} maxLength={240}
+                      value={edits[q]??t.question_labels?.[q]??q}
+                      onChange={e=>setEdits({...edits,[q]:e.target.value})}/></label>
+                  </div>)}
+                  {extra.map((q,i)=><div className="task-field" key={i}>
+                    <label>Новый вопрос {i+1}<input disabled={locked} maxLength={240} value={q}
+                      onChange={e=>setExtra(extra.map((s,j)=>j===i?e.target.value:s))}/></label>
+                  </div>)}
+                  <div className="buttons">
+                    <button type="button" className="quiet" disabled={locked || extra.length>=12} onClick={()=>setExtra([...extra,''])}>+ Добавить вопрос</button>
+                    {editingQuestions && <button type="button" className="quiet" disabled={locked} onClick={()=>{setExtra([]);setEdits({})}}>Отменить правки</button>}
+                  </div>
+                </div>}
+              </div>
+            </details>
+          </section>
+
+          {nextBlocker ? <div className="card-readiness is-blocked">
+            <CircleAlert size={15}/><span>{nextBlocker}</span>
+          </div> : <div className="card-readiness is-ready">
+            <CheckCircle2 size={15}/><span>Готово к подтверждению{t.files.length ? ` · ${t.files.join(', ')}` : ''}</span>
+          </div>}
+
+          <div className="task-footer">
+            <button className="header-button" disabled={locked || !dirty} onClick={()=>submit('save',{...card,answers:effectiveAnswers})}><Save/>Сохранить</button>
+            <button className="task-submit" disabled={locked || !confirmReady} onClick={()=>submit('confirm',{...card,answers:effectiveAnswers,approved_targets:targets})}>Подтвердить карточку</button>
+          </div>
+        </> : <>
+          <CardSummary card={t}/>
+          {canRun && <div className="task-footer">
+            <button className="header-button" disabled={locked} onClick={()=>submit('edit')}><Pencil/>Изменить карточку</button>
+            <button className="task-submit" disabled={locked || waitingForScope} onClick={()=>submit('run')}>
+              <SendHorizontal/>{home.mode==='test'?'Выполнить тест':last?'Повторить попытку':'Передать агенту'}
+            </button>
+          </div>}
+          {t.status==='review' && last && <>
+            <button className="task-submit" disabled={locked} onClick={review}>Открыть правку №{last.number}</button>
+            <details className="return-draft">
+              <summary>Вернуть на доработку без приёмки</summary>
+              <div className="task-field">
+                <label htmlFor="reason">Если черновик устарел, укажите, что перепроверить</label>
+                <input id="reason" maxLength={1500} value={reason} onChange={e=>setReason(e.target.value)}/>
+                <button className="header-button" disabled={locked || reason.trim().length<3}
+                  onClick={()=>submit(last.id+'/reject',{comment:reason})}>Вернуть попытку №{last.number}</button>
+              </div>
+            </details>
+          </>}
+          {t.status==='accepted' && <button className="header-button" disabled={locked} onClick={undo}><Undo2/>Посмотреть откат</button>}
+        </>}
+        {pending && (declining || t.forbidden ? <div className="task-field">
+          <label htmlFor="decline">Причина отказа без запуска агента</label>
+          <input id="decline" value={reason} onChange={e=>setReason(e.target.value)}/>
+          <div className="buttons">
+            <button className="header-button" disabled={locked || reason.trim().length<3}
+              onClick={()=>submit('decline',{reason})}>Подтвердить отказ</button>
+            {!t.forbidden && <button className="header-button" onClick={()=>setDeclining(false)}>Отмена</button>}
+          </div>
+        </div>:<button className="quiet" disabled={locked} onClick={()=>setDeclining(true)}>Отклонить заявку без запуска</button>)}
+      </div>
+    </section>
+  </div>
+}
+
+function LivePreviewFrame({src}:{src:string}){
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(()=>{
+    const el = box.current
+    if(!el) return
+    const size = readPreviewSize() || 1280
+    const update = () => scaleFrame(el, size)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  },[src])
+  return <div className="discussion-viewport" ref={box}>
+    <iframe title="Рабочая версия" sandbox="allow-scripts" src={src} onLoad={()=>{
+      if(box.current) scaleFrame(box.current, readPreviewSize() || 1280)
+    }}/>
+  </div>
+}

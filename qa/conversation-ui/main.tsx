@@ -1,8 +1,8 @@
 import {StrictMode} from 'react'
 import {createRoot} from 'react-dom/client'
-import '../../src/index.css'
-import '../../src/App.css'
-import '../../src/Integration.css'
+import '../../src/styles/index.css'
+import '../../src/styles/app.css'
+import '../../src/styles/integration.css'
 import './demo.css'
 import {Demo} from './demo'
 

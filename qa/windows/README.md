@@ -4,7 +4,7 @@
 
 ## Повторить в PowerShell
 
-Понадобятся Git, Edge, Node с npm и Python по [TEAM_START.md](../../TEAM_START.md). Команды выполняются из корня чистой копии. На проверенном ПК стояли Git 2.56.0.windows.4, Python 3.14.8, Node 24.24.0 и npm 11.6.2. Из-за отсутствия npm.cmd в PATH запускали отдельный npm-cli.js той же версии. После публикации `12b70ef` повторили чистое клонирование, npm ci, сборку, создание окружения, pip check и jury.cjs --local.
+Понадобятся Git, Edge, Node с npm и Python по [docs/TEAM_START.md](../../docs/TEAM_START.md). Команды выполняются из корня чистой копии. На проверенном ПК стояли Git 2.56.0.windows.4, Python 3.14.8, Node 24.24.0 и npm 11.6.2. Из-за отсутствия npm.cmd в PATH запускали отдельный npm-cli.js той же версии. После публикации `12b70ef` повторили чистое клонирование, npm ci, сборку, создание окружения, pip check и jury.cjs --local.
 
 ```powershell
 npm.cmd ci
@@ -39,7 +39,7 @@ node qa/windows/sites.cjs --chat
 node qa/windows/sites.cjs --auto
 .\backend\.venv\Scripts\python.exe -B qa/windows/legacy_zip.py
 node qa/windows/legacy.cjs
-node smoke.cjs --edge
+node qa/smoke.cjs --edge
 ```
 
 | Сценарий | Что проверяет |

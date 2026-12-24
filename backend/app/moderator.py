@@ -801,7 +801,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             task = tasks._get_task_or_404(db, tid)
             current = status(task)
             require(task.status == "draft" and not forbidden(task.source_message)
-                    and not current["visual"] and not current["anchor"])
+                    and not current["visual"] and not current["visual_edits"] and not current["anchor"])
             answers = {current["question_labels"].get(q, q): current["answers"][q]
                        for q in task.questions if current["answers"].get(q, "").strip()}
             pending = [q for q in task.questions if not current["answers"].get(q, "").strip()]
@@ -829,7 +829,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             t = tasks._get_task_or_404(db, tid)
             current = status(t)
             require(t.status=="draft" and not forbidden(t.source_message)
-                    and not current["visual"] and not current["anchor"],
+                    and not current["visual"] and not current["visual_edits"] and not current["anchor"],
                     "Уточняйте задачу до выбора правки.")
             require(set(body.answers) <= set(t.questions))
             answers = {**current["answers"], **body.answers}
@@ -1091,17 +1091,17 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             with SessionLocal() as db:
                 response = serve_live_project_preview(owner, name, db)
                 if pick and name.lower().endswith((".html", ".htm")):
-                    bridge = (BACKEND_DIR / "app" / "picker.js").read_bytes()
+                    bridge = (BACKEND_DIR / "app" / "preview_scripts" / "picker.js").read_bytes()
                     html = response.body + b"<script>" + bridge + b"</script>"
                     return Response(html, media_type="text/html", headers=PREVIEW_HEADERS)
         else:
             response = serve_staging_preview(owner, name)
         if compare and name.lower().endswith((".html", ".htm")):
-            bridge = (BACKEND_DIR / "app" / "compare.js").read_bytes()
+            bridge = (BACKEND_DIR / "app" / "preview_scripts" / "compare.js").read_bytes()
             return Response(response.body + b"<script>" + bridge + b"</script>",
                             media_type="text/html", headers=PREVIEW_HEADERS)
         if measure and name.lower().endswith((".html", ".htm")):
-            bridge = (BACKEND_DIR / "app" / "measure.js").read_bytes()
+            bridge = (BACKEND_DIR / "app" / "preview_scripts" / "measure.js").read_bytes()
             return Response(response.body + b"<script>" + bridge + b"</script>",
                             media_type="text/html", headers=PREVIEW_HEADERS)
         return response
