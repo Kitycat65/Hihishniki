@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import {
-  ArrowLeft, ArrowRight, CheckCircle2, Clock, ExternalLink, FileCheck2,
-  GitBranch, GitCommitHorizontal, History, MessagesSquare, RotateCcw, Undo2, RefreshCw
+  ArrowLeft, ArrowRight, Bot, CheckCircle2, Clock, ExternalLink,
+  GitBranch, GitCommitHorizontal, RefreshCw, RotateCcw, Undo2, UserCheck
 } from 'lucide-react'
-import { api, names, previewUrl, time, type Attempt, type Card, type Site, type Task } from './api'
+import { api, names, previewUrl, time, type Card, type Site, type Task } from './api'
 import './Journal.css'
 
 export type ProjectJournalEntry = {
@@ -18,6 +18,19 @@ export type ProjectJournalEntry = {
   created_at: string
   is_current: boolean
   source_origin: string
+}
+
+type ProjectEvent = {
+  id: string
+  role: 'admin' | 'ai'
+  actor_label: string
+  event_type: string
+  summary: string
+  task_id: number | null
+  task_title: string
+  task_status: string
+  linked_task_id: number | null
+  created_at: string
 }
 
 type CommitDiff = {
@@ -49,43 +62,49 @@ type Props = {
   site: Site
   prefix: string
   task?: Task
-  initialTab?: 'tree' | 'task'
+  initialTab?: 'tree' | 'events'
   close: () => void
-  compare: (attempt: Attempt) => void
   openTask: (id: number) => void
 }
 
-export default function Journal({site, prefix, task, initialTab = 'tree', close, compare, openTask}: Props) {
-  const [tab, setTab] = useState<'tree' | 'task'>(initialTab === 'task' && task ? 'task' : 'tree')
+export default function Journal({site, prefix, task, initialTab = 'tree', close, openTask}: Props) {
+  const [tab, setTab] = useState<'tree' | 'events'>(initialTab)
   const [entries, setEntries] = useState<ProjectJournalEntry[]>([])
+  const [events, setEvents] = useState<ProjectEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [filter, setFilter] = useState<'all' | 'accepted' | 'rollbacks'>('all')
+  const [treeFilter, setTreeFilter] = useState<'all' | 'accepted' | 'rollbacks'>('all')
+  const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'ai'>('all')
+  const [taskFilter, setTaskFilter] = useState<string>('all')
   const [selectedHash, setSelectedHash] = useState<string>('')
   const [flashHash, setFlashHash] = useState<string>('')
   const [diffData, setDiffData] = useState<CommitDiff | null>(null)
   const [diffLoading, setDiffLoading] = useState(false)
   const [diffError, setDiffError] = useState('')
 
-  function loadTree() {
+  function loadAll() {
     setLoading(true)
     setLoadError('')
-    api<ProjectJournalEntry[]>(`projects/${site.slug}/journal`)
-      .then(list => {
-        setEntries(list)
-        if (list.length) {
-          const latest = list[list.length - 1]
-          setSelectedHash(prev => list.some(e => e.commit_hash === prev) ? prev : latest.commit_hash)
+    Promise.all([
+      api<ProjectJournalEntry[]>(`projects/${site.slug}/journal`),
+      api<ProjectEvent[]>(`projects/${site.slug}/events`),
+    ])
+      .then(([treeList, eventList]) => {
+        setEntries(treeList)
+        setEvents(eventList)
+        if (treeList.length) {
+          const latest = treeList[treeList.length - 1]
+          setSelectedHash(prev => treeList.some(e => e.commit_hash === prev) ? prev : latest.commit_hash)
         } else {
           setSelectedHash('')
         }
       })
-      .catch(e => setLoadError(e instanceof Error ? e.message : 'Не удалось загрузить историю версий.'))
+      .catch(e => setLoadError(e instanceof Error ? e.message : 'Не удалось загрузить журнал проекта.'))
       .finally(() => setLoading(false))
   }
 
   useEffect(() => {
-    loadTree()
+    loadAll()
   }, [site.slug, task?.status, task?.journal.length])
 
   useEffect(() => {
@@ -108,18 +127,35 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
   entries.forEach((e, idx) => versionMap.set(e.commit_hash, idx + 1))
 
   const ordered = entries.slice().reverse()
-  const filtered = ordered.filter(e => {
-    if (filter === 'accepted') return e.event === 'accepted'
-    if (filter === 'rollbacks') return e.event === 'rolled_back' || e.event === 'rollback_undone'
+  const filteredTree = ordered.filter(e => {
+    if (treeFilter === 'accepted') return e.event === 'accepted'
+    if (treeFilter === 'rollbacks') return e.event === 'rolled_back' || e.event === 'rollback_undone'
     return true
   })
+
+  const taskOptions = Array.from(
+    new Map(
+      events
+        .filter(e => e.task_id !== null)
+        .map(e => [e.task_id!, e.task_title || `Задача №${e.task_id}`])
+    ).entries()
+  ).sort((a, b) => b[0] - a[0])
+
+  const filteredEvents = events.filter(e => {
+    if (roleFilter !== 'all' && e.role !== roleFilter) return false
+    if (taskFilter !== 'all' && String(e.task_id ?? '') !== taskFilter) return false
+    return true
+  })
+
+  const adminCount = events.filter(e => e.role === 'admin').length
+  const aiCount = events.filter(e => e.role === 'ai').length
   const selectedEntry = entries.find(e => e.commit_hash === selectedHash) || null
   const acceptedCount = entries.filter(e => e.event === 'accepted').length
   const rollbackCount = entries.filter(e => e.event === 'rolled_back' || e.event === 'rollback_undone').length
   const liveUrl = task ? previewUrl(prefix, task.live_preview_url, task) : `${prefix}/preview/live/${site.slug}/index.html`
 
   function jumpToCommit(hash: string) {
-    setFilter('all')
+    setTreeFilter('all')
     setSelectedHash(hash)
     setFlashHash(hash)
     setTimeout(() => {
@@ -128,7 +164,7 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
     setTimeout(() => setFlashHash(''), 1600)
   }
 
-  return <section className="journal-page" aria-label="Журнал и древо изменений">
+  return <section className="journal-page" aria-label="Журнал и древо изменений проекта">
     <div className="journal-topbar">
       <div className="journal-topbar-left">
         <button type="button" className="header-button" onClick={close}>
@@ -137,20 +173,20 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
         <div className="journal-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'tree'} className={tab === 'tree' ? 'active' : ''}
             onClick={() => setTab('tree')}>
-            <GitBranch size={15}/>Древо изменений сайта
+            <GitBranch size={15}/>Древо версий
             <span className="journal-badge">{entries.length}</span>
           </button>
-          {task && <button type="button" role="tab" aria-selected={tab === 'task'} className={tab === 'task' ? 'active' : ''}
-            onClick={() => setTab('task')}>
-            <Clock size={15}/>Журнал задачи №{task.id}
-            <span className="journal-badge">{task.journal.length}</span>
-          </button>}
+          <button type="button" role="tab" aria-selected={tab === 'events'} className={tab === 'events' ? 'active' : ''}
+            onClick={() => setTab('events')}>
+            <Clock size={15}/>Журнал проекта
+            <span className="journal-badge">{events.length}</span>
+          </button>
         </div>
       </div>
       <div className="journal-topbar-right">
-        {tab === 'tree' && <button type="button" className="header-button" onClick={loadTree} disabled={loading}>
+        <button type="button" className="header-button" onClick={loadAll} disabled={loading}>
           <RefreshCw size={14}/>Обновить
-        </button>}
+        </button>
         <a className="header-button" style={{textDecoration: 'none'}} href={liveUrl} target="_blank" rel="noopener noreferrer">
           <ExternalLink size={14}/>Открыть живой сайт
         </a>
@@ -161,13 +197,13 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
       <div className="tree-pane">
         <div className="tree-toolbar">
           <div className="tree-stats">
-            <span className="tree-stat">Сайт: <strong>{site.name}</strong></span>
+            <span className="tree-stat">Проект: <strong>{site.name}</strong></span>
             <span className="tree-stat">Принято: <strong>{acceptedCount}</strong></span>
             <span className="tree-stat">Откатов: <strong>{rollbackCount}</strong></span>
           </div>
           <div className="tree-filters" role="group" aria-label="Фильтр версий">
             {([['all', 'Все'], ['accepted', 'Принятые'], ['rollbacks', 'Откаты']] as const).map(([key, title]) => (
-              <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>{title}</button>
+              <button key={key} type="button" aria-pressed={treeFilter === key} onClick={() => setTreeFilter(key)}>{title}</button>
             ))}
           </div>
         </div>
@@ -176,7 +212,7 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
         {loading && !entries.length && <p className="journal-empty">Загружаем древо коммитов проекта…</p>}
 
         {!loading && <div className="version-tree">
-          {filtered.map(entry => {
+          {filteredTree.map(entry => {
             const ver = versionMap.get(entry.commit_hash) || 0
             const targetVer = entry.reverted_commit ? versionMap.get(entry.reverted_commit) : undefined
             const isSelected = selectedHash === entry.commit_hash
@@ -287,73 +323,71 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
           Пока нет принятых версий в Git-истории сайта. Как только примете первую правку, здесь появятся узлы древа и сравнение с текущей версией.
         </div>}
       </div>
-    </div> : task ? <div className="journal-body">
-      <div className="tree-pane">
-        <div className="tree-toolbar">
-          <div className="tree-stats">
-            <span className="tree-stat">Задача <strong>№{task.id}</strong></span>
-            <span className={'state ' + task.status}>{names[task.status]}</span>
+    </div> : <div className="journal-events-wrap">
+      <div className="tree-toolbar">
+        <div className="tree-stats">
+          <span className="tree-stat">Проект: <strong>{site.name}</strong></span>
+          <span className="actor-chip is-admin"><UserCheck size={13}/>Админ: <strong>{adminCount}</strong></span>
+          <span className="actor-chip is-ai"><Bot size={13}/>ИИ-агент: <strong>{aiCount}</strong></span>
+        </div>
+        <div className="events-controls">
+          <div className="tree-filters" role="group" aria-label="Фильтр по участнику">
+            <button type="button" aria-pressed={roleFilter === 'all'} onClick={() => setRoleFilter('all')}>Все</button>
+            <button type="button" className="filter-admin" aria-pressed={roleFilter === 'admin'} onClick={() => setRoleFilter('admin')}>
+              <UserCheck size={13}/>Админ
+            </button>
+            <button type="button" className="filter-ai" aria-pressed={roleFilter === 'ai'} onClick={() => setRoleFilter('ai')}>
+              <Bot size={13}/>ИИ-агент
+            </button>
           </div>
-          <small style={{color: 'var(--theme-text-muted, #9e8c79)'}}>{Intl.DateTimeFormat().resolvedOptions().timeZone}</small>
-        </div>
-
-        <div className="inspector-card" style={{marginBottom: 16}}>
-          <h3 style={{margin: 0, fontSize: 14, color: 'var(--theme-accent, #ffd196)', display: 'flex', alignItems: 'center', gap: 7}}>
-            <MessagesSquare size={15}/>Исходное сообщение {task.source_message_id}
-          </h3>
-          <small style={{color: 'var(--theme-text-muted, #9e8c79)'}}>{time(task.created_at)}</small>
-          <p style={{margin: 0, whiteSpace: 'pre-wrap'}}>{task.source_message}</p>
-        </div>
-
-        <h3 style={{margin: '0 0 12px', fontSize: 14, color: 'var(--theme-accent, #ffd196)', display: 'flex', alignItems: 'center', gap: 7}}>
-          <Clock size={15}/>Хронология событий ({task.journal.length})
-        </h3>
-        <div className="task-timeline">
-          {task.journal.slice().reverse().map(e => <div key={e.id} className="timeline-step">
-            <time>{time(e.at)}</time>
-            <p>{e.text}</p>
-            {e.linked_task_id && (
-              <button type="button" className="task-jump" style={{marginLeft: 0}} onClick={() => openTask(e.linked_task_id!)}>
-                Открыть связанную заявку №{e.linked_task_id}<ArrowRight size={12}/>
-              </button>
-            )}
-          </div>)}
+          {taskOptions.length > 0 && (
+            <select className="events-task-select" aria-label="Фильтр по задаче" value={taskFilter}
+              onChange={e => setTaskFilter(e.target.value)}>
+              <option value="all">Все задачи проекта</option>
+              {taskOptions.map(([id, title]) => (
+                <option key={id} value={String(id)}>№{id} · {title.slice(0, 48)}</option>
+              ))}
+            </select>
+          )}
         </div>
       </div>
 
-      <div className="inspector-pane">
-        <div className="inspector-card" style={{marginBottom: 16}}>
-          <div className="row-between">
-            <h3 style={{margin: 0, fontSize: 14, color: 'var(--theme-accent, #ffd196)', display: 'flex', alignItems: 'center', gap: 7}}>
-              <History size={15}/>Попытки агента ({task.attempts.length})
-            </h3>
-          </div>
-          {!task.attempts.length && <p style={{margin: 0, color: 'var(--theme-text-muted, #a89683)', fontSize: 13}}>Агент ещё не запускался по этой задаче.</p>}
-          {task.attempts.map(a => <article key={a.id} style={{borderTop: '1px solid var(--theme-border, #2f251b)', paddingTop: 12}}>
-            <div className="row-between">
-              <strong>Попытка №{a.number}</strong>
-              <span className={'state ' + a.decision}>{names[a.decision] || a.decision}</span>
+      {loadError && <div role="alert" className="task-notice notice-warning">{loadError}</div>}
+      {loading && !events.length && <p className="journal-empty">Загружаем журнал событий проекта…</p>}
+      {!loading && !filteredEvents.length && <p className="journal-empty">По выбранным фильтрам событий пока нет.</p>}
+
+      {!loading && filteredEvents.length > 0 && <div className="project-feed">
+        {filteredEvents.map(ev => {
+          const isAi = ev.role === 'ai'
+          return <article key={ev.id} className={`feed-card ${isAi ? 'is-ai' : 'is-admin'}`}>
+            <div className={`feed-avatar ${isAi ? 'is-ai' : 'is-admin'}`} aria-hidden="true">
+              {isAi ? <Bot size={17}/> : <UserCheck size={17}/>}
             </div>
-            <div className="meta">{names[a.mode] || a.mode}{a.version ? ' · Карточка №' + a.version : ''} · {time(a.started_at)}</div>
-            <p style={{margin: '6px 0'}}>{a.summary}</p>
-            {a.comment && <blockquote>{a.comment}</blockquote>}
-            {a.file_diffs.length > 0 && <button className="header-button" onClick={() => compare(a)}>Сравнить код №{a.number}</button>}
-          </article>)}
-        </div>
-
-        <div className="inspector-card">
-          <h3 style={{margin: 0, fontSize: 14, color: 'var(--theme-accent, #ffd196)', display: 'flex', alignItems: 'center', gap: 7}}>
-            <FileCheck2 size={15}/>Карточка задачи и версии ({task.versions.length})
-          </h3>
-          <CardSummary card={task}/>
-          {task.versions.length > 0 && <div className="versions">
-            {task.versions.map((v, i) => <details key={i}>
-              <summary>Версия №{i + 1} · {v.confirmed ? 'Подтверждена' : 'Черновик'} · {time(v.at)}</summary>
-              <CardSummary card={v.card}/>
-            </details>)}
-          </div>}
-        </div>
-      </div>
-    </div> : null}
+            <div className="feed-content">
+              <div className="feed-head">
+                <span className={`actor-chip ${isAi ? 'is-ai' : 'is-admin'}`}>
+                  {isAi ? <Bot size={12}/> : <UserCheck size={12}/>}
+                  {ev.actor_label}
+                </span>
+                {ev.task_id !== null && (
+                  <button type="button" className="feed-task-pill" onClick={() => openTask(ev.task_id!)}>
+                    Задача №{ev.task_id}{ev.task_title ? ` · ${ev.task_title.slice(0, 46)}` : ''}
+                    {ev.task_status && names[ev.task_status] ? ` (${names[ev.task_status]})` : ''}
+                    <ArrowRight size={12}/>
+                  </button>
+                )}
+                <time className="tree-card-time">{time(ev.created_at)}</time>
+              </div>
+              <p className="feed-text">{ev.summary}</p>
+              {ev.linked_task_id && (
+                <button type="button" className="task-jump" style={{marginLeft: 0}} onClick={() => openTask(ev.linked_task_id!)}>
+                  Открыть связанную заявку №{ev.linked_task_id}<ArrowRight size={12}/>
+                </button>
+              )}
+            </div>
+          </article>
+        })}
+      </div>}
+    </div>}
   </section>
 }

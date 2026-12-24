@@ -330,6 +330,7 @@ def create_app(editor, access, port=8765, *, defense=False):
     # Only route selected project operations through the authenticated cabinet.
     for path, handler in (("stats", project_api.get_project_stats),
                           ("journal", project_api.get_change_journal),
+                          ("events", project_api.get_project_events),
                           ("diff/{commit_hash}", project_api.diff_commit_against_current),
                           ("", project_api.get_project)):
         app.add_api_route("/api/projects/{project_key}" + ("/" + path if path else ""),
