@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import FreeChat from './FreeChat'
 import VisualPicker from './VisualPicker'
+import ScopeExtension from './scope-extension/ScopeExtension'
+import type { ScopeExtensionState } from './scope-extension/types'
 import { MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save } from 'lucide-react'
 import { names, previewUrl, time, type Edit, type Home, type Task } from './api'
 import { CardSummary } from './Journal'
@@ -177,6 +179,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
         <span className={'state '+t.status}>{names[t.status]}</span>
       </div>
       <div className="task-form">
+        <ScopeExtension task={t} busy={busy} submit={submit}/>
         {editable ? <>
           <button className="pick-launch" disabled={locked} onClick={()=>setPicking(true)}>
             <MousePointer2 size={20}/><span>{visual || form.anchor?'Изменить выбор':'Выбрать на сайте'}
@@ -252,7 +255,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
           <CardSummary card={t}/>
           {canRun && <div className="task-footer">
             <button className="header-button" disabled={locked} onClick={()=>submit('edit')}><Pencil/>Изменить карточку</button>
-            <button className="task-submit" disabled={locked} onClick={()=>submit('run')}>
+            <button className="task-submit" disabled={locked || Boolean((t as Task & {scope_extension?: ScopeExtensionState}).scope_extension?.has_pending)} onClick={()=>submit('run')}>
               <SendHorizontal/>{home.mode==='test'?'Выполнить тест':last?'Повторить попытку':'Передать агенту'}
             </button>
           </div>}

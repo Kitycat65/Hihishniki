@@ -1,0 +1,264 @@
+.scope-ext {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.scope-ext-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 157, 36, 0.32);
+  background: rgba(255, 157, 36, 0.08);
+  color: #f4ece2;
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+
+.scope-ext-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 157, 36, 0.36);
+  background: rgba(24, 21, 18, 0.94);
+}
+
+.scope-ext-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: #ffb85c;
+  font-size: 0.94rem;
+}
+
+.scope-ext-badge {
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 157, 36, 0.16);
+  border: 1px solid rgba(255, 157, 36, 0.42);
+  color: #ffc97e;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.scope-ext-note {
+  margin: 0;
+  color: #d7cdc0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.scope-ext-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.scope-ext-summary-box {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+
+.scope-ext-summary-box span {
+  display: block;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #b4a696;
+  margin-bottom: 4px;
+}
+
+.scope-ext-summary-box strong {
+  display: block;
+  color: #fff6ea;
+  font-size: 0.83rem;
+  word-break: break-word;
+}
+
+.scope-ext-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scope-ext-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.scope-ext-item:hover {
+  border-color: rgba(255, 157, 36, 0.4);
+  background: rgba(255, 157, 36, 0.06);
+}
+
+.scope-ext-item input[type='checkbox'] {
+  margin-top: 3px;
+  accent-color: #ff9d24;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.scope-ext-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.scope-ext-item-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: #fff6ea;
+  font-size: 0.86rem;
+  word-break: break-word;
+}
+
+.scope-ext-new-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 157, 36, 0.18);
+  color: #ffc574;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.scope-ext-context {
+  color: #b7aa9b;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.scope-ext-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.scope-ext-field label {
+  font-size: 0.84rem;
+  color: #e6dcd0;
+  font-weight: 500;
+}
+
+.scope-ext-field input,
+.scope-ext-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(12, 11, 10, 0.88);
+  color: #fff8ee;
+  padding: 9px 11px;
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.scope-ext-field input:focus-visible,
+.scope-ext-field textarea:focus-visible,
+.scope-ext-primary:focus-visible,
+.scope-ext-secondary:focus-visible,
+.scope-ext-item input[type='checkbox']:focus-visible {
+  outline: 2px solid #ff9d24;
+  outline-offset: 2px;
+}
+
+.scope-ext-error {
+  color: #ffb4a2;
+  font-size: 0.83rem;
+}
+
+.scope-ext-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.scope-ext-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 157, 36, 0.55);
+  background: linear-gradient(180deg, #ffab3d 0%, #f08911 100%);
+  color: #16110c;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.scope-ext-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.scope-ext-primary:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.scope-ext-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f3ece2;
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.scope-ext-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  transform: translateY(-1px);
+}
+
+.scope-ext-primary:disabled,
+.scope-ext-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .scope-ext-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .scope-ext-primary,
+  .scope-ext-secondary {
+    width: 100%;
+  }
+}
