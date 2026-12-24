@@ -96,17 +96,33 @@ def targets(files, name):
         add(item["kind"], item["selector"], item["text"], content=item.get("content"), canInsert="insert" in item)
     if name == "index.html" and 'catalog.js' in files and 'container.appendChild(card)' in source:
         lessons = re.findall(r'\bid:\s*(\d+),\s*title:\s*"([^"]+)"', files["catalog.js"])
-        button = re.search(r"""lesson\.id \+ "'>([^<]+)</a>""", source)
+        button_plain = re.search(r"""lesson\.id \+ "'>([^<]+)</a>""", source)
+        button_map = re.search(
+            r"""lesson\.id \+ "'>" \+ \(\((\{[^}]*\})\)\[lesson\.id\] \|\| ("[^"]+")\) \+ "</a>\"""",
+            source,
+        )
+        default_btn = None
+        per_lesson_btn: dict[str, str] = {}
+        if button_map:
+            import json as _json
+            per_lesson_btn = _json.loads(button_map[1])
+            default_btn = _json.loads(button_map[2])
+        elif button_plain:
+            default_btn = button_plain[1]
         parts = [("h2", "Заголовок", "Название"), (".meta", "Текст", "Дата и место"),
                  (".price", "Текст", "Стоимость")]
-        if button:
-            parts.append(("a.button", "Кнопка", button[1]))
+        if default_btn:
+            parts.append(("a.button", "Кнопка", default_btn))
         for child, kind, title in parts:
             group = "#catalog > .card > " + child
             add(kind, group, title + " · все карточки", count=len(lessons), caption=title)
             for number, lesson in lessons:
                 path = f'#catalog > .card:has(> a[href="lesson.html?id={number}"]) > {child}'
-                add(kind, path, title + " · " + lesson, group=group)
+                if child == "a.button" and default_btn:
+                    cur_btn = per_lesson_btn.get(str(number), default_btn)
+                    add(kind, path, cur_btn + " · " + lesson, group=group, content=cur_btn, lesson_id=int(number))
+                else:
+                    add(kind, path, title + " · " + lesson, group=group)
     if name == "lesson.html" and 'box.innerHTML' in source:
         for path, kind, text in [
             ("h1", "Заголовок", "Название занятия"), ("p:first-of-type", "Текст", "Описание"),
@@ -115,6 +131,7 @@ def targets(files, name):
             ("a[href='index.html']", "Кнопка", "Вернуться в каталог")
         ]:
             add(kind, "#lesson > " + path, text)
+    add("Фон страницы", "body", "Фон всей страницы")
     if len(result)>1500:
         raise Blocked("Слишком много элементов на странице для визуального выбора.")
     for i, item in enumerate(result):
@@ -179,6 +196,34 @@ def replace_literals(card, files, primary):
     original = primary["content"]
     if original.strip() == card["after"].strip():
         raise Blocked("Текст не изменился.")
+    # Точечная замена подписи кнопки одной карточки каталога (генерируется JS-циклом в index.html)
+    if primary.get("lesson_id") is not None and len(ids) == 1 and card["files"] == ["index.html"]:
+        import json as _json
+        source = files["index.html"]
+        lid = str(primary["lesson_id"])
+        safe_val = escape(card["after"].strip(), quote=False)
+        map_re = re.compile(
+            r"""(lesson\.id \+ "')>" \+ \(\((\{[^}]*\})\)\[lesson\.id\] \|\| ("[^"]+")\) \+ "</a>\""""
+        )
+        plain_re = re.compile(r"""(lesson\.id \+ "')>([^<]+)</a>\"""")
+        m_map = map_re.search(source)
+        m_plain = plain_re.search(source)
+        if m_map:
+            mapping = _json.loads(m_map[2])
+            default_label = _json.loads(m_map[3])
+            mapping[lid] = safe_val
+            repl = (
+                f"""{m_map[1]}>" + (({_json.dumps(mapping, ensure_ascii=False)})[lesson.id] || {_json.dumps(default_label, ensure_ascii=False)}) + "</a>\""""
+            )
+            return {"index.html": source[:m_map.start()] + repl + source[m_map.end():]}
+        if m_plain:
+            default_label = m_plain[2]
+            mapping = {lid: safe_val}
+            repl = (
+                f"""{m_plain[1]}>" + (({_json.dumps(mapping, ensure_ascii=False)})[lesson.id] || {_json.dumps(default_label, ensure_ascii=False)}) + "</a>\""""
+            )
+            return {"index.html": source[:m_plain.start()] + repl + source[m_plain.end():]}
+        raise Blocked("Не удалось найти шаблон кнопки каталога в index.html.")
     by_file = {}
     pages = pages_for(files)
     for key in ids:

@@ -1,5 +1,6 @@
 """Loopback-only MVP. Reuses the team's Task, Attempt, audit, Git and preview code."""
 import json
+import re
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -512,6 +513,8 @@ def create_app(editor, access, port=8765, *, defense=False):
             reply=body.message.strip()
             require(not forbidden(reply), "Удаление, команды и публикация недоступны.")
             require(reply or not history)
+            if reply and not re.search(r"[a-zA-Zа-яА-ЯёЁ0-9#]", reply):
+                require(False, "Напишите осмысленный ответ (текст, название элемента или цвет), а не знак препинания.")
             if state["after"] and reply.casefold().strip(" .!") in ("да","ок","окей","подтверждаю","согласен","сделай","запускай"):
                 require(False,"Используйте кнопку подтверждения под описанием правки. Черновик пока не запускался.")
             turns=[task.source_message]+[e["message"] for e in history if e["message"]]
@@ -540,7 +543,8 @@ def create_app(editor, access, port=8765, *, defense=False):
             tool = prior["tool"]
         planned = None
         if generic and tool!="ask" and not (state["training"] and tool in ("style","content")
-                and any("кноп" in m.casefold() or "далее" in m.casefold() for m in turns)):
+                and any("кноп" in m.casefold() or "далее" in m.casefold() for m in turns)
+                and not any(re.search(r"перв\w*|основ\w*|python|вёрстк|скетчинг|нейросет|фото|робот", m, re.I) for m in turns)):
             files = live(slug)
             if state["visual"]:
                 require(state["visual"]["revision"]==snapshot_hash(files),
@@ -570,6 +574,47 @@ def create_app(editor, access, port=8765, *, defense=False):
                     answers={}
                     pending=list(t.questions)
                     response=question
+                    prev_resp = history[-1]["response"] if history else ""
+                    user_asked_meta = bool(reply and "?" in reply)
+                    if (response == prev_resp or user_asked_meta) and editor.mode != "test":
+                        try:
+                            sample_labels = [
+                                item["label"]
+                                for item in targets(files, next(iter(PAGES if state["training"] else files)))
+                                if not item.get("group")
+                            ][:8]
+                            chat_sys = (
+                                "Ты живой и понятный ИИ-ассистент кабинета правок сайта. "
+                                "Ответь человеку по-русски на его последнюю реплику коротко (1–3 предложения), без повтора прошлых фраз. "
+                                "Если пользователь спрашивает, почему открывается редактор или что ты умеешь — честно объясни, "
+                                "что ты можешь поменять текст, цвет/фон элемента или фон всей страницы, вставить картинку/блок или переместить элемент, "
+                                "и приведи 2–3 реальных элемента со страницы. Не подтверждай правки сам. "
+                                "Верни ТОЛЬКО JSON: {\"reply\": \"твой ответ\"}."
+                            )
+                            chat_out = editor.generate(
+                                chat_sys,
+                                {
+                                    "dialogue": turns[-6:],
+                                    "previous_assistant_reply": prev_resp,
+                                    "available_elements_on_page": sample_labels,
+                                },
+                                ["reply"],
+                            )
+                            if isinstance(chat_out, dict) and isinstance(chat_out.get("reply"), str) and chat_out["reply"].strip():
+                                response = chat_out["reply"].strip()[:500]
+                        except Exception:
+                            if response == prev_resp:
+                                response = (
+                                    "Не удалось автоматически сопоставить элемент. "
+                                    "Напишите, например, «фон всей страницы», точную надпись кнопки/заголовка, "
+                                    "или выберите элемент кликом в редакторе."
+                                )
+                    elif response == prev_resp:
+                        response = (
+                            "Не удалось автоматически сопоставить элемент. "
+                            "Напишите, например, «фон всей страницы», точную надпись кнопки/заголовка, "
+                            "или выберите элемент кликом в редакторе."
+                        )
                 card.update(chat_plan=planned,answers=answers,questions=t.questions,
                             unresolved_critical_questions=pending,question_labels=state["question_labels"])
                 if proposal:

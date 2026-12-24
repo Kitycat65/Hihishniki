@@ -33,6 +33,41 @@ def find_target(pages, tool, location, facts):
                       contains(clean, "на странице "+p["title"])]
     if len(page_names)>1:
         return None, "На какой одной странице сделать правку?"
+    # Явный запрос на фон всей страницы / всего сайта -> элемент body
+    if tool == "style" and re.search(
+        r"задн\w*\s+фон|фон\w*\s+(?:всей\s+|всего\s+)?(?:сайт|страниц)|весь\s+(?:сайт|фон)|вс[еёю]\s+страниц",
+        clean,
+        re.I,
+    ):
+        target_pages = page_names or ([p for p in pages if p["name"] == "index.html"] or pages[:1])
+        body_matches = [
+            (p, it) for p in target_pages for it in p["targets"] if it.get("selector") == "body"
+        ]
+        if len(body_matches) == 1:
+            return body_matches[0], ""
+    # Точечная кнопка конкретной карточки каталога (например: «первой кнопки из основ Python»)
+    if tool == "content" and re.search(r"\bкнопк\w*", clean, re.I):
+        card_buttons = [
+            (p, it)
+            for p in (page_names or pages)
+            for it in p["targets"]
+            if it.get("lesson_id") is not None and it.get("kind") == "Кнопка"
+        ]
+        if card_buttons:
+            stop = {"первой", "страницы", "занятие", "мастер", "класс", "партнёра", "партнера"}
+            def lesson_score(pair):
+                title = pair[1]["label"].split("·", 1)[-1].casefold()
+                toks = [t for t in re.findall(r"[a-zA-Zа-яА-ЯёЁ0-9]+", title) if len(t) >= 4 and t not in stop]
+                return sum(1 for t in toks if t in clean.casefold() or t[:5] in clean.casefold())
+            scored = [(lesson_score(pair), pair) for pair in card_buttons]
+            best = max((s for s, _ in scored), default=0)
+            by_lesson = [pair for s, pair in scored if best > 0 and s == best]
+            if len(by_lesson) == 1:
+                return by_lesson[0], ""
+            if not by_lesson and re.search(r"\bперв(?:ой|ую|ая)\b", clean, re.I):
+                first_btn = next((pair for pair in card_buttons if pair[1].get("lesson_id") == 1), None)
+                if first_btn:
+                    return first_btn, ""
     candidates=[]
     insert = tool in TITLES or tool=="image"
     for page in page_names or pages:
@@ -118,13 +153,15 @@ def plan(files, tool, request, reply, prior, facts, generate=None):
         else:
             raw=reply.strip()
     if not prior:
+        if reply:
+            location = f"{location} {reply}".strip()
         if tool=="image":
             location=re.sub(QUOTES,lambda m: m[1] if m[1] in images(files) else m[0],request)
         if tool in TITLES:
             parts=re.split(r':\s+|\n',request,maxsplit=1)
             if len(parts)==2:
                 location,raw=parts
-        elif tool=="content":
+        if tool=="content":
             pair=re.search(QUOTES+r'\s+(?:на|в)\s+'+QUOTES,request,re.I)
             if pair:
                 raw=pair[2]
@@ -168,6 +205,8 @@ def plan(files, tool, request, reply, prior, facts, generate=None):
                 if w in colors or w.startswith("#")}
         parts=[key for key,pattern in (("background",r'\bфон\w*'),("frame",r'\bрамк\w*'),("text",r'цвет текста|цвет надписи'))
                if re.search(pattern,location+" "+raw,re.I)]
+        if not parts and item.get("selector") == "body":
+            parts = ["background"]
         if len(values)!=1 or len(parts)!=1:
             return ask("value","Что покрасить и в какой цвет? Например, «синий фон» или «цвет текста #225588».")
         effect,value=parts[0],values.pop()
