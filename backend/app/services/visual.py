@@ -281,13 +281,18 @@ def review_locations(card, files):
             lesson_sel = ["#lesson > h1"] if field == "title" else ["#lesson > p:nth-of-type(2)"] if field in ("meta", "price") else []
             locs = {"index.html": sels, "catalog.js": sels}
             if lesson_sel:
-                locs["lesson.html"] = lesson_sel
+                for t in matched:
+                    if t.get("lesson_id") is not None:
+                        locs[f"lesson.html?id={t['lesson_id']}"] = lesson_sel
             return locs
         return {name: [t["selector"] for t in targets(files, name) if t["id"] in ids]
                 for name in card["files"]}
+    op = card.get("operation", "label")
     selector = {"label": "#catalog > .card > a.button", "color": "#catalog > .card > a.button",
                 "filter": "#catalog", "typo": "#lesson > p:first-of-type",
-                "year": "footer"}.get(card.get("operation", "label"))
+                "year": "footer"}.get(op)
+    if op == "typo" and selector and card.get("lesson_id"):
+        return {f"lesson.html?id={card['lesson_id']}": [selector], "catalog.js": [selector]}
     return {name: [selector] for name in card["files"]} if selector else {}
 
 

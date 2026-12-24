@@ -40,8 +40,10 @@ export function PreviewPair({task,path,left,right,caption,reverse}:Props){
   const inserted=task.visual?.effect==='block' || task.visual?.effect==='image'
   function init(side:boolean){
     const proposal=side!==reverse
-    const currentFile = pageFile(side ? rightPage : leftPage, path)
-    const selectors=task.locations?.[currentFile] || []
+    const activeRef = side ? rightPage : leftPage
+    const withQuery = activeRef.split('#')[0]
+    const currentFile = pageFile(activeRef, path)
+    const selectors=task.locations?.[withQuery] || task.locations?.[currentFile] || []
     const targets=task.operation==='filter' && proposal && currentFile==='index.html'?['#catalogFilter']:selectors
     post(side?after.current:before.current,{action:'init',selectors:targets,
       enabled,right:side,index,next:inserted && proposal})
