@@ -1,0 +1,94 @@
+/* Одна подложка для всей ленты, включая кнопку «Все». */
+.project-bar .mobile-folders {
+  position: relative;
+}
+
+/* На телефоне лента и плюс занимают первую строку. */
+@media (max-width: 480px) {
+  .app-shell .project-bar:has(.mobile-folders) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px;
+  }
+
+  .app-shell .project-bar .site-folders:has(.mobile-folders) {
+    grid-column: 1 / 3;
+  }
+
+  .app-shell .project-bar:has(.mobile-folders) > .header-button:last-child {
+    grid-column: 2 / -1;
+  }
+
+  .app-shell .project-bar:has(> .state) .site-folders:has(.mobile-folders),
+  .app-shell .project-bar:has(.mobile-folders) > .state {
+    grid-column: 1 / -1;
+  }
+}
+
+.folder-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  border-radius: 12px;
+  border: 1px solid #91571d;
+  background: #503214;
+}
+
+.mobile-folders .folder-marker {
+  border-radius: 999px;
+  border: 0;
+}
+
+.project-bar .site-folders .site-folder {
+  position: relative;
+}
+
+.project-bar .site-folders .site-folder.active,
+.project-bar .site-folders .mobile-folders .site-folder.active {
+  background: transparent;
+  border-color: transparent;
+  color: #ffba62;
+}
+
+.project-bar .site-folders .site-folder.active svg:first-child {
+  fill: currentColor;
+}
+
+:root[data-theme='light'] .folder-marker {
+  background: #ffe3bc;
+  border-color: #e69b43;
+}
+
+:root[data-theme='light'] .project-bar .site-folders .site-folder.active {
+  color: #873e05;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .folder-marker { transition: none !important; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .folder-marker {
+    transition: transform 320ms cubic-bezier(.22, 1, .36, 1),
+                width 320ms cubic-bezier(.22, 1, .36, 1),
+                height 180ms ease-out;
+  }
+
+  .site-enter {
+    animation: site-enter 260ms cubic-bezier(.22, 1, .36, 1);
+  }
+
+  .project-bar > .upload-site-button > svg {
+    transition: transform 280ms cubic-bezier(.2, 1.5, .45, 1);
+  }
+
+  .project-bar > .upload-site-button:not(:has(input:disabled)):active > svg {
+    transform: rotate(22deg) scale(.93);
+    transition-duration: 65ms;
+  }
+}
+
+@keyframes site-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}

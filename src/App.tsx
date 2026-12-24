@@ -1,6 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { loadHome, uploadSite, ZipEncodingRequired, type ZipEncoding } from './api'
-import { motion } from 'framer-motion'
 import ProjectPanel from './ProjectPanel'
 import { ChartColumn, Menu } from 'lucide-react'
 import SiteFolders from './SiteFolders'
@@ -64,11 +63,11 @@ function Landing({home,busy,create}:{
   function send() {
     if(canSend)create(input,requestMode,photo.file)
   }
-  return <div className="workspace">
+  return <div className="workspace site-enter">
     <section className="chat-panel welcome">
-      <motion.div initial={{opacity:0,scale:.97}} animate={{opacity:1,scale:1}} className="welcome-logo">
+      <div className="welcome-logo">
         <img src={logo} alt="Хихишники"/>
-      </motion.div>
+      </div>
       <div className="compose">
         <h2>Что нужно изменить на сайте?</h2>
         <div className="request-mode-container">
@@ -409,7 +408,7 @@ export default function App() {
         </button>}
       </div>
       {mobile && overviewButton}
-      <div className="chat-list">
+      <div key={activeSite?.id} className="chat-list site-enter">
         {archivedChats.length > 0 && <div id="chat-archive-list" className="chat-archive-list" hidden={!archiveOpen}>
           {archivedChats.map(t=><ChatRow key={t.id} chat={t} current={task?.id===t.id}
             locked={locked} archived open={openChat} changeArchive={changeChatArchive}/>)}

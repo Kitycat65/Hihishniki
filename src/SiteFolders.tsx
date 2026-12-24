@@ -1,5 +1,6 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { Folder, FolderOpen, ChevronDown, Search } from 'lucide-react'
+import './SiteFolders.css'
 
 import type { Site } from './api'
 
@@ -24,23 +25,39 @@ export default function SiteFolders({
   const menuRef = useRef<HTMLDivElement>(null)
 
   const strip = useRef<HTMLDivElement>(null)
-  const drag = useRef({ id: -1, x: 0, scroll: 0, moved: false })
+  const marker = useRef<HTMLDivElement>(null)
+  const drag = useRef({ id: -1, x: 0, scroll: 0, moved: false, lastX: 0, time: 0, speed: 0 })
 
-  // Показываем выбранную папку, не меняя порядок и не сбрасывая прокрутку.
-  useEffect(() => {
-    const row = strip.current
-    if (!mobile || !row) return
-    const reveal = () => {
-      const current = row.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
-      current?.scrollIntoView({
-        block: 'nearest', inline: 'nearest',
-        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
-      })
+  // Координаты внутри ленты не зависят от того, насколько её прокрутили.
+  useLayoutEffect(() => {
+    const row = mobile ? strip.current : menuRef.current
+    const pill = marker.current
+    if (!row || !pill) return
+    const current = row.querySelector<HTMLButtonElement>('.site-folder.active')
+    pill.hidden = !current
+    if (!current) return
+
+    const position = () => {
+      pill.style.width = current.offsetWidth + 'px'
+      pill.style.height = current.offsetHeight + 'px'
+      pill.style.transform = `translate(${current.offsetLeft}px, ${current.offsetTop}px)`
+      if (!mobile) return
+      const left = current.offsetLeft - 4
+      const right = current.offsetLeft + current.offsetWidth + 4 - row.clientWidth
+      const target = Math.max(right, Math.min(row.scrollLeft, left))
+      if (Math.abs(target - row.scrollLeft) > 1) {
+        row.scrollTo({
+          left: target,
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+        })
+      }
     }
-    const observer = new ResizeObserver(reveal)
+    position()
+    const observer = new ResizeObserver(position)
     observer.observe(row)
+    row.querySelectorAll('.site-folder').forEach(button => observer.observe(button))
     return () => observer.disconnect()
-  }, [active, mobile])
+  }, [active, mobile, open, sites])
 
   const recentSites = [...sites]
     .sort((a, b) => b.updated - a.updated)
@@ -88,7 +105,7 @@ export default function SiteFolders({
   const folderButtons = visibleSites.map(site => (
     <button disabled={disabled}
       key={site.id}
-      className={`site-folder ${active === site.id && !(mobile && open) ? 'active' : ''}`}
+      className={`site-folder ${active === site.id && !open ? 'active' : ''}`}
       onClick={() => selectSite(site.id)}
       title={site.name}
       aria-pressed={active === site.id}
@@ -168,20 +185,42 @@ export default function SiteFolders({
     >
       {mobile ? (
         <>
-          <div className="mobile-folders" ref={strip}
+          <div key="mobile-strip" className="mobile-folders" ref={strip}
             onPointerDown={e => {
-              drag.current = { id: e.pointerId, x: e.clientX, scroll: e.currentTarget.scrollLeft, moved: false }
+              if (!e.isPrimary || e.button !== 0) return
+              const row = e.currentTarget
+              if (e.pointerType === 'mouse') row.scrollTo({left: row.scrollLeft, behavior: 'instant'})
+              drag.current = {
+                id: e.pointerId, x: e.clientX, scroll: row.scrollLeft, moved: false,
+                lastX: e.clientX, time: e.timeStamp, speed: 0
+              }
             }}
             onPointerMove={e => {
               // На телефоне прокруткой и инерцией управляет браузер.
               if (e.pointerType !== 'mouse' || e.buttons !== 1 || drag.current.id !== e.pointerId) return
-              const dx = e.clientX - drag.current.x
-              if (!drag.current.moved && Math.abs(dx) < 6) return
-              if (!drag.current.moved) e.currentTarget.setPointerCapture(e.pointerId)
-              drag.current.moved = true
-              e.currentTarget.scrollLeft = drag.current.scroll - dx
+              const d = drag.current
+              const dx = e.clientX - d.x
+              if (!d.moved && Math.abs(dx) < 6) return
+              if (!d.moved) e.currentTarget.setPointerCapture(e.pointerId)
+              const dt = Math.max(1, e.timeStamp - d.time)
+              d.speed = (d.lastX - e.clientX) / dt
+              d.lastX = e.clientX
+              d.time = e.timeStamp
+              d.moved = true
+              e.currentTarget.scrollLeft = d.scroll - dx
             }}
-            onPointerUp={() => { drag.current.id = -1 }}
+            onPointerUp={e => {
+              const d = drag.current
+              if (d.id !== e.pointerId) return
+              d.id = -1
+              if (!d.moved || e.timeStamp - d.time > 80 ||
+                  window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+              const limit = e.currentTarget.clientWidth * 0.8
+              e.currentTarget.scrollBy({
+                left: Math.max(-limit, Math.min(limit, d.speed * 150)),
+                behavior: 'smooth'
+              })
+            }}
             onPointerCancel={() => { drag.current.id = -1 }}
             onClickCapture={e => {
               if (drag.current.moved && e.detail > 0) {
@@ -190,6 +229,7 @@ export default function SiteFolders({
               }
             }}
           >
+            <div className="folder-marker" ref={marker} aria-hidden="true" />
             {allSites}
             {folderButtons}
           </div>
@@ -197,6 +237,7 @@ export default function SiteFolders({
         </>
       ) : (
         <>
+          <div key="desktop-marker" className="folder-marker" ref={marker} aria-hidden="true" />
           {folderButtons}
           <div className="folder-dropdown">{allSites}{siteMenu}</div>
         </>
