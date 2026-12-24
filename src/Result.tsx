@@ -1,5 +1,6 @@
+import {PageCheck} from './PageCheck'
 import {PreviewPair} from './PreviewPair'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CodeXml, Eye, X, Check, History, Undo2 } from 'lucide-react'
 import { api, type Verification, type Opinion, names, previewUrl, type Attempt, type FileDiff, type Task, type Undo } from './api'
 
@@ -58,41 +59,6 @@ function Code({file}:{file:FileDiff}) {
   </div>
 }
 
-type Measurement={width:number; overflow:boolean; buttons:{label:string;href:string}[]}
-function PageCheck({left,right,task}:{left:string;right:string;task:Task}){
-  const before=useRef<HTMLIFrameElement>(null)
-  const after=useRef<HTMLIFrameElement>(null)
-  const [original,setOriginal]=useState<Measurement>()
-  const [draft,setDraft]=useState<Measurement>()
-  const [timeout,setTimeoutFlag]=useState(false)
-  useLayoutEffect(()=>{
-    function receive(event:MessageEvent){
-      if(event.origin!=='null' || event.data?.kind!=='page-check' || event.data.width!==375
-        || !Array.isArray(event.data.buttons) || typeof event.data.overflow!=='boolean')return
-      if(event.source===before.current?.contentWindow)setOriginal(event.data)
-      if(event.source===after.current?.contentWindow)setDraft(event.data)
-    }
-    window.addEventListener('message',receive)
-    const timer=setTimeout(()=>setTimeoutFlag(true),10000)
-    return ()=>{window.removeEventListener('message',receive);clearTimeout(timer)}
-  },[])
-  const measure=(url:string)=>url+(url.includes('?')?'&':'?')+'measure=true'
-  const buttons=original?.buttons || []
-  const matches=draft && buttons.length>0 && draft.buttons.length===buttons.length &&
-    buttons.every((b,i)=>b.href===draft.buttons[i]?.href && draft.buttons[i]?.label===task.after)
-  return <>
-    <div className="measure-frame" aria-hidden="true">
-      <iframe ref={before} sandbox="allow-scripts" src={measure(left)} tabIndex={-1} title="Измерение исходной страницы"/>
-      <iframe ref={after} sandbox="allow-scripts" src={measure(right)} tabIndex={-1} title="Измерение предложения"/>
-    </div>
-    {!draft || !original ? <p>{timeout?'Не удалось измерить страницу':'Проверяем ширину 375 px…'}</p>:<>
-      <p className={draft.overflow?'notice-warning':'passed'}>{draft.overflow?'! Есть горизонтальная прокрутка':'✓ Нет горизонтальной прокрутки'} при 375 px</p>
-      {task.operation==='label' && <p className={matches?'passed':'notice-warning'}>{matches?
-        '✓ Новые подписи и прежние ссылки · '+buttons.length+' из '+buttons.length:'! Проверьте подписи и адреса кнопок'}</p>}
-    </>}
-  </>
-}
-
 type Props={
   task:Task; comparison:Comparison; prefix:string; busy:boolean
   decide:(action:string,body:object)=>void; journal:()=>void
@@ -146,7 +112,7 @@ export default function Result({task,comparison:c,prefix,busy,decide,journal}:Pr
       <section><h3>Автоматические проверки</h3>
         {c.checks.map(item=><p key={item.title} className={item.passed?'passed':'notice-warning'}>
           {item.passed?'✓ ':'! '}{item.title}</p>)}
-        {task.training && right && <PageCheck key={right} left={left} right={right} task={task}/>}
+        {task.training && right && <PageCheck key={[c.attempt.id,path,right].join(':')} left={left} right={right} task={task}/>}
         <small>Внешний вид и работу страницы оцените в предпросмотре.</small>
       </section>
       <section><h3>Независимая проверка Qwen</h3>
