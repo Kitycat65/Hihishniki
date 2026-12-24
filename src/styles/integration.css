@@ -1451,3 +1451,205 @@ button.welcome-logo {
     height: auto;
   }
 }
+
+/* ===== АНИМАЦИЯ ПОЛЯ ВВОДА ===== */
+
+/* Плавное изменение рамки */
+.welcome .chat-input {
+  transition:
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+/* Оранжевое свечение при фокусе */
+.welcome .chat-input:focus-within {
+  border-color: #ff9e24;
+  box-shadow:
+    0 0 0 3px #ff9e241c,
+    0 0 22px #ff980024;
+}
+
+/* Контейнер текстового поля */
+.welcome .draft-field {
+  position: relative;
+  min-width: 0;
+  flex: none;
+}
+
+/* Плавное увеличение высоты */
+.welcome .draft-field .chat-textarea {
+  display: block;
+  line-height: 1.5;
+  min-height: 3lh;
+  max-height: clamp(110px, 30dvh, 240px);
+  overflow-y: auto;
+  transition: height 180ms ease-out;
+}
+
+/* Мобильная версия */
+@media (max-width: 480px) {
+  .welcome .draft-field .chat-textarea {
+    min-height: 94px;
+  }
+}
+
+/* Скрытая копия для измерения текста */
+.welcome .draft-field .draft-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 0;
+  min-height: 0;
+  visibility: hidden;
+  overflow: hidden;
+  pointer-events: none;
+  transition: none;
+}
+
+/* Плавное увеличение яркости кнопки */
+#root .welcome .chat-toolbar .send-button {
+  scale: 1;
+  opacity: 1;
+  transition:
+    opacity 280ms ease,
+    box-shadow 240ms ease,
+    background-color 200ms ease;
+}
+
+/* Неактивная кнопка отправки */
+#root .welcome .chat-toolbar .send-button:disabled {
+  opacity: .44;
+  box-shadow: none;
+}
+
+/* Отключение анимации при отправке */
+#root .welcome .chat-input:has(.draft-field textarea:disabled) .send-button {
+  transition: none;
+}
+
+/* Активный микрофон */
+.welcome .chat-toolbar [data-listening="true"] {
+  position: relative;
+  color: #ffaf45;
+  background: #42290d;
+  border-color: #ffa32b;
+  border-radius: 50%;
+}
+
+/* Микрофон в светлой теме */
+:root[data-theme="light"] .welcome [data-listening="true"] {
+  color: #943d00;
+  background: #ffedd5;
+}
+
+/* Пульсирующие круги */
+@media (prefers-reduced-motion: no-preference) {
+
+  .welcome [data-listening="true"]::before,
+  .welcome [data-listening="true"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1.5px solid #ff9d24;
+    border-radius: 50%;
+    pointer-events: none;
+    animation: mic-wave 1.5s ease-out infinite;
+  }
+
+  .welcome [data-listening="true"]::after {
+    animation-delay: .75s;
+    opacity: 0;
+  }
+
+  @keyframes mic-wave {
+    from {
+      transform: scale(1);
+      opacity: .9;
+    }
+
+    to {
+      transform: scale(1.62);
+      opacity: 0;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome .chat-input,
+  .welcome .draft-field .chat-textarea,
+  .welcome .chat-toolbar .send-button {
+    transition: none !important;
+  }
+}
+
+/* Шапка и меню на телефоне */
+@media (max-width: 480px) {
+  .app-header:has(> .tasks-menu-button) {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) 42px;
+    padding: 8px 12px 2px;
+    gap: 8px;
+  }
+
+  .app-header > .header-logo {
+    justify-self: start;
+    max-width: 100%;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .app-header > .header-logo svg { flex: none; }
+  .app-header > .header-logo span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .app-header > .theme-toggle {
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border-radius: 12px;
+    color: var(--theme-accent, #ffad42);
+    background: var(--theme-surface-soft, #211a13);
+    border-color: var(--theme-border-strong, #49351e);
+  }
+
+  .app-header > .theme-toggle svg { width: 21px; height: 21px; }
+  .app-header > .header-right { grid-column: 1 / -1; }
+
+  .tasks-drawer .drawer-site-actions {
+    display: grid;
+    flex: none;
+    margin: 0 12px 14px;
+    border: 1px solid var(--theme-border-strong, #49351e);
+    border-radius: 12px;
+    background: var(--theme-surface-soft, #211a13);
+  }
+
+  .tasks-drawer .drawer-site-actions .drawer-overview {
+    margin: 0;
+    min-height: 44px;
+    padding: 10px 12px;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .drawer-site-actions .drawer-overview + .drawer-overview {
+    border-top: 1px solid var(--theme-border, #392e23);
+  }
+
+  .tasks-drawer .drawer-site-actions .drawer-overview:is(:active, .selected) {
+    background: var(--theme-accent-soft, #392811);
+    color: var(--theme-accent, #ffad42);
+  }
+
+  .drawer-site-actions .drawer-overview:focus-visible { outline-offset: -3px; }
+
+  @media (max-height: 530px) {
+    .tasks-drawer .sidebar { overflow-y: auto; }
+    .tasks-drawer .sidebar > * { flex: none; }
+    .tasks-drawer .chat-list { overflow: visible; }
+  }
+}

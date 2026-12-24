@@ -38,6 +38,45 @@ function ChatRow({chat, current, locked, archived = false, open, changeArchive}:
   </div>
 }
 
+function GrowingTextarea(
+  props: React.ComponentPropsWithoutRef<'textarea'>
+) {
+  const field = useRef<HTMLTextAreaElement>(null)
+  const measure = useRef<HTMLTextAreaElement>(null)
+
+  useLayoutEffect(() => {
+    const area = field.current!
+    const copy = measure.current!
+
+    const fit = () => {
+      area.style.height = copy.scrollHeight + 'px'
+    }
+
+    fit()
+
+    const observer = new ResizeObserver(fit)
+    observer.observe(copy)
+
+    return () => observer.disconnect()
+  }, [props.value])
+
+  return (
+    <div className="draft-field">
+      <textarea {...props} ref={field} />
+
+      <textarea
+        ref={measure}
+        className="chat-textarea draft-measure"
+        rows={1}
+        value={props.value}
+        readOnly
+        aria-hidden="true"
+        tabIndex={-1}
+      />
+    </div>
+  )
+}
+
 function Landing({home,busy,create}:{
   home: Home
   busy: boolean
@@ -188,7 +227,7 @@ function Landing({home,busy,create}:{
           </p>
         </div>
         <div className="chat-input">
-          <textarea className="chat-textarea" placeholder="Напишите пожелание заказчика или надиктуйте голосом" aria-label="Исходное сообщение"
+          <GrowingTextarea className="chat-textarea" placeholder="Напишите пожелание заказчика или надиктуйте голосом" aria-label="Исходное сообщение"
             rows={3} maxLength={4000} value={voice.preview || input} disabled={busy} readOnly={voice.active}
             onChange={e=>{setInput(e.target.value);setChosen('')}}
             onPaste={blocked ? undefined : photo.paste}
@@ -204,10 +243,24 @@ function Landing({home,busy,create}:{
             <div className="examples">{home.messages.map(m=><button key={m.id}
               className={'tool-button '+(chosen===m.id?'selected':'')} disabled={blocked} title={m.text}
               onClick={()=>{setInput(m.text);setChosen(m.id)}}>{m.id}</button>)}</div>
-            <button type="button" className={'tool-button '+(voiceOpen?'selected':'')}
-              aria-label={voice.active?'Отменить диктовку':'Голосовой ввод'} aria-expanded={voiceOpen}
-              title={voice.active?'Отменить диктовку':'Голосовой ввод'} disabled={busy}
-              onClick={()=>{voice.cancel();setVoiceOpen(!voiceOpen)}}>{voice.active?<X size={16}/>:<Mic size={16}/>}</button>
+            <button
+              type="button"
+              className={'tool-button '+(voiceOpen?'selected':'')}
+              data-listening={voice.phase === 'listening'}
+              aria-label={voice.active?'Отменить диктовку':'Голосовой ввод'}
+              aria-expanded={voiceOpen}
+              title={voice.active?'Отменить диктовку':'Голосовой ввод'}
+              disabled={busy}
+              onClick={()=>{
+                voice.cancel()
+                setVoiceOpen(!voiceOpen)
+              }}
+            >
+              {voice.active && voice.phase !== 'listening'
+                ? <X size={16}/>
+                : <Mic size={16}/>
+              }
+            </button>
             <button className="send-button" aria-label="Создать карточку" title="Создать карточку"
               disabled={!canSend} onClick={send}><SendHorizontal size={18}/></button>
           </div>
@@ -455,7 +508,7 @@ export default function App() {
   }
   const title=modal?.kind==='rollback'?(restoring?'Отмена отката':'Откат правки')+' · Задача №'+task?.id:
     (modal?.kind==='archive'?'История правок':home?.mode==='test'?'Результат теста без ИИ':'Результат работы агента')+' · Задача №'+task?.id+' · Попытка №'+modal?.attempt.number
-  const overviewButton = (
+    const overviewButton = (
     <button type="button" className={mobile ? 'drawer-overview' : 'header-button'}
       disabled={locked || !activeSite || task?.status === 'in_progress'}
       onClick={()=>{
@@ -465,6 +518,45 @@ export default function App() {
       }}>
       <ChartColumn size={mobile ? 18 : 24}/>Обзор сайта
     </button>
+  )
+  const nextTheme = theme === 'light' ? 'Тёмная тема' : 'Светлая тема'
+  const themeButton = (
+    <button type="button" className="header-button theme-toggle"
+      aria-label={nextTheme} title={nextTheme}
+      onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')}>
+      {theme === 'light' ? <Moon aria-hidden="true"/> : <Sun aria-hidden="true"/>}
+      {!mobile && nextTheme}
+    </button>
+  )
+
+  const siteActions = home && activeSite && (
+    <>
+      <a
+        className={mobile ? 'drawer-overview' : 'header-button'}
+        style={{ textDecoration: 'none' }}
+        href={task ? previewUrl(home.preview, task.live_preview_url, task) : `${home.preview}/preview/live/${activeSite.slug}/index.html`}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={() => drawer.current?.close()}
+        title="Открыть текущую рабочую версию сайта в новой вкладке"
+      >
+        <ExternalLink size={mobile ? 18 : 15}/>Открыть сайт
+      </a>
+      <button
+        type="button"
+        className={(mobile ? 'drawer-overview' : 'header-button') + (journalTab !== null ? ' selected' : '')}
+        disabled={locked}
+        aria-pressed={journalTab !== null}
+        onClick={() => {
+          drawer.current?.close()
+          if (journalTab !== null) setJournalTab(null)
+          else journal('tree')
+        }}
+        title="Открыть журнал проекта и древо версий сайта"
+      >
+        <GitBranch size={mobile ? 18 : 15}/>Журнал и древо
+      </button>
+    </>
   )
   const sidebar = (
     <aside className="sidebar">
@@ -489,7 +581,12 @@ export default function App() {
           <small>{archivedChats.length}</small><ChevronDown size={14} aria-hidden="true"/>
         </button>}
       </div>
-      {mobile && overviewButton}
+      {mobile && (
+        <nav className="drawer-site-actions" aria-label="Действия с сайтом">
+          {overviewButton}
+          {siteActions}
+        </nav>
+      )}
       <div key={activeSite?.id} className="chat-list site-enter">
         {archivedChats.length > 0 && <div id="chat-archive-list" className="chat-archive-list" hidden={!archiveOpen}>
           {archivedChats.map(t=><ChatRow key={t.id} chat={t} current={task?.id===t.id}
@@ -527,18 +624,15 @@ export default function App() {
           </span>
         </div>
 
-        <div className="header-right">
+        {mobile && themeButton}
+        {(!mobile || task) && <div className="header-right">
           {task && <>
             <button className="header-button" disabled={locked || !last} onClick={review}><Eye/><span className="wide-action">Открыть последнюю правку</span><span className="compact-action">Правка</span></button>
             <button className={'header-button '+(journalTab==='events'?'selected':'')} disabled={locked} onClick={()=>journalTab==='events'?setJournalTab(null):journal('events')}><Clock/>Журнал проекта</button>
             <button className="header-button" disabled={locked || (!restoring && task?.status!=='accepted')} onClick={undo}><Undo2/>{restoring?'Отменить откат':'Откатить'}</button>
           </>}
-          <button type="button" className="header-button theme-toggle"
-            onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')}>
-            {theme === 'light' ? <Moon aria-hidden="true"/> : <Sun aria-hidden="true"/>}
-            {theme === 'light' ? 'Тёмная тема' : 'Светлая тема'}
-          </button>
-        </div>
+          {!mobile && themeButton}
+        </div>}
       </header>
       <nav className="project-bar" aria-label="Сайты">
         {home && home.sites.length > 0 && (
@@ -575,30 +669,7 @@ export default function App() {
           />
         </label>}
 
-        {home && activeSite && (
-          <a
-            className="header-button"
-            style={{ textDecoration: 'none' }}
-            href={task ? previewUrl(home.preview, task.live_preview_url, task) : `${home.preview}/preview/live/${activeSite.slug}/index.html`}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Открыть текущую рабочую версию сайта в новой вкладке"
-          >
-            <ExternalLink size={15}/>Открыть сайт
-          </a>
-        )}
-
-        {home && activeSite && (
-          <button
-            className={'header-button '+(journalTab!==null?'selected':'')}
-            disabled={locked}
-            onClick={()=>journalTab!==null?setJournalTab(null):journal('tree')}
-            title="Открыть журнал проекта и древо версий сайта"
-          >
-            <GitBranch size={15}/>Журнал и древо
-          </button>
-        )}
-
+        {!mobile && siteActions}
         {!mobile && overviewButton}
       </nav>
       {!modal && !overview && (error || note || busy) && <div role={error?'alert':'status'} className={'status-line '+(error?'notice-warning':'')}>
