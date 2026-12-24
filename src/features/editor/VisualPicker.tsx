@@ -253,23 +253,44 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   const frame = useRef<HTMLIFrameElement>(null)
   const target = page.targets.find(t=>t.id===id)
   const bodyTarget = page.targets.find(t=>t.selector==='body')
-  const canChooseWholePage = mode==='style' || pictureBackground
+  const styleMode = mode === 'style'
+  const canChooseWholePage = styleMode || pictureBackground
   const wholePage = canChooseWholePage && !!target && target===bodyTarget
   const scope = wholePage ? selectedPages ?? [pageRef(page)] : undefined
   const canPreview = !scope || scope.includes(pageRef(page))
   const group = target?.count ? target : page.targets.find(t=>t.selector===target?.group)
-  const matches=content && target?.content?pages.filter((p,i)=>pages.findIndex(item=>item.name===p.name)===i).flatMap(p=>p.targets
-    .filter(t=>t.id!==id && t.kind===target.kind && t.content===target.content)
-    .map(t=>{
-      const detail = t.label && t.label.trim() !== t.content?.trim()
-        ? t.label
-        : t.context
-          ? `${t.content} · ${t.context}`
-          : `${t.kind} №${Number(t.id.split('/').at(-1))+1}`
-      return {id:t.id,page:p.name,pageTitle:p.title,selector:t.selector,display:`${p.title} · ${detail}`}
-    })):[]
+  const supportsCopies = (content || styleMode) && !!target && !wholePage && !target.count
+  const matches = supportsCopies
+    ? pages.filter((p,i)=>pages.findIndex(item=>item.name===p.name)===i).flatMap(p=>p.targets
+        .filter(t=>{
+          if(t.id===id || t.count || t.kind!==target.kind) return false
+          if(target.content) return t.content===target.content
+          if(target.group) return t.group===target.group
+          return t.label===target.label
+        })
+        .map(t=>{
+          const detail = t.label && t.label.trim() !== (t.content || '').trim()
+            ? t.label
+            : t.context
+              ? `${t.content || t.label} · ${t.context}`
+              : `${t.kind} №${Number(t.id.split('/').at(-1))+1}`
+          return {id:t.id,page:p.name,pageTitle:p.title,selector:t.selector,display:`${p.title} · ${detail}`}
+        }))
+    : []
   const selectableMatches = matches.slice(0,15).map(item=>item.id)
   const allCopiesSelected = selectableMatches.length>0 && selectableMatches.every(key=>copies.includes(key))
+  const groupPeers = content && group && target && !target.count
+    ? page.targets.filter(t=>t.id!==id && !t.count && t.group===group.selector && t.kind===target.kind && t.content===target.content).map(t=>t.id)
+    : []
+  const allGroupSelected = content
+    ? groupPeers.length > 0 && groupPeers.every(key=>copies.includes(key))
+    : !!target?.count
+  const showGroupToggle = Boolean(
+    group && target && !wholePage && (
+      (styleMode && ready?.includes(group.id)) ||
+      (content && groupPeers.length > 0)
+    )
+  )
   const single = useRef<string | undefined>(undefined)
   const scroll = useRef(true)
   const base = prefix+previewBase(task.live_preview_url)
@@ -341,7 +362,11 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         else if(id!==item.id)setPosition('')
       }
       remember({page:pageRef(page),selector:item.selector})
-      if(content && id!==item.id){setCaption(item.content || '');setCopies([]);setHoverCopy('')}
+      if((content || styleMode) && id!==item.id){
+        if(content) setCaption(item.content || '')
+        setCopies([])
+        setHoverCopy('')
+      }
       single.current=item.id
       scroll.current=false
       setId(item.id)
@@ -351,7 +376,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     }
     window.addEventListener('message',receive)
     return ()=>window.removeEventListener('message',receive)
-  },[page,close,id,focus,content,moving,free,remember,insertMode,pictureBackground])
+  },[page,close,id,focus,content,styleMode,moving,free,remember,insertMode,pictureBackground])
 
   useEffect(()=>{
     if(!ctxMenu) return
@@ -374,13 +399,13 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   useEffect(()=>{
     if(!ready)return
     frame.current?.contentWindow?.postMessage({channel:'visual',id,effect,
-      copies,hoverCopy:content && !original ? hoverCopy : '',free,position,original,wholePage,color:original || !canPreview || block || picture || content || moving?'':color,scroll:scroll.current,
+      copies,hoverCopy:(content || styleMode) && !original ? hoverCopy : '',free,position,original,wholePage,color:original || !canPreview || block || picture || content || moving?'':color,scroll:scroll.current,
       preview:original || !canPreview ? null : block && valid ? {operation:'block',after:caption,layout} : picture && valid ?
         {operation:pictureEffect,after:base+pagePath(caption)} : content && target?.content ?
         {operation:'content',before:target.content,after:caption} :
         focus ? {operation:focus,before:target?.text,after:caption.trim()} : null},'*')
     scroll.current=false
-  },[ready,id,color,effect,original,focus,caption,target,content,moving,free,position,base,block,picture,pictureEffect,valid,layout,copies,hoverCopy,wholePage,canPreview])
+  },[ready,id,color,effect,original,focus,caption,target,content,styleMode,moving,free,position,base,block,picture,pictureEffect,valid,layout,copies,hoverCopy,wholePage,canPreview])
 
   function changePage(next:Page) {
     remember({page:pageRef(next),selector:wholePage?'body':''})
@@ -472,13 +497,72 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
       save({...form,answers,page:page.title,anchor:{revision,target:target.id,label:before}})
       return
     }
-    const change=before+'. '+description+'.'
+    const change=before+'. '+description+(copies.length?` (${copies.length+1} мест)`:'')+'.'
     const resultScope=task.training && page.name==='lesson.html'?'На всех страницах занятий':page.title
-    save({...form,answers,scope_change:changedScope,anchor:null,visual:{revision,target:target.id,effect},operation:'visual',
+    save({...form,answers,scope_change:changedScope,anchor:null,
+      visual:{revision,target:target.id,effect,...(copies.length?{copies}:{})},operation:'visual',
       page:page.title,before,after:color,title:labels[effect]+' · '+target.label,
       change,expected_result:resultScope+'. '+description+'. '+(effect==='frame'?'Рамка видна по всему контуру.':'Текст легко читается.'),
-      acceptance_checks:keepChecks([description+'.','Остальные элементы, текст и адреса ссылок сохранены.'])})
+      acceptance_checks:keepChecks([
+        copies.length?`${description} · проверить все выбранные места (${copies.length+1}).`:description+'.',
+        'Остальные элементы, текст и адреса ссылок сохранены.',
+      ])})
   }
+  const groupToggle = showGroupToggle && group ? <div className="pick-toggle">
+    <button type="button" aria-pressed={!allGroupSelected} onClick={()=>{
+      setOriginal(false)
+      setHoverCopy('')
+      if(content){
+        setCopies([])
+      }else{
+        const first=page.targets.find(t=>t.group===group.selector)
+        scroll.current=true
+        setCopies([])
+        setId(single.current || first?.id)
+      }
+    }}>Одна карточка</button>
+    <button type="button" aria-pressed={allGroupSelected} onClick={()=>{
+      setOriginal(false)
+      setHoverCopy('')
+      if(content){
+        setCopies(groupPeers.slice(0,15))
+      }else{
+        setCopies([])
+        setId(group.id)
+      }
+    }}>Все {content ? groupPeers.length + 1 : group.count}</button>
+  </div> : null
+
+  const copiesPanel = matches.length>0 ? <details className="copies" open={copies.length>0 || undefined}>
+    <summary>Ещё совпадений · {matches.length}{copies.length>0 ? ` (выбрано ${copies.length})` : ''}</summary>
+    <p>Выберите до 15 похожих элементов. Наведите на пункт, чтобы подсветить его на странице.</p>
+    <div className="copies-actions">
+      <button type="button" className="header-button"
+        onClick={()=>{
+          setOriginal(false)
+          setCopies(allCopiesSelected ? [] : selectableMatches)
+        }}>
+        {allCopiesSelected ? 'Снять все' : `Выбрать все (${selectableMatches.length})`}
+      </button>
+      {copies.length>0 && !allCopiesSelected && <button type="button" className="quiet"
+        onClick={()=>{setOriginal(false);setCopies([])}}>
+        Снять ({copies.length})
+      </button>}
+    </div>
+    {matches.map(item=>{
+      const checked = copies.includes(item.id)
+      return <label key={item.id} title={item.selector}
+        className={checked ? 'copy-item is-checked' : 'copy-item'}
+        onMouseEnter={()=>{if(item.page===page.name)setHoverCopy(item.id)}}
+        onMouseLeave={()=>setHoverCopy(cur=>cur===item.id?'':cur)}
+        onFocus={()=>{if(item.page===page.name)setHoverCopy(item.id)}}
+        onBlur={()=>setHoverCopy(cur=>cur===item.id?'':cur)}>
+        <input type="checkbox" checked={checked} disabled={copies.length>=15 && !checked}
+          onChange={e=>{setOriginal(false);setCopies(e.target.checked?[...copies,item.id]:copies.filter(key=>key!==item.id))}}/>
+        <span>{item.display}</span>
+      </label>
+    })}
+  </details> : null
   return <div className="pick-layout">
     <div className="pick-canvas">
       <div className="pick-bar">
@@ -531,8 +615,8 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
               remember(loc)
               if(actionMode===mode){
                 setId(chosen.id)
-                if(actionMode==='content'){
-                  setCaption(chosen.content || '')
+                if(actionMode==='content' || actionMode==='style'){
+                  if(actionMode==='content') setCaption(chosen.content || '')
                   setCopies([])
                   setHoverCopy('')
                 }
@@ -616,40 +700,12 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
             setOriginal(false)
           }}/> : content ? <div className="pick-details">
             {target.content ? <>
+              {groupToggle}
               <h3>Новый текст</h3>
               <textarea rows={4} maxLength={400} aria-label="Новый текст" value={caption}
                 onChange={e=>{setCaption(e.target.value);setOriginal(false)}}/>
               <p>Можно печатать прямо по тексту на странице или здесь. До 400 символов, без HTML.</p>
-              {matches.length>0 && <details className="copies" open={copies.length>0 || undefined}>
-                <summary>Ещё совпадений · {matches.length}{copies.length>0 ? ` (выбрано ${copies.length})` : ''}</summary>
-                <p>Выберите до 15 мест с той же подписью. Наведите на пункт, чтобы подсветить его на странице.</p>
-                <div className="copies-actions">
-                  <button type="button" className="header-button"
-                    onClick={()=>{
-                      setOriginal(false)
-                      setCopies(allCopiesSelected ? [] : selectableMatches)
-                    }}>
-                    {allCopiesSelected ? 'Снять все' : `Выбрать все (${selectableMatches.length})`}
-                  </button>
-                  {copies.length>0 && !allCopiesSelected && <button type="button" className="quiet"
-                    onClick={()=>{setOriginal(false);setCopies([])}}>
-                    Снять ({copies.length})
-                  </button>}
-                </div>
-                {matches.map(item=>{
-                  const checked = copies.includes(item.id)
-                  return <label key={item.id} title={item.selector}
-                    className={checked ? 'copy-item is-checked' : 'copy-item'}
-                    onMouseEnter={()=>{if(item.page===page.name)setHoverCopy(item.id)}}
-                    onMouseLeave={()=>setHoverCopy(cur=>cur===item.id?'':cur)}
-                    onFocus={()=>{if(item.page===page.name)setHoverCopy(item.id)}}
-                    onBlur={()=>setHoverCopy(cur=>cur===item.id?'':cur)}>
-                    <input type="checkbox" checked={checked} disabled={copies.length>=15 && !checked}
-                      onChange={e=>{setOriginal(false);setCopies(e.target.checked?[...copies,item.id]:copies.filter(key=>key!==item.id))}}/>
-                    <span>{item.display}</span>
-                  </label>
-                })}
-              </details>}</> :
+              {copiesPanel}</> :
               <p>У элемента нет отдельного текста в HTML. {task.training && 'Для кнопок каталога выберите «Подписи кнопок», для описания занятия — «Опечатка».'}</p>}
           </div> : focus ? <div className="pick-details">
             <h3>Было</h3>
@@ -661,14 +717,8 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
             {focus==='filter' && <p>В примере фильтр включён. На сайте его можно будет выключить.</p>}
             {focus==='label' && !valid && <p className="pick-warning">Укажите новую подпись.</p>}
           </div> : <>
-          {group && ready?.includes(group.id) && <div className="pick-toggle">
-            <button aria-pressed={!target.count} onClick={()=>{
-              const first=page.targets.find(t=>t.group===group.selector)
-              scroll.current=true
-              setId(single.current || first?.id)
-            }}>Одна карточка</button>
-            <button aria-pressed={!!target.count} onClick={()=>setId(group.id)}>Все {group.count}</button>
-          </div>}
+          {groupToggle}
+          {copiesPanel}
           {task.training && page.name==='lesson.html' && !wholePage && <p className="pick-warning">Общий шаблон. Оформление элемента изменится у всех занятий.</p>}
           <h3>Что перекрасить</h3>
           <div className="pick-effects">

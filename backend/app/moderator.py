@@ -260,7 +260,8 @@ def prepare(t, body, db, *, confirming=False):
     if body.visual_edits:
         for edit in body.visual_edits:
             if edit.visual.copies:
-                require(edit.visual.effect == "content", "Только замена текста допускает несколько мест.")
+                require(edit.visual.effect in ("content", "background", "text", "frame"),
+                        "Несколько мест доступны для текста и оформления.")
                 selection = [edit.visual.target, *edit.visual.copies]
                 require(not confirming or set(selection) <= set(body.approved_targets),
                         "Подтвердите выбранные элементы и дополнительные файлы.")
@@ -272,7 +273,8 @@ def prepare(t, body, db, *, confirming=False):
         is_catalog_field = body.visual.effect == "content" and bool(target.get("catalog_field"))
         card["files"] = ["catalog.js"] if is_catalog_field else [name]
         if body.visual.copies:
-            require(body.visual.effect == "content", "Только замена текста допускает несколько мест.")
+            require(body.visual.effect in ("content", "background", "text", "frame"),
+                    "Несколько мест доступны для текста и оформления.")
             selection = [body.visual.target, *body.visual.copies]
             require(not confirming or body.approved_targets == selection,
                     "Подтвердите выбранные элементы и дополнительные файлы.")

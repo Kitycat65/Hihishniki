@@ -223,6 +223,53 @@ class Flow(unittest.TestCase):
         with self.assertRaises(Blocked):
             _update_catalog_js(sample_js, [1], "title", "Курс } сломан")
 
+    def test_style_and_catalog_button_support_multiple_copies(self):
+        created = self.send("", {"text": "Перекрасить и переименовать выбранные кнопки каталога."})
+        path = f"/{created['id']}"
+        catalog = self.client.get(f"/api/tasks{path}/elements?unified=true").json()
+        page = next(p for p in catalog["pages"] if p["name"] == "index.html")
+        btns = [item for item in page["targets"] if item["kind"] == "Кнопка" and item.get("lesson_id") is not None]
+        self.assertGreaterEqual(len(btns), 3)
+        chosen = [btns[0]["id"], btns[1]["id"], btns[2]["id"]]
+
+        # Style effect with multiple copies requires approved_targets and applies combined CSS selector
+        style_card = dict(
+            title="Цвет фона · Кнопки", page=page["title"],
+            change="Изменить цвет фона у 3 кнопок", expected_result="3 кнопки зелёные",
+            acceptance_checks=["Цвет #15803D у трёх выбранных кнопок"],
+            before="Кнопка · " + btns[0]["label"], after="#15803D", operation="visual", scope_change=True,
+            visual=dict(target=chosen[0], copies=chosen[1:], revision=catalog["revision"], effect="background"),
+            answers={q: "Перекрасить 3 кнопки" for q in created["questions"]},
+        )
+        self.send(path + "/confirm", style_card, 409)
+        self.send(path + "/confirm", {**style_card, "approved_targets": chosen})
+        proposed = self.send(path + "/run", {})
+        self.assertEqual(proposed["status"], "review")
+        after_html = proposed["attempts"][-1]["file_diffs"][0]["after"]
+        for b in btns[:3]:
+            self.assertIn(b["selector"], after_html)
+        self.assertIn("background-color: #15803D !important;", after_html)
+        self.assertEqual(len(proposed["locations"]["index.html"]), 3)
+
+        # Multi-copy content on catalog buttons updates all chosen lesson IDs
+        self.send(path + f"/{proposed['attempts'][-1]['id']}/reject", {"comment": "Теперь заменим текст."})
+        self.send(path + "/edit", {})
+        content_card = dict(
+            style_card,
+            title="Изменить текст · Кнопки",
+            change="Заменить текст у 3 кнопок на «Записаться»",
+            expected_result="На 3 кнопках написано «Записаться»",
+            after="Записаться",
+            visual=dict(target=chosen[0], copies=chosen[1:], revision=catalog["revision"], effect="content"),
+            approved_targets=chosen,
+        )
+        self.send(path + "/confirm", content_card)
+        proposed2 = self.send(path + "/run", {})
+        self.assertEqual(proposed2["status"], "review")
+        after_html2 = proposed2["attempts"][-1]["file_diffs"][0]["after"]
+        for lid in (btns[0]["lesson_id"], btns[1]["lesson_id"], btns[2]["lesson_id"]):
+            self.assertIn(f'"{lid}": "Записаться"', after_html2)
+
     def test_visual_batch_keeps_target_after_inserting_section(self):
         from app.services.visual import compile_visual_batch, options
 

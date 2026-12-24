@@ -112,7 +112,9 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     }
     return nextAnswers
   }
-  const targets=form.visual?.copies?.length?[form.visual.target,...form.visual.copies]:[]
+  const targets = form.visual?.copies?.length
+    ? [form.visual.target, ...form.visual.copies]
+    : Array.from(new Set(form.visual_edits?.flatMap(e => e.visual.copies?.length ? [e.visual.target, ...e.visual.copies] : []) || []))
   const [approved,setApproved]=useState('')
   const consent=JSON.stringify([targets,form.visual?.revision,form.after])
   const canConfirm=(!targets.length || consent===approved) && editable && !editingQuestions && (t.training || visual) && !marked && !missing.length && checks.length>0 &&

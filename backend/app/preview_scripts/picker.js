@@ -493,6 +493,11 @@
       restore = illustrate([...entry.matches,...extra], selection.preview)
       return
     }
+    const extraEntries = Array.isArray(selection.copies)
+      ? selection.copies.map(key => nodes.get(key)).filter(Boolean)
+      : []
+    const extraMatches = extraEntries.flatMap(it => it.matches)
+    extraMatches.forEach(n => { n.dataset.chosen = ''; n.dataset.copyChosen = '' })
     if (!/^#[a-f0-9]{6}$/i.test(color)) return
     if (selection.wholePage && entry.selector === 'body' && effect === 'frame') {
       document.body.setAttribute('data-page-frame', '')
@@ -503,10 +508,11 @@
       frame:'box-shadow: 0 0 0 3px '+color}[effect]
     if (effect !== 'frame') timer=setTimeout(()=>{
       const sample = selection.wholePage && effect === 'text'
-        ? [...document.body.querySelectorAll('h1,h2,p,a,label,button')].slice(0,100) : entry.matches
+        ? [...document.body.querySelectorAll('h1,h2,p,a,label,button')].slice(0,100) : [...entry.matches, ...extraMatches]
       send({lowContrast:sample.some(hardToRead)})
     },200)
-    const selector = selection.wholePage && entry.selector === 'body' && effect === 'text' ? 'body, body *' : entry.selector
+    const allSelectors = [entry.selector, ...extraEntries.map(it => it.selector)]
+    const selector = selection.wholePage && entry.selector === 'body' && effect === 'text' ? 'body, body *' : allSelectors.join(', ')
     if (css) preview.textContent = ':where('+selector+') { '+css+' !important; }'
   }
 })()
