@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { time } from '../api'
 import { compareProposals, earlierRejections, type ComparedFile, type SavedAttempt } from './compare'
@@ -100,21 +100,22 @@ function ProposalDifference({previous, current}: {previous: SavedAttempt; curren
 export default function AttemptComparison({attempts, current}: {
   attempts: readonly SavedAttempt[]; current: SavedAttempt
 }) {
-  const heading = useId()
   const candidates = earlierRejections(attempts, current)
   const [previousId, setPreviousId] = useState<number>()
   const previous = candidates.find(attempt => attempt.id === previousId) ?? candidates[0]
   if (!previous) return null
 
-  return <section className="attempt-comparison" aria-labelledby={heading}>
-    <h3 id={heading}>Что изменилось после замечания</h3>
-    {candidates.length > 1 && <label>Сравнить с отклонённой попыткой
-      <select value={previous.id} onChange={event => setPreviousId(Number(event.target.value))}>
-        {candidates.map(attempt => <option key={attempt.id} value={attempt.id}>
-          №{attempt.number} · {dateLabel(attempt.decided_at ?? attempt.created_at)}
-        </option>)}
-      </select>
-    </label>}
-    <ProposalDifference key={previous.id} previous={previous} current={current}/>
-  </section>
+  return <details className="attempt-comparison">
+    <summary>Что изменилось после замечания</summary>
+    <div className="attempt-comparison-body">
+      {candidates.length > 1 && <label>Сравнить с отклонённой попыткой
+        <select value={previous.id} onChange={event => setPreviousId(Number(event.target.value))}>
+          {candidates.map(attempt => <option key={attempt.id} value={attempt.id}>
+            №{attempt.number} · {dateLabel(attempt.decided_at ?? attempt.created_at)}
+          </option>)}
+        </select>
+      </label>}
+      <ProposalDifference key={previous.id} previous={previous} current={current}/>
+    </div>
+  </details>
 }

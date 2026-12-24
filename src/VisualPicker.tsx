@@ -3,8 +3,8 @@ import { BlockEditor } from './BlockEditor'
 import { ToolChoice } from './ToolChoice'
 import {locate,type Choice} from './toolHints'
 import { blockError,layouts } from './blockText'
-import { SquarePlus, FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type } from 'lucide-react'
-import { api, pagePath, previewBase, uploadAsset, type Layout, type Edit, type Effect, type Task } from './api'
+import { SquarePlus, FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type, Plus, X } from 'lucide-react'
+import { api, pagePath, previewBase, uploadAsset, type Layout, type Edit, type Effect, type Task, type VisualEdit } from './api'
 import { PREVIEW_SIZES, readPreviewSize, savePreviewSize, scaleFrame } from './previewViewport'
 import { Window } from './Result'
 import { createPortal } from 'react-dom'
@@ -47,6 +47,16 @@ const colors = [
   ['#FFFFFF','Белый'],['#64748B','Серый'],['#111827','Графитовый'],
 ]
 const labels = {block:'Новый блок',image:'Картинка','background-image':'Фото на фон',move:'Перемещение',content:'Текст страницы',background:'Цвет фона',text:'Цвет текста',frame:'Рамка толщиной 3 пикселя'}
+
+function editKey(edit:VisualEdit) {
+  return (edit.all_pages?'all-pages':edit.visual.target)+':'+edit.visual.effect
+}
+
+function describeEdit(edit:VisualEdit) {
+  const location=edit.all_pages?'Все страницы':edit.page+' · '+edit.before
+  const value=edit.after.split('\n')[0]
+  return labels[edit.visual.effect]+' · '+location+' → '+value
+}
 
 export default function VisualPicker(props:Props) {
   const [data,setData] = useState<Catalog>()
@@ -94,6 +104,32 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const [layout,setLayout]=useState<Layout>(form.visual?.layout || format || 'note')
   const [mode,setMode]=useState<Mode>(initial)
   const [selection,setSelection]=useState(0)
+  const [edits,setEdits]=useState<VisualEdit[]>(form.visual_edits || [])
+  const [listError,setListError]=useState('')
+  const started=useRef(!!form.visual_edits?.length)
+  const stale=edits.some(edit=>edit.visual.revision!==data.revision)
+  function addEdit(next:Edit, allPages:boolean) {
+    if(!next.visual)return
+    const item={visual:next.visual,page:next.page,before:next.before,after:next.after,all_pages:allPages}
+    const original=form.visual && form.visual.revision===data.revision
+      ? [{visual:form.visual,page:form.page,before:form.before,after:form.after}] : []
+    const list=started.current ? edits : original
+    const updated=list.some(edit=>editKey(edit)===editKey(item))
+      ? list.map(edit=>editKey(edit)===editKey(item)?item:edit) : [...list,item]
+    if(updated.length>16){setListError('В одну карточку можно добавить до 16 правок.');return}
+    started.current=true
+    setEdits(updated)
+    setListError('')
+  }
+  function applyEdits() {
+    if(!edits.length || stale)return
+    const page=edits.some(edit=>edit.all_pages)?'Все страницы':
+      edits.every(edit=>edit.page===edits[0].page)?edits[0].page:'Несколько страниц'
+    props.apply({...form,anchor:null,visual:null,visual_edits:edits,operation:'visual',scope_change:true,
+      title:'Изменения сайта',page,before:'Выбранные элементы',after:'Правок: '+edits.length,
+      change:edits.map(describeEdit).join('\n'),expected_result:'На сайте видны все перечисленные правки.',
+      acceptance_checks:['Проверьте перечисленные изменения на выбранных страницах.','Остальные элементы и ссылки сохранены.']})
+  }
   const toolbar=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     toolbar.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({inline:'nearest',block:'nearest'})
@@ -102,6 +138,13 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const focus=mode==='block' || mode==='image' || mode==='background-image' || mode==='content' || mode==='style' || mode==='move' ? undefined : mode
   const tool=focus && data.tools[focus]
   const options={layout,blockDraft:data.blockDraft,images:data.images,revision:data.revision,suggestion:data.suggestion,focus,values:tool?.values,pages:tool?.pages || data.pages}
+  const toolError=mode==='move' && data.movement!=='free'
+    ? 'Для перемещения нужен новый запуск сервера. Сохраните черновик, нажмите Control + C в Терминале и запустите кабинет заново.'
+    : tool?.error && `${tool.error} Выберите другой инструмент.`
+  const listAction=edits.length>0 && <button type="button" className="task-submit"
+    disabled={stale || props.uploading} onClick={applyEdits}>
+    Перенести список в карточку <ArrowRight size={16}/>
+  </button>
   return <>
     {!props.initialMode && !props.task.photo && !form.visual && !form.anchor && !data.suggestion && !props.uploading &&
       <ToolChoice id={props.task.id} pages={data.pages} hint={choice || data.hint || 'ask'} local={!!data.blockDraft}
@@ -121,18 +164,35 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
       }).map(([key,title,Icon])=><button key={key} disabled={props.uploading} aria-pressed={mode===key}
         onClick={()=>setMode(key)}><Icon size={16}/>{title}</button>)}
     </div>
-    {mode==='move' && data.movement!=='free' ? <p className="pick-wait">Для перемещения нужен новый запуск сервера. Сохраните черновик, нажмите Control + C в Терминале и запустите кабинет заново.</p> : tool?.error ? <p className="pick-wait">{tool.error} Выберите другой инструмент.</p> :
+    {(edits.length>0 || listError) && <section className="editor-edit-list" aria-label="Список правок">
+      {edits.length>0 && <>
+        <strong className="editor-edit-list-head">В списке · {edits.length}</strong>
+        <ul>{edits.map((edit,i)=><li key={editKey(edit)}>
+          <span>{describeEdit(edit)}</span>
+          <button type="button" className="header-button" aria-label={'Убрать правку '+(i+1)}
+            onClick={()=>{setEdits(items=>items.filter((_,index)=>index!==i));setListError('')}}><X size={14}/></button>
+        </li>)}</ul>
+      </>}
+      {(stale || listError) && <p role="alert" className="pick-warning">
+        {stale?'Сайт изменился. Уберите устаревшие правки и выберите элементы заново.':listError}</p>}
+    </section>}
+    {toolError ? <div className="pick-layout">
+      <p className="pick-wait">{toolError}</p>
+      {listAction && <aside className="pick-panel"><div className="pick-bottom">{listAction}</div></aside>}
+    </div> :
       <Picker key={mode+data.revision+selection} selectLayout={setLayout} switchMode={(next,location)=>{
         setMode(next)
         if(location) setCarry(location)
         setSelection(n=>n+1)
-      }} {...props} mode={mode} options={options} carry={carry} remember={setCarry}/>}
+      }} {...props} mode={mode} options={options} carry={carry} remember={setCarry}
+        addEdit={addEdit} queued={edits.length>0} listAction={listAction}/>}
   </>
 }
 
 type Carry = {page:string;selector:string}
-function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mode,carry,remember,addPicture,uploading}:Props & Library & {
+function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mode,carry,remember,addPicture,uploading,addEdit,queued,listAction}:Props & Library & {
   selectLayout:(layout:Layout)=>void;switchMode:(next:Mode,location?:Carry)=>void;options:Options;mode:Mode;carry?:Carry;remember:(item:Carry)=>void
+  addEdit:(edit:Edit,allPages:boolean)=>void;queued:boolean;listAction:React.ReactNode
 }) {
   const {layout,revision,pages,focus,values,suggestion} = options
   const block=mode==='block'
@@ -164,6 +224,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   const [effect,setEffect] = useState<Effect>(savedColorEffect || 'background')
   const [color,setColor] = useState(savedColorEffect ? form.after : '')
   const [agreed,setAgreed] = useState(false)
+  const [allPages,setAllPages] = useState(false)
   const changedScope=focus ? focus!==suggestion || (focus==='year' && caption!==values?.after) : !!suggestion
   const replacing=!!form.change && (form.operation!==(focus || 'visual') ||
     (focus==='year' && caption!==form.after) || (form.visual && (block!==(form.visual.effect==='block') ||
@@ -177,6 +238,11 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
   const viewport = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const target = page.targets.find(t=>t.id===id)
+  const bodyTarget = page.targets.find(t=>t.selector==='body')
+  const canChoosePageBackground = mode==='style' || pictureBackground
+  const canApplyAllPages = canChoosePageBackground && target===bodyTarget && !!target
+    && (pictureBackground || effect==='background') && pages.length>1
+  const applyAllPages = canApplyAllPages && allPages
   const group = target?.count ? target : page.targets.find(t=>t.selector===target?.group)
   const matches=content && target?.content?pages.flatMap(p=>p.targets
     .filter(t=>t.id!==id && t.kind===target.kind && t.content===target.content)
@@ -297,9 +363,10 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     setOriginal(false)
     single.current=undefined
   }
-  function commit(){
+  function commit(addToList = false){
     if(!target || !available || !valid)return
-    if(replacing && !agreed)return
+    if(!addToList && replacing && !agreed)return
+    const save = (next:Edit) => addToList || applyAllPages ? addEdit(next,applyAllPages) : apply({...next,visual_edits:[]})
     const answers={...form.answers}
     if(form.visual || (form.anchor && !form.scope_change)){
       const previous=form.visual?.target || form.anchor?.target
@@ -329,13 +396,13 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
           next.acceptance_checks=values.acceptance_checks
         }
       }
-      apply(next)
+      save(next)
       return
     }
     const before=target.kind+' · '+target.label
     if(moving && target.move && destination){
       const scope=task.training && page.name==='lesson.html'?'Во всех занятиях':page.title
-      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:position,
+      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:position,
         visual:{revision,target:target.id,effect:'move'},title:'Переместить · '+target.label,
         change:before+'. '+target.move.value+' → '+position+'.',expected_result:scope+'. '+before+'. '+position+'.',
         acceptance_checks:['Новое место — '+position+'.','Текст и ссылки сохранены. Элементы не перекрывают друг друга.']})
@@ -343,7 +410,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     }
     if(block){
       const heading=caption.split('\n')[0]
-      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
+      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
         visual:{revision,target:target.id,effect:'block',layout},title:layouts[layout]+' · '+heading,
         change:'Разместить блок «'+heading+'» после «'+target.label+'». Формат — '+layouts[layout]+'.',
         expected_result:'Под выбранным элементом виден блок «'+heading+'».',
@@ -351,7 +418,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
       return
     }
     if(picture){
-      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
+      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after:caption,
         visual:{revision,target:target.id,effect:pictureEffect},title:labels[pictureEffect]+' · '+target.label,
         change:pictureBackground?'Установить '+caption+' фоном для «'+target.label+'».':'Разместить '+caption+' после «'+target.label+'».',
         expected_result:pictureBackground?'На выбранном фоне видна фотография.':'Картинка видна сразу под выбранным элементом.',
@@ -360,19 +427,19 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
     }
     if(content){
       const after=caption.trim()
-      apply({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after,
+      save({...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:page.title,before,after,
         visual:{revision,target:target.id,effect:'content',...(copies.length?{copies}:{})},title:'Изменить текст · '+target.label,
         change:before+'. Заменить текст на «'+after+'».',expected_result:'На странице виден текст «'+after+'».',
         acceptance_checks:[copies.length?'Проверить все места замены · '+(copies.length+1):'Изменён только выбранный текст.','Ссылки и оформление сохранены.']})
       return
     }
     if(!color){
-      apply({...form,answers,page:page.title,anchor:{revision,target:target.id,label:before}})
+      save({...form,answers,page:page.title,anchor:{revision,target:target.id,label:before}})
       return
     }
     const change=before+'. '+description+'.'
     const scope=task.training && page.name==='lesson.html'?'На всех страницах занятий':page.title
-    apply({...form,answers,scope_change:changedScope,anchor:null,visual:{revision,target:target.id,effect},operation:'visual',
+    save({...form,answers,scope_change:changedScope,anchor:null,visual:{revision,target:target.id,effect},operation:'visual',
       page:page.title,before,after:color,title:labels[effect]+' · '+target.label,
       change,expected_result:scope+'. '+description+'. '+(effect==='frame'?'Рамка видна по всему контуру.':'Текст легко читается.'),
       acceptance_checks:[description+'.','Остальные элементы, текст и адреса ссылок сохранены.']})
@@ -448,6 +515,12 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
           }}>{flag?'По странице':'Внутри блока'}</button>)}
         </div>}
         <h3><MousePointer2 size={17}/> {target?'Выбранный элемент':'Выберите элемент'}</h3>
+        {canChoosePageBackground && bodyTarget && <button type="button" className="header-button"
+          onClick={()=>{setId(bodyTarget.id);setEffect('background');setOriginal(false)}}>Выбрать фон страницы</button>}
+        {canApplyAllPages && <label className="pick-agree editor-all-pages">
+          <input type="checkbox" checked={allPages} onChange={event=>setAllPages(event.target.checked)}/>
+          На всех страницах · {pages.length}
+        </label>}
         {focus && <p>{hints[focus]}</p>}
         {focus && ready?.length===1 && !target && <button className="pick-locate"
           onClick={()=>{scroll.current=true;setId(ready[0]);remember({page:page.name,selector:page.targets[0].selector})}}>Выделить на странице</button>}
@@ -549,13 +622,20 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
         </>}
       </div>
       <div className="pick-bottom">
-        {replacing ? <label className="pick-agree"><input type="checkbox" checked={agreed}
+        {replacing && !queued && !applyAllPages ? <label className="pick-agree"><input type="checkbox" checked={agreed}
           onChange={e=>setAgreed(e.target.checked)}/>Заменить текущую правку в карточке. Исходное сообщение сохранится.</label> :
           needColor ?
           <p>Выберите цвет выше — примерка сразу появится на сайте.</p> :
           <p>Примерка видна только здесь. {focus?'Перед запуском проверьте карточку.':'Проверьте результат перед переносом.'}</p>}
-        <button className="task-submit" disabled={uploading || !valid || !available || original || (!!replacing && !agreed)} onClick={commit}>
-          {needColor ? 'Сначала выберите цвет' : 'Перенести в карточку'} <ArrowRight/></button>
+        {!focus && <button type="button" className={!queued && applyAllPages?'task-submit':'header-button'}
+          disabled={uploading || !valid || !available || original} onClick={()=>commit(true)}>
+          <Plus size={16}/>Добавить в список
+        </button>}
+        {listAction}
+        {!queued && !applyAllPages && <button type="button" className="task-submit"
+          disabled={uploading || !valid || !available || original || (!!replacing && !agreed)} onClick={()=>commit()}>
+          {needColor ? 'Сначала выберите цвет' : 'Перенести в карточку'} <ArrowRight/>
+        </button>}
       </div>
     </aside>
   </div>

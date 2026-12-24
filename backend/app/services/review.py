@@ -17,7 +17,7 @@ def automatic_checks(card, changes, catalog):
     op = card.get("operation", "label")
     text = changes[0]["after"]
     value = card["after"]
-    if op == "visual" and card["visual"]["effect"] == "block":
+    if op == "visual" and (card.get("visual") or {}).get("effect") == "block":
         from agent.blocks import block_html
         block = block_html(value, card["visual"].get("layout","note"))
         add("Добавлен один блок с согласованным текстом и выделением",

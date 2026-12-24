@@ -1,9 +1,11 @@
 export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'|'background-image'|'block'
 export type Layout = 'note'|'list'|'table'|'cards'|'faq'
 export type Visual = {copies?:string[];layout?:Layout; target:string; revision:string; effect:Effect}
+export type VisualEdit = {visual:Visual; page:string; before:string; after:string; all_pages?:boolean}
 export type Edit = {
   scope_change?: boolean
   visual?: Visual | null
+  visual_edits?: VisualEdit[]
   anchor?: {target:string; revision:string; label:string} | null
   title: string; page: string; before: string; after: string; operation: 'label'|'color'|'typo'|'filter'|'year'|'visual'
   change: string; expected_result: string; answers: Record<string, string>; acceptance_checks: string[]
@@ -85,7 +87,7 @@ export function previewBase(url:string){
 
 export function previewUrl(prefix:string, url:string, task:Task, file?:string) {
   const selected=file || task.files[0]
-  const entry = task.visual ? (selected==='catalog.js' ? 'index.html' : pagePath(selected)+(task.training && selected==='lesson.html'?'?id=1':'')) :
+  const entry = (task.visual || task.visual_edits?.length) && selected ? (selected==='catalog.js' ? 'index.html' : pagePath(selected)+(task.training && selected==='lesson.html'?'?id=1':'')) :
     task.lesson_id ? 'lesson.html?id='+task.lesson_id :
     task.operation==='year' ? (file || 'index.html')+(file==='lesson.html'?'?id=1':'') : ''
   const page = entry ? previewBase(url)+entry : url

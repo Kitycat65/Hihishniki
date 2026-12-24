@@ -78,12 +78,12 @@ export default function Result({task,comparison:c,prefix,busy,decide,journal}:Pr
     }catch(error){if(error instanceof Error)setProblem(error.message)}
     finally{setChecking(false)}
   }
-  const [tab,setTab]=useState<'code'|'preview'|'checks'>(task.visual && c.kind!=='archive'?'preview':'code')
+  const [tab,setTab]=useState<'code'|'preview'|'checks'>((task.visual || task.visual_edits?.length) && c.kind!=='archive'?'preview':'code')
   const [reviewed,setReviewed]=useState<string[]>([])
   const [index,setIndex]=useState(0)
   const [comment,setComment]=useState('')
   const files=c.kind==='rollback'?c.undo.file_diffs:c.attempt.file_diffs
-  const multi=!!task.visual?.copies?.length && c.kind==='review'
+  const multi=!!(task.visual?.copies?.length || task.visual_edits?.length) && c.kind==='review'
   const path=files[index]?.path
   const proposed=c.kind==='rollback'?c.undo.rollback_preview_url:c.kind==='review'?c.attempt.staging_preview_url:null
   const right=proposed && previewUrl(prefix,proposed,task,files[index]?.path)

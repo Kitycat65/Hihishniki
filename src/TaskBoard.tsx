@@ -57,8 +57,8 @@ type Props={
 }
 
 function fields(t:Task):Edit {
-  const {title,page,change,expected_result,acceptance_checks,answers,before,after,operation,visual,anchor,scope_change}=t
-  return {title,page,change,expected_result,acceptance_checks,answers,before,after,operation,visual,anchor,scope_change}
+  const {title,page,change,expected_result,acceptance_checks,answers,before,after,operation,visual,visual_edits,anchor,scope_change}=t
+  return {title,page,change,expected_result,acceptance_checks,answers,before,after,operation,visual,visual_edits,anchor,scope_change}
 }
 
 export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,review,undo,journal,openTask}:Props){
@@ -156,7 +156,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
       setPicking(false)
       const answers={...next.answers}
       // Only carry concrete choices from the preview into standard questions.
-      if(next.visual && !t.journal.some(e=>e.kind==='questions_edited')){
+      if((next.visual || next.visual_edits?.length) && !t.journal.some(e=>e.kind==='questions_edited')){
         for(const q of t.questions){
           if(answers[q]?.trim())continue
           const value=/^Что именно изменить и как проверить/.test(q)?next.expected_result:suggestion(q,next)
@@ -188,7 +188,8 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const activeMode=activeModeOf(form)
   const hasConcreteEdit=Boolean(!marked && (visual || (form.before.trim() && form.after.trim())))
   const hasSelection=Boolean(hasConcreteEdit || form.anchor)
-  const activeTypeLabel=form.visual ? (EFFECT_TITLES[form.visual.effect] || 'Правка')
+  const activeTypeLabel=form.visual_edits?.length ? 'Правок в списке: '+form.visual_edits.length :
+    form.visual ? (EFFECT_TITLES[form.visual.effect] || 'Правка')
     : hasConcreteEdit ? (EFFECT_TITLES[form.operation] || 'Правка')
     : marked ? 'Не выбрано действие' : ''
   const isHexColor=/^#[0-9a-f]{6}$/i.test(form.after.trim())

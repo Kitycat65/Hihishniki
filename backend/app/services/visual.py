@@ -8,7 +8,7 @@ from collections import Counter
 from html.parser import HTMLParser
 
 from agent.blocks import block_html
-from agent.cards import Blocked, corrected_description, filter_fields, year_fields, typo_fields
+from agent.cards import Blocked, corrected_description, filter_fields, year_fields, typo_fields, validate_visual_value
 from app.services.git_sandbox import snapshot_hash
 from app.services.placement import add_placements, move_html
 
@@ -38,12 +38,14 @@ class Elements(HTMLParser):
         segment = f"{tag}:nth-of-type({self.counts[-1][tag]})"
         attrs = dict(attrs)
         item = None
+        row, col = self.getpos()
+        offset = self.lines[row-1] + col
         if tag in ("input", "select", "textarea") and attrs.get("type") != "hidden":
             field_id = attrs.get("id")
             caption = next((x["text"] for x in self.items if field_id and x.get("field_id")==field_id), "")
             if caption:
                 path = " > ".join([s for _, s, _ in self.stack] + [segment])
-                self.items.append(dict(kind="Поле формы", selector=path, text=caption))
+                self.items.append(dict(kind="Поле формы", selector=path, text=caption, offset=offset))
         is_named_block = tag == "div" and (attrs.get("class") == "notice" or attrs.get("id") in ("catalog", "lesson"))
         if tag in KINDS or is_named_block:
             if tag == "div" and attrs.get("id") == "catalog":
@@ -63,11 +65,10 @@ class Elements(HTMLParser):
                 else "Карточка занятия" if tag == "div" and attrs.get("id") == "lesson"
                 else ""
             )
-            item = dict(kind=kind, selector=path, text=default_text)
+            item = dict(kind=kind, selector=path, text=default_text, offset=offset)
             if tag == "label":
                 item["field_id"] = attrs.get("for")
-            row, col = self.getpos()
-            start = self.lines[row-1] + col + len(self.get_starttag_text())
+            start = offset + len(self.get_starttag_text())
             # Replace only a single literal text node, never markup or a child element.
             match = re.match(r"([^<>]+)</" + tag + r">", self.source[start:])
             if match and len(match[1]) <= 400 and tag not in VOID:
@@ -290,6 +291,16 @@ def resolve(card, files):
 
 def review_locations(card, files):
     """Persist only server-built selectors, tied to the confirmed site revision."""
+    if card.get("visual_edits"):
+        parts = batch_parts(card["visual_edits"], files)
+        inserted_on = {name for part, name, _ in parts if part["visual"]["effect"] in ("block", "image")}
+        locations = {}
+        for part, _, _ in parts:
+            for name, selectors in review_locations(part, files).items():
+                # Inserted markup can shift a selector shared by the before and after frames.
+                if name not in inserted_on:
+                    locations.setdefault(name, []).extend(selectors)
+        return {name: list(dict.fromkeys(selectors)) for name, selectors in locations.items()}
     choice = card.get("visual")
     if choice:
         ids = {choice["target"], *(choice.get("copies") or [])}
@@ -394,34 +405,34 @@ def replace_literals(card, files, primary):
     return result
 
 
-def visual_html(card, files):
-    name, target = resolve(card, files)
-    color = card["after"]
+def visual_insertion(card, files, name, target):
+    source = files[name]
     effect = card["visual"]["effect"]
+    if card["files"] != [name] or not target.get("canInsert"):
+        raise Blocked("Выберите простой заголовок или абзац на одной странице.")
+    parser = Elements(source)
+    parser.feed(source)
+    index = next(x["insert"] for x in parser.items if x["selector"] == target["selector"])
     if effect == "block":
-        if card["files"] != [name] or not target.get("canInsert"):
-            raise Blocked("Выберите простой заголовок или абзац на одной странице.")
-        source = files[name]
-        parser = Elements(source)
-        parser.feed(source)
-        index = next(x["insert"] for x in parser.items if x["selector"] == target["selector"])
         html = block_html(card["after"], card["visual"].get("layout","note"))
         if source[index:].lstrip().startswith(html):
             raise Blocked("Такой блок уже стоит под выбранным элементом.")
-        return {name: source[:index] + html + source[index:]}
-    if effect in ("image", "background-image"):
+    else:
         path = card["after"]
-        if card["files"] != [name] or path not in images(files):
+        if path not in images(files):
             raise Blocked("Выберите изображение этого сайта.")
         image_url = quote(posixpath.relpath(path, posixpath.dirname(name) or "."))
-    if effect == "image":
-        parser = Elements(files[name])
-        parser.feed(files[name])
-        index = next((x.get("insert") for x in parser.items if x["selector"]==target["selector"]), None)
-        if not index:
-            raise Blocked("Выберите обычный заголовок или абзац.")
         html = f'<img src="{image_url}" alt="" style="display:block;max-width:100%;height:auto">'
-        return {name:files[name][:index]+html+files[name][index:]}
+    return index, html
+
+
+def visual_html(card, files, resolved=None):
+    name, target = resolved or resolve(card, files)
+    color = card["after"]
+    effect = card["visual"]["effect"]
+    if effect in ("block", "image"):
+        index, markup = visual_insertion(card, files, name, target)
+        return {name: files[name][:index] + markup + files[name][index:]}
     if effect == "move":
         if card["files"] != [name]:
             raise Blocked("Проверьте страницу перемещения.")
@@ -429,6 +440,10 @@ def visual_html(card, files):
     if effect == "content":
         return replace_literals(card, files, target)
     if effect == "background-image":
+        path = card["after"]
+        if card["files"] != [name] or path not in images(files):
+            raise Blocked("Выберите изображение этого сайта.")
+        image_url = quote(posixpath.relpath(path, posixpath.dirname(name) or "."))
         declarations = (f'background-image: url("{image_url}") !important; background-size: cover !important; '
                         'background-position: center !important; background-repeat: no-repeat !important;')
     else:
@@ -444,9 +459,91 @@ def visual_html(card, files):
     rule = f':where({target["selector"]}) {{ {declarations} }}'
     line = f'  <style data-visual>{rule}</style>\n'
     if line + "</head>" in source:
+        if card.get("all_pages"):
+            return {}
         raise Blocked("Этот стиль уже применён.")
     source = source.replace(line, "")
     return {name: source.replace("</head>", line + "</head>")}
+
+
+def batch_parts(edits, files):
+    """Resolve the approved scopes against the same starting revision."""
+    if not edits:
+        raise Blocked("Добавьте хотя бы одну правку.")
+    pages = pages_for(files)
+    seen = set()
+    parts = []
+    for edit in edits:
+        part = dict(edit)
+        choice = part["visual"]
+        effect = choice["effect"]
+        validate_visual_value(choice, part["after"])
+        copies = choice.get("copies") or []
+        if (copies and effect != "content") or (choice.get("layout") and effect != "block"):
+            raise Blocked("Проверьте параметры выбранной правки.")
+        name, target = resolve(part, files)
+        if edit.get("all_pages"):
+            if target["selector"] != "body" or effect not in ("background", "background-image"):
+                raise Blocked("На все страницы можно применить фон страницы.")
+            for page, title in pages.items():
+                body = next(item for item in targets(files, page) if item["selector"] == "body")
+                if (body["id"], effect) in seen:
+                    raise Blocked("Для выбранной страницы уже задан этот вид фона.")
+                seen.add((body["id"], effect))
+                parts.append((dict(part, page=title, visual=dict(choice, target=body["id"]), files=[page]), page, body))
+            continue
+        ids = [choice["target"], *copies]
+        for key in ids:
+            if (key, effect) in seen:
+                raise Blocked("Один и тот же параметр элемента выбран дважды.")
+            seen.add((key, effect))
+        paths = list(dict.fromkeys(key.rsplit("/", 1)[0] for key in ids))
+        part["files"] = ["catalog.js"] if effect == "content" and target.get("catalog_field") else paths
+        parts.append((part, name, target))
+    return parts
+
+
+def markup_offsets(source):
+    parser = Elements(source)
+    parser.feed(source)
+    return {item["selector"]: item["offset"] for item in parser.items}
+
+
+def compile_visual_batch(edits, files):
+    """Compose text, insertions and styles without changing the selected scope."""
+    parts = batch_parts(edits, files)
+    work = dict(files)
+    inserts = {}
+    rebased = {}
+    for part, name, target in parts:
+        if part["visual"]["effect"] == "content":
+            work.update(visual_html(part, work, (name, target)))
+    for part, name, target in parts:
+        if part["visual"]["effect"] in ("image", "block"):
+            inserts.setdefault(name, []).append(visual_insertion(part, work, name, target))
+    for name, operations in inserts.items():
+        source = work[name]
+        offsets = markup_offsets(source)
+        for index, markup in sorted(reversed(operations), key=lambda operation: operation[0], reverse=True):
+            source = source[:index] + markup + source[index:]
+        work[name] = source
+        selectors = {offset: selector for selector, offset in markup_offsets(source).items()}
+        rebased[name] = {
+            selector: selectors.get(offset + sum(len(markup) for index, markup in operations if index <= offset))
+            for selector, offset in offsets.items()
+        }
+    for part, name, target in parts:
+        if part["visual"]["effect"] in ("content", "image", "block"):
+            continue
+        selector = rebased.get(name, {}).get(target["selector"], target["selector"])
+        current = next((item for item in targets(work, name) if item["selector"] == selector), None)
+        if not current:
+            raise Blocked("После вставки элемент изменился. Уточните место правки.")
+        work.update(visual_html(part, work, (name, current)))
+    changes = {name: source for name, source in work.items() if source != files[name]}
+    if not changes:
+        raise Blocked("Список правок не меняет сайт.")
+    return changes
 
 
 def task_options(files, original):

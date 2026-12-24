@@ -7,7 +7,7 @@ import time
 
 from agent.cards import Blocked, corrected_description, expected_html, validate, forbidden
 from agent.editors import BLOCK_LINES, LITERAL_VISUAL_EFFECTS, Ollama, EditorHTTPError, IncompleteReply, instruction
-from app.services.visual import visual_html, preset, verify_anchor
+from app.services.visual import compile_visual_batch, visual_html, preset, verify_anchor
 from app.services.agent_bridge import sandbox, stage_changes
 from app.services.git_sandbox import SandboxError, site_contents, snapshot_hash
 
@@ -52,6 +52,8 @@ def check_card(card, files):
         raise Blocked("Удаление, публикация и команды недоступны.")
     operation = card.get("operation")
     if operation == "visual":
+        if card.get("visual_edits"):
+            return compile_visual_batch(card["visual_edits"], files)
         return visual_html(card, files)
     if operation == "typo":
         return {"catalog.js": corrected_description(files["catalog.js"], card)}
@@ -201,25 +203,30 @@ def checked_generator(editor, card, base, mode, full_files=False):
         expected = check_card(card, before)
         files = {path:before[path] for path in card["files"]}
         comment = (previous_attempt or {}).get("comment", "")
-        try:
-            prompts = []
-            complete = full_files and editor.mode != "test"
-            if not complete and isinstance(editor, Ollama) and (card.get("visual") or {}).get("effect") == "block":
-                prompts.append(BLOCK_LINES)
-            proposal = (full_proposal(editor, card, files, comment, expected, prompts) if complete
-                        else propose_with_retry(editor, card, files, comment))
-        except SandboxError:
-            raise
-        except Exception as error:
-            # execute_attempt records editor failures separately from sandbox violations.
-            raise RuntimeError(editor_failure(error)) from None
-        answer = proposal if complete else materialize(card, files, proposal, before)
+        if card.get("visual_edits"):
+            answer = expected
+            prompt = "Визуальный редактор применил только подтверждённый список правок."
+        else:
+            try:
+                prompts = []
+                complete = full_files and editor.mode != "test"
+                if not complete and isinstance(editor, Ollama) and (card.get("visual") or {}).get("effect") == "block":
+                    prompts.append(BLOCK_LINES)
+                proposal = (full_proposal(editor, card, files, comment, expected, prompts) if complete
+                            else propose_with_retry(editor, card, files, comment))
+            except SandboxError:
+                raise
+            except Exception as error:
+                # execute_attempt records editor failures separately from sandbox violations.
+                raise RuntimeError(editor_failure(error)) from None
+            answer = proposal if complete else materialize(card, files, proposal, before)
+            prompt = "\n".join(prompts) or instruction(files, card)
         if answer != expected:
             raise SandboxError("Лишние изменения или нет точной замены. Рабочая версия сохранена.", 422)
         if live(project_slug) != before:
             raise SandboxError("Сайт изменился во время генерации. Обновите карточку.", 409)
         result = stage_changes(project_slug, task_id, card, editor.mode, answer,
-                               "Проверено точное соответствие карточке.", "\n".join(prompts) or instruction(files, card))
+                               "Проверено точное соответствие карточке.", prompt)
         if result.warnings or set(result.changed_files) != set(expected):
             raise SandboxError("Предложение не прошло проверку.", 422)
         return result
