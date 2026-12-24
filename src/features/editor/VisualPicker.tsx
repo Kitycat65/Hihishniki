@@ -108,10 +108,15 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const format=specific?undefined:suggested
   const text=[props.task.source_message,...props.task.dialogue.map(turn=>turn.message),...Object.values(form.answers)].join('\n')
   const initialEffect = form.visual?.effect
+  const mappedSuggestion: Mode | undefined = data.suggestion === 'label' || data.suggestion === 'year' || data.suggestion === 'typo'
+    ? 'content'
+    : data.suggestion === 'filter'
+      ? 'style'
+      : undefined
   const initial:Mode = props.initialMode || (initialEffect ?
     initialEffect==='background' || initialEffect==='text' || initialEffect==='frame' ? 'style' : initialEffect :
     props.task.photo ? props.task.photo_effect || 'image' :
-    form.anchor && (form.scope_change || data.suggestion) ? form.operation as Focus : data.suggestion || (specific?suggested:format?'block':'style'))
+    mappedSuggestion || (specific?suggested:format?'block':'style'))
   const [layout,setLayout]=useState<Layout>(form.visual?.layout || format || 'note')
   const [mode,setMode]=useState<Mode>(initial)
   const [selection,setSelection]=useState(0)
@@ -184,12 +189,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
           setSelection(n=>n+1)
         }}/>}
     <div ref={toolbar} className="editor-tools" role="group" aria-label="Инструменты редактора">
-      {modes.filter(([key])=>{
-        if(['style','move','content','image','background-image','block'].includes(key)) return true
-        if(!props.task.training) return false
-        if(key==='filter') return true
-        return key===data.suggestion || key===mode
-      }).map(([key,title,Icon])=>{
+      {modes.filter(([key])=>['style','move','content','image','background-image','block'].includes(key)).map(([key,title,Icon])=>{
         const count = countForMode(key)
         return <button key={key} type="button" disabled={props.uploading} aria-pressed={mode===key}
           className={count>0 ? 'has-queued' : undefined}
@@ -725,7 +725,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
           <p>До 4 МБ. Файл сразу сохранится в библиотеке сайта. Страница изменится только после приёмки.</p>
         </div>}
         {block && !target && <p>Нажмите на заголовок или абзац. Сразу под ним появится новый блок.</p>}
-        {content && !target && <p>Выберите заголовок, ссылку или абзац. {task.training && 'Для кнопок каталога используйте «Подписи кнопок».'}</p>}
+        {content && !target && <p>Выберите заголовок, кнопку, ссылку или абзац на странице, чтобы изменить текст.</p>}
         {moving && !target && <div className="move-intro">
           <Move size={26}/><strong>Перетащите элемент</strong>
           <p>Зажмите мышью кнопку, текст или ссылку в пунктирной рамке. {free?'Отпустите в любой точке страницы. Для прокрутки подведите курсор к верхнему или нижнему краю.':'Отпустите на новом месте внутри блока.'}</p>
@@ -771,7 +771,7 @@ function Picker({selectLayout,switchMode,options,task,prefix,form,apply,close,mo
                 onChange={e=>{setCaption(e.target.value);setOriginal(false)}}/>
               <p>Можно печатать прямо по тексту на странице или здесь. До 400 символов, без HTML.</p>
               {copiesPanel}</> :
-              <p>У элемента нет отдельного текста в HTML. {task.training && 'Для кнопок каталога выберите «Подписи кнопок», для описания занятия — «Опечатка».'}</p>}
+              <p>У элемента нет отдельного текста в HTML. Выберите другой элемент на странице.</p>}
           </div> : focus ? <div className="pick-details">
             <h3>Было</h3>
             <p>{target.text}</p>
