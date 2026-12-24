@@ -26,6 +26,7 @@ dist-ssr
 # Local integration
 .env
 .env.*
+.deploy.env
 !.env.example
 *.sqlite*
 *.db
