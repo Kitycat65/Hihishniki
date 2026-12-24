@@ -15,20 +15,24 @@ npm run build
 
 Из каталога `backend/`:
 ```sh
-# Основной набор (122+ теста: API, GitSandbox, визуальный редактор, откаты, безопасность)
+# Основной набор (128 тестов: API, GitSandbox, визуальный редактор, откаты, безопасность)
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # Тесты ИИ-агента (19 тестов: валидация карточек, JSON-транспорт, демо)
 python -m unittest discover -s agent/tests -p "test_*.py" -v
 ```
 
-> На Windows без режима разработчика (Developer Mode) тест `agent/tests/test_agent.py::test_symlink` может возвращать `WinError 1314`. В GitHub Actions CI (Ubuntu) проходят 100% тестов обоих наборов.
+> На Windows без режима разработчика (Developer Mode) тест `agent/tests/test_agent.py::test_symlink` автоматически пропускается (`skipTest` при `WinError 1314`). В GitHub Actions CI (Ubuntu) проходят 100% тестов обоих наборов.
 
-## 3. Быстрые QA юнит-тесты (Node.js)
+## 3. Быстрые QA юнит-тесты и синтаксис превью-скриптов (Node.js)
 
 Из корня репозитория:
 ```sh
 node --test qa/attempt-comparison/compare.test.mjs
+node --test qa/customer-report/logic.mjs
+node --check backend/app/preview_scripts/picker.js
+node --check backend/app/preview_scripts/compare.js
+node --check backend/app/preview_scripts/measure.js
 ```
 
 ## 4. Проверка лаунчера и окружения
@@ -46,5 +50,5 @@ node qa/smoke.cjs --edge
 ## 6. GitHub Actions CI (`.github/workflows/ci.yml`)
 
 Запускается автоматически на каждый `push` и `pull_request` в `main`:
-1. `frontend`: `npm ci` → `npm run lint` → `npm run build`
-2. `backend`: сборка `dist/` → `pip install -r backend/requirements.txt` → `unittest discover -s tests` → `unittest discover -s agent/tests`
+1. `frontend`: `npm ci` → `npm run lint` → `npm run build` → `node --test qa/attempt-comparison/compare.test.mjs` → `node --test qa/customer-report/logic.mjs` → `node --check backend/app/preview_scripts/{picker,compare,measure}.js`
+2. `backend`: сборка `dist/` → `pip install -r backend/requirements.txt` → `python run.py --check` → `unittest discover -s tests` → `unittest discover -s agent/tests`

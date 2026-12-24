@@ -25,8 +25,8 @@
 - `GET /api/tasks/{tid}` — полная карточка задачи, история версий, попытки, диалог, `visual_edits`, `locations`, `scope_clarification`, `scope_extension`.
 - `POST /api/tasks/{tid}/archive` — архивация / разархивация (`{ "archived": true | false }`).
 - `GET /api/tasks/{tid}/elements?unified=true` — каталог доступных страниц, элементов (включая `context` карточек), изображений и занятий (`lesson.html?id=N`) для `VisualPicker`.
-- `POST /api/tasks/{tid}/save` — сохранение черновика карточки (`Fields`, включая `visual` или `visual_edits`).
-- `POST /api/tasks/{tid}/confirm` — подтверждение границ правки (`human_confirmed = True`, проверка `acceptance_checks`, `approved_targets`, `forbidden()`).
+- `POST /api/tasks/{tid}/save` — сохранение черновика карточки (`Fields`, включая `visual` или `visual_edits`; `copies` поддерживаются для `content` и `style`: `background`/`text`/`frame`).
+- `POST /api/tasks/{tid}/confirm` — подтверждение границ правки (`human_confirmed = True`, проверка `acceptance_checks`, `approved_targets` для `content`/`style` с `copies`, `forbidden()`).
 - `POST /api/tasks/{tid}/edit` — снятие подтверждения для редактирования карточки (`confirmed`/`rejected` → `draft`).
 - `POST /api/tasks/{tid}/decline` — отклонение заявки без запуска агента (`reason`).
 - `POST /api/tasks/{tid}/dialogue` — свободный диалог (продолжает чат даже при сохранённых `visual_edits` / `visual` / `anchor`, не затирая их).
@@ -47,10 +47,10 @@
 ## 3. Каналы `window.postMessage` (iframe ↔ React)
 
 - **`channel: 'visual'`** (`src/features/editor/VisualPicker.tsx` ↔ `backend/app/preview_scripts/picker.js`):
-  - Родитель → iframe: `{ channel: 'visual', targets, moving, insertOnly, id, effect, copies, queuedIds, queuedPreview, hoverCopy, free, position, original, wholePage, color, scroll, preview }`.
+  - Родитель → iframe: `{ channel: 'visual', targets?, focus?, moving?, insertOnly?, id, effect, copies, queuedIds, queuedPreview, hoverCopy, free, position, original, wholePage, color, scroll, preview }`, где элемент `queuedPreview` — `{ id, effect, after, layout?, copies?, wholePage? }`.
   - iframe → родитель: `{ channel: 'visual', ready }`, `{ id }`, `{ id, caption }`, `{ id, position, bounds }`, `{ bounds }`, `{ cancel }`, `{ lowContrast }`, `{ contextMenu }`.
 - **`channel: 'compare'`** (`src/features/review/PreviewPair.tsx` ↔ `backend/app/preview_scripts/compare.js`):
-  - Родитель → iframe: `{ channel: 'compare', type: 'init' | 'focus' | 'scroll', selectors, side, index, ratio }`.
+  - Родитель → iframe: `{ channel: 'compare', action: 'init' | 'highlight' | 'focus' | 'scroll', selectors, next, enabled, right, index, ratio }`.
   - iframe → родитель: `{ channel: 'compare', ratio }`, `{ count }`, `{ navigate }` (переход по внутренней ссылке с сохранением `?compare=1`).
 - **Измерения `measure.js`** (`src/features/review/PageCheck.tsx` ↔ `backend/app/preview_scripts/measure.js`, `?measure=1&check=label|color|filter`):
-  - iframe → родитель: `{ kind: 'page-check', overflow, count, labels, hrefs, colors, filtered, restored, ... }`.
+  - iframe → родитель: `{ kind: 'page-check', width, overflow, buttons?: [{ id, href, title, label, color }], lessons?: [{ id, price, title }], filtered?, restored? }`.

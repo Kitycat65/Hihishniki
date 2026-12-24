@@ -45,5 +45,5 @@ cd Hihishniki-main
 
 1. Переключитесь на `main` и подтяните свежее состояние: `git checkout main && git pull --ff-only`.
 2. Создайте короткую feature-ветку от `main` под одну задачу (`git checkout -b fix/...` или `feat/...`).
-3. Перед пушем проверьте `npm run build` и бэкенд-тесты (`cd backend && python -m unittest discover -s tests -p "test_*.py"`).
-4. Откройте Pull Request в `main` — GitHub Actions автоматически проверит сборку и тесты; после мержа ветку можно удалить.
+3. Перед пушем выполните проверки из [`docs/agents/testing.md`](agents/testing.md) (`npm run lint`, `npm run build`, QA-тесты Node и `node --check backend/app/preview_scripts/*.js`, `python run.py --check`, `unittest` для `backend/tests` и `backend/agent/tests`).
+4. Откройте Pull Request в `main` — GitHub Actions автоматически проверит сборку и тесты; после мержа ветку можно удалить. Выкладка на Orange Pi — через `DEPLOY_OPI.bat` / `python deploy_opi.py`.

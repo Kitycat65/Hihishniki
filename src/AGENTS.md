@@ -30,8 +30,13 @@
 - **`shared/previewViewport.ts`** — единая ширина превью (`1280px` по умолчанию, `sessionStorage`). Используется во всех 3 окнах: `VisualPicker`, `PreviewPair` и `TaskBoard` (`LivePreviewFrame`).
 - **`features/editor/VisualPicker.tsx`** + `backend/app/preview_scripts/picker.js`:
   - Общение с sandboxed `iframe` (`origin === 'null'`) идёт через `postMessage` (`channel: 'visual'`).
+  - В тулбаре ровно **6 универсальных вкладок** (`style`, `move`, `content`, `image`, `background-image`, `block`); дублирующие legacy-вкладки удалены, а подсказки (`label`/`filter`/`year`/`typo`) маппятся на `content`/`style`.
+  - `iframe` остаётся смонтированным при переключении вкладок (`key={pageRef(currentPage)}`, без `mode` в `key`), черновики разделены по режимам (`blockText`, `pictureFile`, `contentText`, `focusText`, `color`/`effect`, `position`), а все отложенные правки из `edits` отображаются в живом превью через `queuedPreview` / `queuedIds` (`[data-queued]`) и бейджи на вкладках/карточке элемента.
   - Вкладка `Текст страницы` поддерживает inline-редактирование (`contentEditable="plaintext-only"`): передавайте `caption` без `.trim()` в live-превью, чтобы не сбрасывать курсор на пробелах.
-  - ПКМ внутри `iframe` перехвачен кастомным контекстным меню (`Escape` закрывает только меню; выбор новой цели сбрасывает `copies`/`hoverCopy`/`position`); поддерживается список мульти-правок (`visual_edits`, до 16 шт.), выбор конкретных страниц/занятий (`lesson.html?id=N`), контекст карточек в «Ещё совпадений», кнопки «Выбрать все / Снять все» и подсветка совпадений при наведении (`hoverCopy`).
+  - Единый выбор `Одна карточка / Все N` и блок `Ещё совпадений` (до 15 совпадений, контекст карточек, «Выбрать все / Снять все», подсветка по `hoverCopy`) работают одинаково для `content` и `style`.
+  - ПКМ внутри `iframe` перехвачен кастомным контекстным меню (`Escape` закрывает только меню; смена цели сбрасывает `copies`/`hoverCopy`/`position`). Кнопка `transferQueued` объединяет текущий черновик со списком по `editKey()` (до 16 правок) и сохраняет пользовательские `acceptance_checks` в `strict`-режиме.
+- **`features/projects/ProjectPanel.tsx`**:
+  - В блоке «Изображения» на каждой миниатюре есть кнопка-крестик удаления ассета (`deleteAsset` → `DELETE /api/projects/{project_key}/assets?path=...`, стилизована через `var(--theme-...)` для обеих тем).
 - **`features/tasks/TaskBoard.tsx`**:
   - Главный экран `Landing` не показывает дополнительных полей при смене режимов «Свободный» ↔ «Строгий» (без прыжков верстки).
   - Обязательный блок **«Критерии проверки *»** расположен внутри секции «Название и детали задачи» (`<details>`, автооткрывается при пустом списке критериев и блокирует подтверждение карточки).
@@ -57,4 +62,7 @@
 npm run lint && npm run build
 node --test qa/attempt-comparison/compare.test.mjs
 node --test qa/customer-report/logic.mjs
+node --check backend/app/preview_scripts/picker.js
+node --check backend/app/preview_scripts/compare.js
+node --check backend/app/preview_scripts/measure.js
 ```
