@@ -189,7 +189,8 @@ def get_project_stats(project_key: str, db: Session = Depends(get_db)) -> Projec
     for audit in audits:
         details = audit.details
         if audit.event_type == "task_declined":
-            add_reason(details.get("reason"))
+            if details.get("attempt_id") not in attempts_with_comments:
+                add_reason(details.get("reason"))
         elif details.get("attempt_id") not in attempts_with_comments:
             add_reason(details.get("comment"))
             if details.get("attempt_id") is not None:

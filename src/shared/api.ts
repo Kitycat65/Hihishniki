@@ -147,7 +147,7 @@ export async function api<T>(path:string, body?:unknown):Promise<T> {
 }
 export const names:Record<string,string> = {
   draft:'Черновик',confirmed:'Подтверждена',in_progress:'Генерация',review:'На проверке',
-  rejected:'На доработке',accepted:'Принята', rolled_back:'Отменена',declined:'Отказ',
+  rejected:'На доработке',accepted:'Принята', rolled_back:'Отменена',declined:'Отменена',
   pending:'Ожидает решения', blocked:'Заблокирована',
   'local-qwen3:8b':navigator.platform.startsWith('Mac')?'Qwen3 8B · на Mac':'Qwen3 8B · локально',
   'qwen-api':'Qwen · ТУСУР',

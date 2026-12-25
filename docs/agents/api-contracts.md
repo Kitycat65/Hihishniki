@@ -28,7 +28,7 @@
 - `POST /api/tasks/{tid}/save` — сохранение черновика карточки (`Fields`, включая `visual` или `visual_edits`; `copies` поддерживаются для `content` и `style`: `background`/`text`/`frame`).
 - `POST /api/tasks/{tid}/confirm` — подтверждение границ правки (`human_confirmed = True`, проверка `acceptance_checks`, `approved_targets` для `content`/`style` с `copies`, `forbidden()`).
 - `POST /api/tasks/{tid}/edit` — снятие подтверждения для редактирования карточки (`confirmed`/`rejected` → `draft`).
-- `POST /api/tasks/{tid}/decline` — отклонение заявки без запуска агента (`reason`).
+- `POST /api/tasks/{tid}/decline` — окончательная отмена задачи из `draft`, `confirmed`, `review` или `rejected` (`reason` от 3 до 1500 символов). Сохраняет статус `declined` и отклоняет ожидающую приёмки попытку.
 - `POST /api/tasks/{tid}/dialogue` — свободный диалог (продолжает чат даже при сохранённых `visual_edits` / `visual` / `anchor`, не затирая их).
 - `POST /api/tasks/{tid}/clarify` и `POST /api/tasks/{tid}/questions` — уточнение карточки (блокируются `409`, если уже выбран `visual`, `visual_edits` или `anchor`; `/clarify` также проверяет `forbidden()`).
 - `POST /api/tasks/{tid}/pick-tool` и `POST /api/tasks/{tid}/block-draft` — подбор инструмента и черновик блока (только локальная Qwen, advisory).

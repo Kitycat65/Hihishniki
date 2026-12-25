@@ -1,0 +1,55 @@
+.task-discard {
+  min-width: 0;
+  white-space: normal;
+}
+
+.header-button.task-discard-button {
+  justify-content: center;
+  color: var(--theme-danger, var(--theme-text));
+  border-color: var(--theme-border-strong);
+}
+
+.header-button.task-discard-button:hover:not(:disabled) {
+  border-color: var(--theme-danger);
+  background: var(--theme-danger-soft, var(--theme-surface-hover));
+}
+
+.task-discard-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  font-size: 13px;
+}
+
+.task-discard-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  resize: vertical;
+  border: 1px solid var(--theme-border);
+  border-radius: 6px;
+  background: var(--theme-page);
+  color: var(--theme-text);
+  font: inherit;
+}
+
+.free-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.free-summary .free-summary-actions .task-submit {
+  margin: 0 0 0 auto;
+  white-space: normal;
+}
+
+.free-summary-actions:has(.task-discard-form) .task-discard {
+  flex-basis: 100%;
+}

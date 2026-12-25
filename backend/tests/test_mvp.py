@@ -1400,9 +1400,38 @@ class Flow(unittest.TestCase):
     def test_declined_without_agent(self):
         self.create("Удалите страницы")
         t=self.send(self.path+'/decline',{'reason':'Удаление запрещено'})
+        self.assertEqual(t['status'], 'declined')
         self.assertEqual(t['journal'][-1]['kind'],'task_declined')
         self.assertEqual(t['attempts'],[])
         self.send(self.path+'/run',code=409)
+
+    def test_decline_review_closes_attempt_without_applying_it(self):
+        card = self.create()
+        self.send(self.path + "/confirm", card)
+        proposal = self.send(self.path + "/run", {})
+        attempt = proposal["attempts"][-1]
+        review_path = f"{self.path}/{attempt['id']}"
+        token = self.send(review_path + "/review", {})["token"]
+        prefix = self.client.get("/api/home").json()["preview"]
+        url = prefix + proposal["live_preview_url"]
+        before = self.client.get(url).content
+
+        reason = "Отменить предложение после проверки."
+        cancelled = self.send(self.path + "/decline", {"reason": reason})
+        self.assertEqual(cancelled["status"], "declined")
+        self.assertEqual(cancelled["decline_reason"], reason)
+        self.assertFalse(cancelled["human_confirmed"])
+        self.assertEqual(cancelled["attempts"][-1]["decision"], "rejected")
+        self.assertEqual(cancelled["attempts"][-1]["comment"], reason)
+        self.assertTrue(cancelled["attempts"][-1]["decided_at"])
+        self.assertEqual(self.client.get("/api/tasks" + self.path).json()["status"], "declined")
+        self.send(review_path + "/accept", {"token": token}, 409)
+        self.send(self.path + "/decline", {"reason": reason}, 409)
+        self.assertEqual(self.client.get(url).content, before)
+
+        stats = self.client.get(f"/api/projects/{proposal['project_id']}/stats").json()
+        matching = [item["count"] for item in stats["top_rejection_reasons"] if item["reason"] == reason]
+        self.assertEqual(matching, [1])
 
     def test_strict_filter_and_footer_scope(self):
         card=self.create("В каталоге добавьте фильтр «Бесплатно». Оставить занятия с нулевой ценой.")

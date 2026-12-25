@@ -6,6 +6,7 @@
 
 - `start_mvp.py`, `start_gemini.py` — точки входа кабинета (`test`, `local`, `tusur`, `gemini`, `--defense`, `--bind`, `--port`, `--public-host`, `OPEN_CITY_ACCESS_TOKEN`). Не переносите их: на них завязаны `run.py`, `qa/` и `systemd` на Orange Pi.
 - `app/moderator.py` — главный роутер кабинета, middleware `guard` (проверка `Host`, `Origin`, `x-mvp`, CSP), жизненный цикл задачи и маршруты `/view/{key}/preview/*`.
+- Окончательная отмена задачи (`declined`) закрывает ожидающую приёмки попытку и запрос на расширение области. Для принятой правки используется откат.
 - `app/models.py` — SQLite-схема: `Project`, `Task`, `Attempt`, `AuditLog`, `ArchivedChat`.
 - `app/routers/projects.py` — загрузка `.zip`, `/stats`, Git-журнал `/journal`, лента событий `/events`, `/diff/{commit_hash}`, ассеты `POST /assets` и `DELETE /assets?path=...` (только tracked-изображения с проверкой пути, `AuditLog` `asset_deleted` и коммитом в `GitSandbox.delete_asset`).
 - `app/services/visual.py` — парсер HTML/каталога (`Elements`, с `context` карточек для дублирующихся кнопок), `compile_visual_batch`, генерация патчей (`style`, `content`, `image`, `background-image`, `block`, `move`), поддержка `copies` (до 15 мест с `approved_targets`) для `content` и `style` (`background`/`text`/`frame`), `review_locations`, таргетинг занятий `lesson.html?id=N`.
