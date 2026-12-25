@@ -3,6 +3,7 @@ import { readPreviewSize, scaleFrame } from '../../shared/previewViewport'
 import FreeChat from './FreeChat'
 import VisualPicker, { type PickerMode } from '../editor/VisualPicker'
 import ClarifyScope from './ClarifyScope'
+import DiscardTask from './DiscardTask'
 import ScopeExtension from './scope-extension/ScopeExtension'
 import type { ScopeExtensionState } from './scope-extension/types'
 import {
@@ -68,7 +69,6 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const [manual,setManual]=useState<Edit | null>(null)
   const [newCheck,setNewCheck]=useState('')
   const [reason,setReason]=useState('')
-  const [declining,setDeclining]=useState(false)
   const pending=t.status==='draft'
   const editable=pending && !t.forbidden
   const canRun=['confirmed','rejected'].includes(t.status)
@@ -134,7 +134,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     review:'Черновик готов. Сравните его с рабочей версией и примите решение.',
     accepted:'Правка принята. Ниже показана текущая рабочая версия сайта.',
     rolled_back:'Правка отменена. Ниже показана текущая рабочая версия сайта.',
-    declined:t.decline_reason
+    declined:t.decline_reason ? 'Заявка отменена. ' + t.decline_reason : 'Заявка отменена.'
   }
   function field(key:'title'|'page'|'change'|'expected_result'|'before'|'after',label:string,hint='',lines=0) {
     const props={value:form[key], placeholder:hint, required:true, 'aria-label':label,disabled:locked,
@@ -146,6 +146,9 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   }
   const waitingForScope=Boolean((t as Task & {scope_extension?: ScopeExtensionState}).scope_extension?.has_pending)
   const chat=!waitingForScope && t.request_mode==='free' && !t.forbidden && (pending || t.status==='confirmed')
+  const discard=!t.forbidden && (pending || canRun || t.status==='review') && <DiscardTask
+    busy={locked} initialReason={last?.decision==='rejected' ? last.comment : undefined}
+    discard={reason=>submit('decline',{reason})}/>
   const scope=targets.length>0 && <div className="scope-list">
             <strong>Одна замена в {targets.length} местах</strong>
             {targets.map(item=><div key={item}>{item.slice(0,item.lastIndexOf('/'))} · №{Number(item.split('/').at(-1))+1}</div>)}
@@ -169,7 +172,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     }
     return <>
       <FreeChat task={t} prefix={home.preview} test={home.mode==='test'} busy={busy} ready={canConfirm}
-        scope={scope} pick={()=>setPicking(true)} open={toggleCard}
+        scope={scope} discard={discard} pick={()=>setPicking(true)} open={toggleCard}
         confirm={preview=>submit(preview?'confirm-preview':'confirm',{...card,approved_targets:targets})} submit={submit}
         answer={message=>submit('save',{...card,answers:{...form.answers,[missing[0]]:message}})}/>
       {picking && <VisualPicker task={t} prefix={home.preview} form={form} recommended={recommended}
@@ -502,15 +505,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
           </>}
           {t.status==='accepted' && <button className="header-button" disabled={locked} onClick={undo}><Undo2/>Посмотреть откат</button>}
         </>}
-        {pending && (declining || t.forbidden ? <div className="task-field">
-          <label htmlFor="decline">Причина отказа без запуска агента</label>
-          <input id="decline" value={reason} onChange={e=>setReason(e.target.value)}/>
-          <div className="buttons">
-            <button className="header-button" disabled={locked || reason.trim().length<3}
-              onClick={()=>submit('decline',{reason})}>Подтвердить отказ</button>
-            {!t.forbidden && <button className="header-button" onClick={()=>setDeclining(false)}>Отмена</button>}
-          </div>
-        </div>:<button className="quiet" disabled={locked} onClick={()=>setDeclining(true)}>Отклонить заявку без запуска</button>)}
+        {discard}
       </div>
     </section>
   </div>

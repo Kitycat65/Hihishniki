@@ -6,11 +6,11 @@ import {usePastedPhoto} from '../../shared/hooks/usePastedPhoto'
 
 type Props={
   task:Task; prefix:string; test:boolean; busy:string; ready:boolean; open:()=>void; confirm:(preview:boolean)=>void
-  scope:React.ReactNode; pick:()=>void; answer:(message:string)=>void
+  scope:React.ReactNode; discard:React.ReactNode; pick:()=>void; answer:(message:string)=>void
   submit:(action:string,body?:object,photo?:File)=>void
 }
 
-export default function FreeChat({task:t,prefix,test,busy,ready,open,confirm,submit,scope,pick,answer}:Props){
+export default function FreeChat({task:t,prefix,test,busy,ready,open,confirm,submit,scope,discard,pick,answer}:Props){
   const [message,setMessage]=useState('')
   const photo=usePastedPhoto()
   const photosBase=prefix+previewBase(t.live_preview_url)
@@ -82,9 +82,12 @@ export default function FreeChat({task:t,prefix,test,busy,ready,open,confirm,sub
             {t.acceptance_checks.map((line,i)=><li key={i}>{line}</li>)}
           </ul>}
           {scope}
-          <button type="button" className="task-submit" disabled={!!busy || !ready} onClick={()=>confirm(!!preview)}>
-            {preview?'Подтвердить и показать результат':'Подтвердить карточку'}
-          </button>
+          <div className="free-summary-actions">
+            {discard}
+            <button type="button" className="task-submit" disabled={!!busy || !ready} onClick={()=>confirm(!!preview)}>
+              {preview?'Подтвердить и показать результат':'Подтвердить карточку'}
+            </button>
+          </div>
           <p className="free-summary-hint">
             {preview
               ? 'Подготовлю черновик для сравнения — сайт изменится только после вашей приёмки. Можно также написать в чат, чтобы скорректировать детали.'
@@ -99,6 +102,7 @@ export default function FreeChat({task:t,prefix,test,busy,ready,open,confirm,sub
         <button type="button" className="task-submit" disabled={!!busy} onClick={()=>submit('run')}>{test?'Выполнить тест':'Передать агенту'}</button>
         <button type="button" className="quiet" disabled={!!busy} onClick={()=>submit('edit')}>Изменить карточку</button>
       </div>}
+      {!(pending && (ready || scope)) && discard}
       {busy && <small>{busy}</small>}
       <div ref={end}/>
     </div>

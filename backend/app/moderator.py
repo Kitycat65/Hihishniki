@@ -1100,8 +1100,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
     def decline(tid: int, body: TaskDeclineRequest):
         with write, SessionLocal() as db:
             t = tasks._get_task_or_404(db, tid)
-            require(t.status == "draft" and len(body.reason.strip()) >= 3)
             tasks.decline_task(tid, body, "operator", db)
+            reviews.pop(tid, None)
             return status(t)
 
     @app.post("/api/tasks/{tid}/confirm")

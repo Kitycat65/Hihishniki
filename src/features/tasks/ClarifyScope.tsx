@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { AlertTriangle, ArrowUpRight, CornerDownLeft, FilePlus2, Link2 } from 'lucide-react'
 import { names, time, type Task } from '../../shared/api'
+import DiscardTask from './DiscardTask'
 import './ClarifyScope.css'
 
 type Props = {
@@ -80,7 +81,7 @@ export default function ClarifyScope({ task: t, busy, submit, openTask }: Props)
           <div className="clarify-scope-head">
             <AlertTriangle size={17} aria-hidden="true" />
             <strong>Ограничение границ правки</strong>
-            {info.returned && <span className="clarify-scope-badge">Возвращена на уточнение</span>}
+            {info.returned && canReturn && <span className="clarify-scope-badge">Возвращена на уточнение</span>}
           </div>
 
           <p className="clarify-scope-reason">{info.forbidden_reason}</p>
@@ -149,6 +150,9 @@ export default function ClarifyScope({ task: t, busy, submit, openTask }: Props)
             </div>
           )}
 
+          {canReturn && <DiscardTask busy={locked} initialReason={info.forbidden_reason}
+            discard={reason => submit('decline', { reason })}/>}
+
           {info.clarified_tasks.length > 0 && (
             <div className="clarify-scope-children">
               <span>Связанные уточнённые заявки</span>
@@ -158,7 +162,7 @@ export default function ClarifyScope({ task: t, busy, submit, openTask }: Props)
                     <div className="clarify-scope-child-meta">
                       <strong>№{child.id}</strong> · {child.title}
                       <span className={'state ' + child.status}>
-                        {child.forbidden ? 'Заблокирована' : names[child.status] || child.status}
+                        {child.forbidden && child.status === 'draft' ? 'Заблокирована' : names[child.status] || child.status}
                       </span>
                     </div>
                     {openTask && (

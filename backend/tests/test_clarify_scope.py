@@ -195,13 +195,15 @@ class ClarifyScopeTests(unittest.TestCase):
         self.assertIn("не выполняется молча", task["scope_clarification"]["forbidden_reason"])
         self.assertEqual(self.editor.calls, calls_before)
 
-        # Обычный окончательный отказ с причиной сохраняется
+        # Возврат на уточнение оставляет возможность окончательной отмены.
+        self.post(f"/api/tasks/{tid}/return-for-clarification", {})
         declined = self.post(f"/api/tasks/{tid}/decline", {"reason": "Удаление страниц запрещено регламентом"})
         self.assertEqual(declined["status"], "declined")
         self.assertIn("Удаление страниц", declined["decline_reason"])
 
         # После окончательного отказа возврат на уточнение уже недоступен
         self.post(f"/api/tasks/{tid}/return-for-clarification", {}, code=422)
+        self.post(f"/api/tasks/{tid}/clarify-scope", {"text": "Исправить подпись кнопки"}, code=422)
 
     def test_project_isolation_between_two_sites(self):
         r = self.client.post(
