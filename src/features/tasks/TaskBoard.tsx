@@ -93,15 +93,16 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const fixed=!['label','color','visual'].includes(form.operation), color=form.operation==='color'
   function suggestion(q:string,selection=form) {
     const hasEdit = Boolean(selection.visual || (selection.before.trim() && selection.after.trim()))
+    const hasCardText = Boolean(selection.change.trim() || selection.expected_result.trim())
     if(marked && /на какой (?:именно )?странице/i.test(q))return selection.page
     if(marked && /какую кнопку/i.test(q) && selection.anchor?.label.startsWith('Кнопка'))return selection.anchor.label
     if(marked && /где и что/i.test(q) && selection.anchor)return `${selection.page} · ${selection.anchor.label}`
-    if(!hasEdit)return ''
-    if(/на какой (?:именно )?странице/i.test(q))return selection.page
-    if(/какую кнопку/i.test(q) && selection.before.startsWith('Кнопка'))return selection.before
-    if(/какой конкретно элемент/i.test(q))return selection.before
-    if(/как проверить|какой точный результат|что именно изменить и как проверить/i.test(q))return selection.expected_result
-    if(/где и что/i.test(q))return [selection.page, selection.change].filter(Boolean).join('. ')
+    if(!hasEdit && !hasCardText)return ''
+    if(/на какой (?:именно )?странице/i.test(q))return selection.page.trim()
+    if(/какую кнопку/i.test(q) && selection.before.startsWith('Кнопка'))return selection.before.trim()
+    if(/какой конкретно элемент/i.test(q))return (selection.before || selection.title || selection.change).trim()
+    if(/как проверить|какой точный результат|что именно изменить и как проверить/i.test(q))return (selection.expected_result || selection.change).trim()
+    if(/где и что/i.test(q))return [selection.page.trim(), selection.change.trim()].filter(Boolean).join('. ')
     return ''
   }
   function autoFillAnswers(selection:Edit) {
@@ -194,6 +195,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     setPicking(false)
     setPickerMode(undefined)
   }
+  const isStrict = t.request_mode === 'strict'
   const activeMode=activeModeOf(form)
   const hasConcreteEdit=Boolean(!marked && (visual || (boundCatalogOrPreset && form.before.trim() && form.after.trim())))
   const hasSelection=Boolean(hasConcreteEdit || form.anchor)
@@ -204,12 +206,17 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const isHexColor=/^#[0-9a-f]{6}$/i.test(form.after.trim())
   const isImageEdit=(form.visual?.effect==='image' || form.visual?.effect==='background-image') && Boolean(form.after.trim())
   const isPixelMove=form.visual?.effect==='move'
-  const effectiveAnswers=hasConcreteEdit ? autoFillAnswers(form) : form.answers
+  const effectiveAnswers=autoFillAnswers(form)
   const unresolvedQuestions=t.questions.filter(q=>!effectiveAnswers[q]?.trim())
-  const confirmReady=(!targets.length || consent===approved) && editable && !editingQuestions && hasBoundTarget && hasConcreteEdit && !unresolvedQuestions.length && checks.length>0 &&
-    [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim()) &&
-    (!color || /^#[0-9a-f]{6}$/i.test(form.after))
-  const nextBlocker = !hasSelection ? 'Нажмите «Выбрать на сайте» или выберите тип правки выше'
+  const coreFieldsFilled = [form.title,form.page,form.change,form.expected_result].every(s=>s.trim())
+  const manualStrictReady = Boolean(isStrict && !marked && !hasBoundTarget && coreFieldsFilled)
+  const hasGoal = Boolean(hasConcreteEdit || manualStrictReady)
+  const fieldsFilled = hasBoundTarget
+    ? [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim())
+    : coreFieldsFilled
+  const confirmReady=(!targets.length || consent===approved) && editable && !editingQuestions && hasGoal && !unresolvedQuestions.length && checks.length>0 &&
+    fieldsFilled && (!color || /^#[0-9a-f]{6}$/i.test(form.after))
+  const nextBlocker = !hasGoal ? (isStrict ? 'Заполните поля ТЗ справа или выберите элемент в редакторе выше' : 'Нажмите «Выбрать на сайте» или выберите тип правки выше')
     : marked ? 'Выберите, что именно сделать с этим элементом (цвет, текст или перемещение)'
     : editingQuestions ? 'Сохраните изменённые вопросы в черновик'
     : unresolvedQuestions.length ? `Ответьте на уточняющий вопрос слева (${unresolvedQuestions.length})`
@@ -232,10 +239,8 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     setForm({...form, acceptance_checks:[...form.acceptance_checks.filter(s=>s.trim()), text]})
     setNewCheck('')
   }
-  const isStrict = t.request_mode === 'strict'
-  const fieldsFilled = [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim())
-  const showLeftQuestions = editable && t.questions.length > 0 && (!hasConcreteEdit || unresolvedQuestions.length > 0)
-  const leftQuestions = hasConcreteEdit ? visibleQuestions.filter(q => !effectiveAnswers[q]?.trim()) : visibleQuestions
+  const showLeftQuestions = editable && t.questions.length > 0 && (!hasGoal || unresolvedQuestions.length > 0)
+  const leftQuestions = hasGoal ? visibleQuestions.filter(q => !effectiveAnswers[q]?.trim()) : visibleQuestions
   function sendStrictChat() {
     const message = chatDraft.trim()
     if (!message || locked) return
@@ -365,8 +370,8 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
       <div className="task-form">
         <ScopeExtension task={t} busy={busy} submit={submit}/>
         {editable && isStrict && <div className="strict-checklist" aria-label="Готовность строгого ТЗ">
-          <span className={'strict-check-pill ' + (hasConcreteEdit ? 'is-done' : 'is-todo')}>
-            {hasConcreteEdit ? <CheckCircle2 size={13}/> : <CircleAlert size={13}/>}Цель на сайте
+          <span className={'strict-check-pill ' + (hasGoal ? 'is-done' : 'is-todo')}>
+            {hasGoal ? <CheckCircle2 size={13}/> : <CircleAlert size={13}/>}Цель на сайте
           </span>
           <span className={'strict-check-pill ' + (fieldsFilled ? 'is-done' : 'is-todo')}>
             {fieldsFilled ? <CheckCircle2 size={13}/> : <CircleAlert size={13}/>}Поля ТЗ

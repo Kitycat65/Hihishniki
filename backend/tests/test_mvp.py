@@ -298,6 +298,25 @@ class Flow(unittest.TestCase):
         self.assertEqual(after_chat["visual"]["effect"], "background")
         self.assertEqual(after_chat["after"], "#FCE7F3")
 
+        # Direct manual strict card confirmation without VisualPicker or Qwen chat
+        manual = self.send("", {"text": "h", "request_mode": "strict"})
+        self.assertEqual(manual["operation"], "label")
+        confirmed_manual = self.send(f"/{manual['id']}/confirm", {
+            "title": "Розовый фон главной",
+            "page": "Каталог",
+            "change": "На главной странице сделать задний фон #FCE7F3",
+            "expected_result": "Фон главной страницы стал #FCE7F3",
+            "acceptance_checks": ["Фон главной страницы стал #FCE7F3"],
+            "answers": {q: "На главной странице сделать задний фон #FCE7F3" for q in manual["questions"]},
+            "before": "",
+            "after": "",
+            "operation": "label",
+        })
+        self.assertEqual(confirmed_manual["status"], "confirmed")
+        self.assertEqual(confirmed_manual["operation"], "visual")
+        self.assertEqual(confirmed_manual["visual"]["effect"], "background")
+        self.assertEqual(confirmed_manual["after"], "#FCE7F3")
+
     def test_image_placement_before_align_width_offset_and_replace(self):
         from app.services.visual import targets, visual_html
 

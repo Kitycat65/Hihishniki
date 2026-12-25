@@ -258,12 +258,54 @@ def prepare(t, body, db, *, confirming=False):
     original = initial_card(t.project, t.source_message, t.source_message_id)
     visual_selected = bool(body.visual or body.visual_edits)
     require(not body.visual_edits or not (body.visual or body.anchor), "Подтвердите один список правок.")
-    if t.project.slug != "open-city":
-        require(not body.anchor and (visual_selected or not confirming), "Для загруженного сайта выберите правку в редакторе.")
     structured = not t.questions or not original["questions"]
     original["questions"] = list(t.questions)
     card = original.copy()
     require(not forbidden(t.source_message), "Запрос запрещён.")
+    auto_resolved = None
+    if confirming and not visual_selected and not body.anchor and not structured and body.operation == "label":
+        combined_text = " ".join(
+            part.strip()
+            for part in (body.page, body.change, body.expected_result, body.before, body.after)
+            if part and part.strip()
+        )
+        if combined_text:
+            site_files = live(t.project.slug)
+            if t.project.slug == "open-city":
+                auto_resolved = catalog_edit(combined_text, catalog_caption(), body.before, body.after)
+            if not auto_resolved:
+                tool = quick_tool(combined_text)
+                if tool != "ask":
+                    planned = plan_visual(
+                        site_files,
+                        tool,
+                        combined_text,
+                        "",
+                        {},
+                        {},
+                        existing_checks=body.acceptance_checks,
+                    )
+                    if planned and planned.get("card"):
+                        auto_resolved = planned["card"]
+    if auto_resolved:
+        if auto_resolved.get("operation") == "visual" and auto_resolved.get("visual"):
+            body = body.model_copy(update={
+                "operation": "visual",
+                "visual": Visual(**auto_resolved["visual"]),
+                "page": body.page.strip() or auto_resolved["page"],
+                "before": body.before.strip() or auto_resolved["before"],
+                "after": body.after.strip() or auto_resolved["after"],
+            })
+            visual_selected = True
+        elif auto_resolved.get("operation") in ("label", "color"):
+            body = body.model_copy(update={
+                "operation": auto_resolved["operation"],
+                "page": body.page.strip() or auto_resolved["page"],
+                "before": body.before.strip() or auto_resolved["before"],
+                "after": body.after.strip() or auto_resolved["after"],
+            })
+    if t.project.slug != "open-city":
+        require(not body.anchor and (visual_selected or not confirming), "Для загруженного сайта выберите правку в редакторе или опишите точную правку в карточке.")
     if body.scope_change:
         require(bool(body.anchor) != visual_selected, "Проверьте выбранную правку.")
         card.pop("lesson", None)

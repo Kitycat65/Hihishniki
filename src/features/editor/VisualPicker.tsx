@@ -592,6 +592,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
     setIframeLoadedPage('')
     setReadyState(undefined)
     lastTargetsKey.current = ''
+    setSelectedPages(prev => (prev && !prev.includes(pageRef(next)) ? undefined : prev))
     setId(pictureBackground || wholePage ? next.targets.find(t=>t.selector==='body')?.id : undefined)
     setCopies([])
     setHoverCopy('')
