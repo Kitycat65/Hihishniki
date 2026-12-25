@@ -1813,3 +1813,98 @@ class Flow(unittest.TestCase):
             regular_file = Path(tmp_dir) / 'regular' / 'messages.json'
             seed_case_messages(regular_file, defense=False)
             self.assertEqual(json.loads(regular_file.read_text(encoding='utf-8')), demo_messages())
+
+    @patch("agent.editors.ssl.SSLContext")
+    @patch("agent.editors.http.client.HTTPSConnection")
+    def test_qwen_visual_color_case_insensitive_and_no_files_sent(self, connection, ssl):
+        t = self.send('', {'text': 'Поменяй кнопки "Далее" на "Блабал"'})
+        p = '/' + str(t['id'])
+        opts = self.client.get('/api/tasks' + p + '/elements?unified=true').json()
+        page = opts['pages'][0]
+        btn = next(it for it in page['targets'] if it['kind'] == 'Кнопка' and it.get('lesson_id'))
+        card = dict(
+            title='Цвет фона · ' + btn['label'],
+            page=page['title'],
+            change=f'Кнопка · {btn["label"]}. Цвет фона — малиновый.',
+            expected_result='Каталог. Цвет фона — малиновый.',
+            acceptance_checks=['Цвет фона — малиновый.'],
+            answers={q: 'Каталог. Цвет фона — малиновый.' for q in t['questions']},
+            before=btn['kind'] + ' · ' + btn['label'],
+            after='#BE185D',
+            operation='visual',
+            scope_change=True,
+            visual=dict(target=btn['id'], revision=opts['revision'], effect='background'),
+        )
+        self.send(p + '/confirm', card)
+
+        qwen = Qwen("https://example.org/v1", "ca.crt", "test-key")
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+
+        def reply(data):
+            response.read.return_value = json.dumps({
+                'choices': [dict(message=dict(content=json.dumps(data, ensure_ascii=False)), finish_reason='stop')]
+            }).encode()
+
+        with patch.object(self.editor, 'propose', side_effect=qwen.propose):
+            # Wrong color is still rejected by sandbox
+            reply(dict(target=btn['id'], effect='background', color='#000000'))
+            self.send(p + '/run', {}, code=422)
+            # Lowercase hex matching #BE185D succeeds and no raw HTML files were sent to Qwen
+            reply(dict(target=btn['id'], effect='background', color='#be185d'))
+            res = self.send(p + '/run', {})
+
+        self.assertEqual(res['status'], 'review')
+        sent_body = json.loads(connection.return_value.request.call_args.kwargs['body'].decode('utf-8'))
+        user_payload = json.loads(sent_body['messages'][1]['content'])
+        self.assertNotIn('files', user_payload)
+        self.assertIn('#BE185D', res['attempts'][-1]['file_diffs'][0]['after'])
+
+    def test_live_models_share_storage_and_confirmed_tasks_while_test_stays_isolated(self):
+        from pathlib import Path
+        from agent.examples import resolve_storage_dir
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            # Legacy unified-tusur migrates cleanly into unified-live on first access
+            legacy = root / 'unified-tusur'
+            legacy.mkdir()
+            (legacy / 'app.db').write_text('legacy-db', encoding='utf-8')
+            p_tusur = resolve_storage_dir(root, mode='tusur', picker=True)
+            p_gemini = resolve_storage_dir(root, mode='gemini', picker=True)
+            p_local = resolve_storage_dir(root, mode='local', picker=True)
+            p_test = resolve_storage_dir(root, mode='test', picker=True)
+            self.assertEqual(p_tusur, root / 'unified-live')
+            self.assertEqual(p_tusur, p_gemini)
+            self.assertEqual(p_tusur, p_local)
+            self.assertEqual((p_tusur / 'app.db').read_text(encoding='utf-8'), 'legacy-db')
+            self.assertEqual(p_test, root / 'unified-test')
+
+            # Defense profiles also share defense-live across live models, keeping defense-test separate
+            self.assertEqual(
+                resolve_storage_dir(root, mode='tusur', defense=True),
+                resolve_storage_dir(root, mode='gemini', defense=True),
+            )
+            self.assertEqual(resolve_storage_dir(root, mode='tusur', defense=True), root / 'defense-live')
+            self.assertEqual(resolve_storage_dir(root, mode='test', defense=True), root / 'defense-test')
+
+        # Switching between live models (qwen-api -> gemini-api) keeps confirmed card runnable & examinable
+        card = self.create()
+        p = self.path
+        with patch.object(self.editor, 'mode', 'qwen-api'):
+            confirmed = self.send(p + '/confirm', card)
+            self.assertEqual(confirmed['status'], 'confirmed')
+        # Test mode cannot run a card confirmed in live mode
+        self.send(p + '/run', {}, code=409)
+        # Another live model (gemini-api) can run & examine the same card seamlessly
+        with patch.object(self.editor, 'mode', 'gemini-api'):
+            ran = self.send(p + '/run', {})
+            self.assertEqual(ran['status'], 'review')
+            aid = ran['attempts'][-1]['id']
+            self.assertEqual(ran['attempts'][-1]['mode'], 'gemini-api')
+            rev = self.send(p + f'/{aid}/review', {})
+        with patch.object(self.editor, 'mode', 'qwen-api'), patch.object(
+            self.editor, 'generate', create=True, return_value={'verdict': 'ok', 'note': 'Все критерии выполнены.'}
+        ):
+            opinion = self.send(p + f'/{aid}/examine', {'token': rev['token']})
+            self.assertEqual(opinion['verdict'], 'ok')

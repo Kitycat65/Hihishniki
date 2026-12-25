@@ -61,7 +61,7 @@ from app.services.chat_plan import (
     resolve_chat_proposal,
 )
 from app.services.review import automatic_checks, examine
-from app.services.checked import check_card, checked_generator, live
+from app.services.checked import check_card, checked_generator, live, modes_compatible
 from app.services.fsm import log_audit
 from app.services.journal import align, history, utc
 from app.services.git_sandbox import SandboxError, snapshot_hash, site_contents, safe_path, tracked_files
@@ -1169,7 +1169,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             info = snapshot(t)
             require(info and t.human_confirmed and t.status in ("confirmed", "rejected"),
                     "Сначала подтвердите заполненную карточку.")
-            require(info["mode"] == editor.mode, "Модель изменилась. Создайте новую карточку.")
+            require(modes_compatible(info["mode"], editor.mode),
+                    "Нельзя смешивать тестовый режим и живую модель. Создайте новую карточку.")
             try:
                 tasks.execute_attempt(tid, None, "operator", db, checked_generator(
                     editor, info["card"], info["base"], info["mode"], full_files=defense))
@@ -1225,7 +1226,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         with write, SessionLocal() as db:
             t, a = current(db, tid, aid)
             require(reviews.get(tid) == (aid, verify(t, a), body.token))
-            require(a.mode == editor.mode)
+            require(modes_compatible(a.mode, editor.mode), "Тестовый режим не проверяется живой моделью.")
             card, changes = snapshot(t)["card"], a.file_diffs
         try:
             opinion = examine(editor.generate, card, changes)

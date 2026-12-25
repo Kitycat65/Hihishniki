@@ -14,7 +14,7 @@ from agent.cards import (
     parse_form_spec,
     validate,
 )
-from agent.editors import BLOCK_LINES, LITERAL_VISUAL_EFFECTS, Ollama, EditorHTTPError, IncompleteReply, instruction
+from agent.editors import BLOCK_LINES, LITERAL_VISUAL_EFFECTS, Ollama, Qwen, EditorHTTPError, IncompleteReply, instruction
 from app.services.visual import compile_visual_batch, visual_html, preset, verify_anchor
 from app.services.agent_bridge import sandbox, stage_changes
 from app.services.git_sandbox import SandboxError, site_contents, snapshot_hash
@@ -86,16 +86,30 @@ def check_card(card, files):
     return {"index.html": expected_html(files["index.html"], card)}
 
 
+def modes_compatible(saved_mode: str, current_mode: str) -> bool:
+    """Allow switching between live LLM models on shared history; keep test mode isolated."""
+    return (saved_mode == "test") == (current_mode == "test")
+
+
 def materialize(card, files, answer, snapshot=None):
     """A model can return complete files, a typed filter or exact footer fragments."""
     invalid = SandboxError("Лишние изменения или нет точной замены. Рабочая версия сохранена.", 422)
     if not isinstance(answer, dict) or not all(isinstance(v, str) for v in answer.values()):
         raise invalid
     if card.get("operation") == "visual":
-        expected = dict(target=card["visual"]["target"], effect=card["visual"]["effect"], color=card["after"])
-        if card["visual"]["effect"] in LITERAL_VISUAL_EFFECTS:
+        effect = card["visual"]["effect"]
+        expected = dict(target=card["visual"]["target"], effect=effect, color=card["after"])
+        if effect in LITERAL_VISUAL_EFFECTS:
             expected["value"] = expected.pop("color")
-        if answer != expected:
+            matched = answer == expected
+        else:
+            matched = (
+                set(answer) == set(expected)
+                and answer.get("target") == expected["target"]
+                and answer.get("effect") == expected["effect"]
+                and answer.get("color", "").strip().upper() == expected["color"].strip().upper()
+            )
+        if not matched:
             raise invalid
         return visual_html(card, snapshot)
     if card.get("operation") == "filter":
@@ -220,8 +234,8 @@ def full_proposal(editor, card, files, comment, expected, prompts=None):
 
 def checked_generator(editor, card, base, mode, full_files=False):
     def generate(*, project_slug, task_id, previous_attempt, **_):
-        if not card.get("human_confirmed") or card["status"] != "confirmed" or mode != editor.mode:
-            raise SandboxError("Подтвердите карточку для выбранной модели.", 409)
+        if not card.get("human_confirmed") or card["status"] != "confirmed" or not modes_compatible(mode, editor.mode):
+            raise SandboxError("Подтвердите карточку для выбранного режима работы.", 409)
         before = live(project_slug)
         if snapshot_hash(before) != base:
             raise SandboxError("Сайт изменился. Обновите карточку.", 409)
@@ -235,7 +249,7 @@ def checked_generator(editor, card, base, mode, full_files=False):
             try:
                 prompts = []
                 complete = full_files and editor.mode != "test"
-                if not complete and isinstance(editor, Ollama) and (card.get("visual") or {}).get("effect") == "block":
+                if not complete and isinstance(editor, (Ollama, Qwen)) and (card.get("visual") or {}).get("effect") == "block":
                     prompts.append(BLOCK_LINES)
                 proposal = (full_proposal(editor, card, files, comment, expected, prompts) if complete
                             else propose_with_retry(editor, card, files, comment))

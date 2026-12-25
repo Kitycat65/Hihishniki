@@ -100,7 +100,13 @@ def main() -> None:
     allowed_hosts = [item.strip() for chunk in raw_hosts for item in chunk.split(",") if item.strip()]
     if bind_host not in ("127.0.0.1", "0.0.0.0"):
         allowed_hosts.append(f"{bind_host}:{port}")
-    storage = Path.home() / ".open-city-mvp" / ("defense-gemini" if args.defense else "unified-gemini")
+    if str(BACKEND) not in sys.path:
+        sys.path.insert(0, str(BACKEND))
+
+    from agent.examples import resolve_storage_dir, seed_case_messages
+
+    data_dir = "Library/Application Support/OpenCityMVP" if sys.platform == "darwin" else ".open-city-mvp"
+    storage = resolve_storage_dir(Path.home() / data_dir, mode="gemini", picker=True, defense=args.defense)
     storage.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     os.environ.update(
@@ -109,11 +115,7 @@ def main() -> None:
         PYTHON_DOTENV_DISABLED="1",
     )
 
-    if str(BACKEND) not in sys.path:
-        sys.path.insert(0, str(BACKEND))
-
     from agent.editors import EditorHTTPError, IncompleteReply, Ollama, parse_proposal, unique_keys
-    from agent.examples import seed_case_messages
     from app.config import CASE_DATA_DIR
     from app.moderator import create_app
 

@@ -14,7 +14,7 @@ import time
 import warnings
 
 from agent.editors import Ollama, Qwen, TestEditor
-from agent.examples import seed_case_messages
+from agent.examples import resolve_storage_dir, seed_case_messages
 from mac_keychain import KeychainError, MacKeychain
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -234,17 +234,21 @@ def main():
         parser.error("--running-ollama доступен только в режиме local")
     port = 8766 if args.mode == "test" else 8765
     os.umask(0o077)
-    profile = "team-test" if args.mode == "test" else args.mode
     data = "Library/Application Support/OpenCityMVP" if sys.platform == "darwin" else ".open-city-mvp"
-    storage = Path.home() / data / profile
+    data_root = Path.home() / data
     if args.picker_demo:
-        port, storage = 8776, Path.home() / data / "picker-demo"
+        port = 8776
     elif args.picker:
         port = {"local": 8784, "tusur": 8785, "test": 8787}[args.mode]
-        storage = Path.home() / data / ("unified-" + args.mode)
     if args.defense:
         port = {"local": 8794, "tusur": 8795, "test": 8797}[args.mode]
-        storage = Path.home() / data / ("defense-" + args.mode)
+    storage = resolve_storage_dir(
+        data_root,
+        mode=args.mode,
+        picker=args.picker,
+        picker_demo=args.picker_demo,
+        defense=args.defense,
+    )
     if args.port:
         port = args.port
     bind_host = args.bind.strip() or HOST
