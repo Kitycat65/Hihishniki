@@ -1572,3 +1572,16 @@ class Flow(unittest.TestCase):
                 t = self.send(path + '/dialogue', dict(message='А еще тот блок'))
                 self.assertEqual(t['after'], 'Открыть карточку')
                 self.assertEqual(t['dialogue'][-1]['response'], 'Уточните, какой элемент вы имеете в виду.')
+
+    def test_gemini_and_generic_model_modes_enable_all_tools(self):
+        t = self.send('', dict(text='Добавить условия прохода. Вход по билету.', request_mode='free'))
+        path = '/' + str(t['id'])
+        for model_mode in ('gemini-api', 'custom-local-llm'):
+            with patch.object(self.editor, 'mode', model_mode):
+                el = self.client.get('/api/tasks' + path + '/elements?unified=true').json()
+                self.assertTrue(el['blockDraft'])
+                with patch.object(self.editor, 'generate', create=True, return_value={'tool': 'table'}):
+                    self.assertEqual(self.send(path + '/pick-tool', {}), {'tool': 'table'})
+                with patch.object(self.editor, 'generate', create=True, return_value=dict(title='Вход', rows='1', bold='', question='')):
+                    res = self.send(path + '/block-draft', {})
+                    self.assertEqual(res, {'value': 'Вход\nВход по билету.'})

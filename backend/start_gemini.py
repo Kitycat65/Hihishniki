@@ -118,7 +118,7 @@ def main() -> None:
     from app.moderator import create_app
 
     class GeminiEditor(Ollama):
-        mode = "qwen-api"
+        mode = "gemini-api"
         model = model_name
         attempt_limit = 3
 

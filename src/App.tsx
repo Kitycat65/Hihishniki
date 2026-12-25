@@ -8,7 +8,7 @@ import SiteActionsMenu from './features/projects/SiteActionsMenu'
 import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown } from 'lucide-react'
 import { useDictation } from './shared/hooks/useDictation'
 import logo from './assets/logo_01.png'
-import { api, names, previewUrl, type Home, type Item, type Task, type Review, type Undo } from './shared/api'
+import { api, modelLabel, names, previewUrl, type Home, type Item, type Task, type Review, type Undo } from './shared/api'
 import Journal from './features/projects/Journal'
 import TaskBoard from './features/tasks/TaskBoard'
 import { PastedPhoto } from './features/tasks/ChatPhoto'
@@ -491,6 +491,7 @@ export default function App() {
     setTask(await api<Task>(path))
     setModal({kind:'rollback',undo:result})
   },restoring?'Готовим возврат правки…':'Готовим откат…')
+  const aiName = modelLabel(home?.mode)
   function submit(action:string,body:object={},photo?:File){
     void act(async()=>{
       if(photo && task)body={...body,photo:await uploadChatPhoto(task.project_id,photo)}
@@ -498,7 +499,7 @@ export default function App() {
         const confirmed=await api<Task>(path+'/confirm',body)
         show(confirmed)
         if(confirmed.status!=='confirmed')return
-        setBusy(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…')
+        setBusy(home?.mode==='test'?'Идёт тест без модели…':`${aiName} готовит черновик…`)
         const result=await api<Task>(path+'/run',{})
         show(result)
         if(result.status==='review')await openReview(result)
@@ -528,7 +529,7 @@ export default function App() {
       if(action==='return-for-clarification')setNote('Заявка возвращена на уточнение. Введите допустимую формулировку.')
       if(action==='save')setNote('Черновик сохранён в журнале.')
       if(action==='run' && next.status==='review')await openReview(next)
-    },action==='dialogue'?'Разбираем ответ…':action==='questions' || action==='continue'?'Qwen уточняет пожелание…':action==='run'?(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…'):'Сохраняем…')
+    },action==='dialogue'?'Разбираем ответ…':action==='questions' || action==='continue'?`${aiName} уточняет пожелание…`:action==='run'?(home?.mode==='test'?'Идёт тест без модели…':`${aiName} готовит черновик…`):'Сохраняем…')
   }
   const title=modal?.kind==='rollback'?(restoring?'Отмена отката':'Откат правки')+' · Задача №'+task?.id:
     (modal?.kind==='archive'?'История правок':home?.mode==='test'?'Результат теста без ИИ':'Результат работы агента')+' · Задача №'+task?.id+' · Попытка №'+modal?.attempt.number

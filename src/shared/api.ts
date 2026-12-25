@@ -149,7 +149,17 @@ export const names:Record<string,string> = {
   draft:'Черновик',confirmed:'Подтверждена',in_progress:'Генерация',review:'На проверке',
   rejected:'На доработке',accepted:'Принята', rolled_back:'Отменена',declined:'Отказ',
   pending:'Ожидает решения', blocked:'Заблокирована',
-  'local-qwen3:8b':navigator.platform.startsWith('Mac')?'Qwen3 8B · на Mac':'Qwen3 8B · локально','qwen-api':'Qwen · ТУСУР',test:'Тест · без ИИ',
+  'local-qwen3:8b':navigator.platform.startsWith('Mac')?'Qwen3 8B · на Mac':'Qwen3 8B · локально',
+  'qwen-api':'Qwen · ТУСУР',
+  'gemini-api':'Gemini API',
+  test:'Тест · без ИИ',
+}
+
+export function modelLabel(mode?:string):string {
+  if(!mode || mode==='test') return 'ИИ'
+  if(mode==='gemini-api') return 'Gemini'
+  if(mode==='local-qwen3:8b' || mode==='qwen-api') return 'Qwen'
+  return 'ИИ'
 }
 
 export async function loadHome(

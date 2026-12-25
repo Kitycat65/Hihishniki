@@ -515,12 +515,12 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             original = draft(t.source_message)
             original["questions"] = t.questions if original["questions"] else []
             if unified or not training:
-                return dict(editor_options(site, original, training), hint=quick_tool(t.source_message), blockDraft=editor.mode=="local-qwen3:8b")
+                return dict(editor_options(site, original, training), hint=quick_tool(t.source_message), blockDraft=editor.mode!="test")
             return task_options(site, original)
 
     @app.post("/api/tasks/{tid}/pick-tool")
     def pick_tool(tid: int):
-        require(editor.mode == "local-qwen3:8b", "Для подбора нужна локальная Qwen.")
+        require(editor.mode != "test", "В тестовом режиме подбор с моделью недоступен.")
         with SessionLocal() as db:
             task = tasks._get_task_or_404(db, tid)
             require(task.status == "draft" and not forbidden(task.source_message))
@@ -533,7 +533,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
     @app.post("/api/tasks/{tid}/block-draft")
     def block_draft(tid: int, body: BlockRequest):
         # Advisory only. No site access, writes or automatic confirmation.
-        require(editor.mode == "local-qwen3:8b", "Для подсказки нужна локальная Qwen.")
+        require(editor.mode != "test", "В тестовом режиме подсказка модели недоступна.")
         with SessionLocal() as db:
             task = tasks._get_task_or_404(db, tid)
             require(task.status == "draft" and not forbidden(task.source_message))
@@ -794,7 +794,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                         "Сайт изменился. Повторно выберите элемент в редакторе.")
             try:
                 planned = plan_visual(files,tool,turns[0],reply,prior,facts,
-                                      editor.generate if mode=="local-qwen3:8b" else None,
+                                      editor.generate if editor.mode!="test" else None,
                                       existing_checks=state["acceptance_checks"])
             except Blocked:
                 planned = None
@@ -995,7 +995,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
     @app.post("/api/tasks/{tid}/questions")
     def questions(tid: int):
         # Never pass the project, card, files or the editing prompt to this call.
-        require(editor.mode in ("local-qwen3:8b", "qwen-api"), "В тестовом режиме нет модели.")
+        require(editor.mode != "test", "В тестовом режиме нет модели.")
         with SessionLocal() as db:
             task = tasks._get_task_or_404(db, tid)
             current = status(task)
@@ -1010,13 +1010,13 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         try:
             labels = suggest_questions(editor.generate, message, answers, pending)
         except Exception:
-            raise HTTPException(502, "Не удалось получить вопросы Qwen. Оставили прежние вопросы.") from None
+            raise HTTPException(502, "Не удалось получить вопросы от модели. Оставили прежние вопросы.") from None
         # The moderator may have changed the draft while the model was running.
         with write, SessionLocal() as db:
             task = tasks._get_task_or_404(db, tid)
             require(task.status == "draft" and status(task)["journal"][-1]["id"] == version)
             labels = distinct_labels(task.questions, {**current["question_labels"], **labels})
-            event(db, task, "questions_suggested", "Qwen предложила вопросы. " + " ".join(labels.values()),
+            event(db, task, "questions_suggested", "Модель предложила вопросы. " + " ".join(labels.values()),
                   mode=editor.mode, labels=labels)
             db.commit()
             return status(task)
@@ -1187,7 +1187,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
 
     @app.post("/api/tasks/{tid}/{aid}/examine")
     def examine_attempt(tid: int, aid: int, body: Decision):
-        require(editor.mode in ("local-qwen3:8b", "qwen-api"), "Тестовый режим не вызывает модель.")
+        require(editor.mode != "test", "Тестовый режим не вызывает модель.")
         with write, SessionLocal() as db:
             t, a = current(db, tid, aid)
             require(reviews.get(tid) == (aid, verify(t, a), body.token))
@@ -1200,7 +1200,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         with write, SessionLocal() as db:
             t, a = current(db, tid, aid)
             require(reviews.get(tid) == (aid, verify(t, a), body.token), "Откройте актуальную попытку.")
-            event(db, t, "model_review", f"Проверка Qwen · попытка №{a.number}. " + opinion["note"],
+            event(db, t, "model_review", f"Проверка ИИ · попытка №{a.number}. " + opinion["note"],
                   attempt_id=aid, opinion=opinion, mode=editor.mode)
             db.commit()
             return opinion

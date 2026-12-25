@@ -9,7 +9,7 @@ import {
   MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save, ExternalLink,
   Palette, Move, Type, FileImage, SquarePlus, CheckCircle2, CircleAlert, Plus, X, ClipboardCheck
 } from 'lucide-react'
-import { names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from '../../shared/api'
+import { modelLabel, names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from '../../shared/api'
 import { CardSummary } from '../projects/Journal'
 import { ChatPhoto } from './ChatPhoto'
 
@@ -245,14 +245,14 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
             onClick={()=>submit('clarify',{answers:t.answers})}>Собрать карточку заново</button>}
           <ClarifyScope task={t} busy={busy} submit={submit} openTask={openTask}/>
           {editable && !visual && !form.anchor && t.questions.length>0 && <>
-            <small>{aiQuestions ? 'Вопросы уточнителя Qwen' : 'Уточнения к заявке'}
+            <small>{aiQuestions ? `Вопросы уточнителя ${modelLabel(home.mode)}` : 'Уточнения к заявке'}
               {t.page==='Каталог' && ' · Главная страница — каталог'}
               {t.before && !fixed && ' · Кнопка «'+t.before+'»'}
             </small>
             {home.mode!=='test' && missing.length>0 && <>
               <button className="header-button" disabled={locked || dirty}
-                onClick={()=>submit('questions',{})}><Bot/>{aiQuestions?'Обновить вопросы':'Уточнить с Qwen'}</button>
-              {dialogue && !allQuestions && <small>Ответьте на текущий вопрос. Кнопка «Ответить и продолжить» сохранит ответ и запросит следующий вопрос у Qwen.</small>}
+                onClick={()=>submit('questions',{})}><Bot/>{aiQuestions?'Обновить вопросы':`Уточнить с ${modelLabel(home.mode)}`}</button>
+              {dialogue && !allQuestions && <small>Ответьте на текущий вопрос. Кнопка «Ответить и продолжить» сохранит ответ и запросит следующий вопрос у {modelLabel(home.mode)}.</small>}
               <small>{dirty?'Сначала сохраните черновик или учтите ответы.':
                 'Уточнитель получит сообщение, темы вопросов и сохранённые ответы. Файлы сайта останутся в кабинете.'}</small>
             </>}

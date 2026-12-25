@@ -2,7 +2,7 @@ import {PageCheck} from './PageCheck'
 import {PreviewPair} from './PreviewPair'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CodeXml, Eye, X, Check, History, Undo2 } from 'lucide-react'
-import { api, type Verification, type Opinion, names, previewUrl, type Attempt, type FileDiff, type Task, type Undo } from '../../shared/api'
+import { api, modelLabel, type Verification, type Opinion, names, previewUrl, type Attempt, type FileDiff, type Task, type Undo } from '../../shared/api'
 import AttemptComparison from './attempt-comparison/AttemptComparison'
 
 export type Comparison = (Verification & {kind:'review'; attempt:Attempt; token:string})
@@ -117,11 +117,11 @@ export default function Result({task,comparison:c,prefix,busy,decide,journal}:Pr
         {task.training && right && <PageCheck key={[c.attempt.id,path,right].join(':')} left={left} right={right} task={task}/>}
         <small>Внешний вид и работу страницы оцените в предпросмотре.</small>
       </section>
-      <section><h3>Независимая проверка Qwen</h3>
+      <section><h3>Независимая проверка {modelLabel(c.attempt.mode)}</h3>
         {c.attempt.mode==='test'?<p>Тестовый режим без модели.</p>:<>
           <p>Проверяющий получит подтверждённое задание и разницу в коде этой попытки.</p>
           <button className="header-button" disabled={busy || checking} onClick={examine}>
-            {checking?'Сравниваем с карточкой…':opinion?'Проверить ещё раз':'Проверить с Qwen'}</button>
+            {checking?'Сравниваем с карточкой…':opinion?'Проверить ещё раз':`Проверить с ${modelLabel(c.attempt.mode)}`}</button>
           {problem && <p role="alert">{problem}</p>}
           {opinion && <blockquote><strong>{{ok:'Лишних изменений не замечено',concern:'Есть замечания',uncertain:'Нужна ручная проверка'}[opinion.verdict]}</strong><p>{opinion.note}</p></blockquote>}
         </>}
