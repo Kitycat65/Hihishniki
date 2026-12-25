@@ -209,13 +209,13 @@
     const originY = hostRect.top + host.clientTop
     const rect = node.getBoundingClientRect()
     const bodyRect = document.body.getBoundingClientRect()
-    return {
-      originX, originY, rect,
-      minX: Math.round(bodyRect.left - originX),
-      maxX: Math.round(Math.max(bodyRect.right - originX - rect.width, hostRect.width - rect.width)),
-      minY: Math.round(bodyRect.top - originY),
-      maxY: Math.round(Math.max(bodyRect.bottom - originY - rect.height, hostRect.height - rect.height))
-    }
+    const pageRight = Math.max(bodyRect.right, innerWidth, document.documentElement.scrollWidth - scrollX)
+    const pageBottom = Math.max(bodyRect.bottom, innerHeight, document.documentElement.scrollHeight - scrollY)
+    const minX = Math.round(Math.min(bodyRect.left, 0) - originX)
+    const maxX = Math.round(Math.max(minX, pageRight - originX - rect.width, hostRect.width - rect.width))
+    const minY = Math.round(Math.min(bodyRect.top, 0) - originY)
+    const maxY = Math.round(Math.max(minY, pageBottom - originY - rect.height, hostRect.height - rect.height))
+    return { originX, originY, rect, minX, maxX, minY, maxY }
   }
   function buildMoveRule(move, value) {
     if (!move || typeof value !== 'string') return null
@@ -387,7 +387,7 @@
       finish(true)
     }
   }, true)
-  for (const type of ['pointercancel','lostpointercapture','blur']) {
+  for (const type of ['pointercancel','blur']) {
     window.addEventListener(type, ()=>finish(false))
   }
   window.addEventListener('scroll',()=>{
