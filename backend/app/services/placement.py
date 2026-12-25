@@ -23,7 +23,15 @@ def zones(items):
             key = "lesson"
         elif item.get("group") and (match := re.search(r'lesson.html\?id=(\d+)', parent)):
             key = "card-" + match[1]
-        elif item["kind"] in ("Кнопка", "Ссылка", "Заголовок", "Текст") and not parent.startswith("#"):
+        elif (
+            item["kind"] in (
+                "Кнопка", "Ссылка", "Заголовок", "Текст", "Изображение",
+                "Объявление", "Подвал", "Подпись поля", "Поле формы",
+                "Пункт списка", "Список", "Блок",
+            )
+            and item["selector"] != "body"
+            and not parent.startswith("#")
+        ):
             key = "item-" + item["id"].rsplit("/",1)[1]
         else:
             continue

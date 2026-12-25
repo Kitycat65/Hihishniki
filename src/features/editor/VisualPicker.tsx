@@ -84,14 +84,16 @@ export default function VisualPicker(props:Props) {
       .catch(e=>{if(active)setError(e.message)})
     return ()=>{active=false}
   },[id])
-  async function addPicture(file:File){
-    if(uploading)return
+  async function addPicture(file:File): Promise<Catalog | undefined> {
+    if(uploading)return undefined
     setUploading(true)
     setError('')
     try{
       await uploadAsset(props.task.project_id,file)
-      setData(await api<Catalog>('tasks/'+id+'/elements?unified=true'))
-    }catch(error){if(error instanceof Error)setError(error.message)}
+      const next = await api<Catalog>('tasks/'+id+'/elements?unified=true')
+      setData(next)
+      return next
+    }catch(error){if(error instanceof Error)setError(error.message); return undefined}
     finally{setUploading(false)}
   }
   return createPortal(<Window title="Редактор сайта" close={props.close} busy={uploading} error={error}>
@@ -99,7 +101,7 @@ export default function VisualPicker(props:Props) {
   </Window>,document.body)
 }
 
-type Library = {addPicture:(file:File)=>void; uploading:boolean}
+type Library = {addPicture:(file:File)=>Promise<Catalog | undefined>; uploading:boolean}
 type Carry = {page:string;selector:string}
 type QueuedPreview = {
   id:string
@@ -947,10 +949,19 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
             <p>{pictureBackground?'Выберите изображение для фона страницы или нажмите на нужный элемент.':'Нажмите на блок или существующую картинку на странице — можно вставить над/под блоком, заменить фото и перетащить мышкой.'}</p>
             <label className="upload-site-button">
               <FileImage size={16}/>{uploading?'Загружаем…':'Добавить изображение'}
-              <input type="file" hidden accept=".jpg,.jpeg,.png,.gif,.webp,.svg" disabled={uploading} onChange={event=>{
+              <input type="file" hidden accept=".jpg,.jpeg,.png,.gif,.webp,.svg" disabled={uploading} onChange={async event=>{
                 const file=event.target.files?.[0]
                 event.target.value=''
-                if(file)addPicture(file)
+                if(!file)return
+                const next = await addPicture(file)
+                if(next){
+                  const validIds = new Set(next.pages.flatMap(p=>p.targets.map(t=>t.id)))
+                  setEdits(prev=>prev.map(edit=>
+                    validIds.has(edit.visual.target)
+                      ? {...edit, visual:{...edit.visual, revision: next.revision}}
+                      : edit
+                  ))
+                }
               }}/>
             </label>
             <p>До 4 МБ. Файл сразу сохранится в библиотеке сайта. Страница изменится только после приёмки.</p>

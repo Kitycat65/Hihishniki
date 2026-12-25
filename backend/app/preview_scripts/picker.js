@@ -285,7 +285,7 @@
     const draggedOriginal=drag.move.value
     cancelAnimationFrame(drag.raf)
     drag = null
-    if (node.hasPointerCapture(pointer)) node.releasePointerCapture(pointer)
+    try { if (node.hasPointerCapture(pointer)) node.releasePointerCapture(pointer) } catch { /* ignore */ }
     guide.remove()
     badge.remove()
     node.removeAttribute('data-dragging')
@@ -299,19 +299,25 @@
       renderSelection()
     } else if (commit) send({id})
   }
+  window.addEventListener('dragstart', e => {
+    if (moving) e.preventDefault()
+  }, true)
   window.addEventListener('pointerdown', e=>{
     if (!moving || original || !e.isPrimary || e.button !== 0 || drag) return
     const node = e.target.closest('[data-pick]')
     if (!node) return
     e.preventDefault()
-    node.focus({preventScroll:true})
+    e.stopPropagation()
+    try { node.focus({preventScroll:true}) } catch { /* ignore */ }
     const id = node.dataset.pick
-    const {move} = nodes.get(id)
+    const entry = nodes.get(id)
+    if (!entry || !entry.move) return
+    const {move} = entry
     if(selection.free){
       const rect=node.getBoundingClientRect()
       drag={node,id,pointer:e.pointerId,x:e.clientX,y:e.clientY,move,free:true,
             grabX:e.clientX-rect.left,grabY:e.clientY-rect.top}
-      node.setPointerCapture(e.pointerId)
+      try { node.setPointerCapture(e.pointerId) } catch { /* ignore */ }
       return
     }
     const peers = move.peers.map(s=>document.querySelector(s))
@@ -326,7 +332,7 @@
       .sort((a,b)=>Math.abs(a.top-b.top)>4?a.top-b.top:a.left-b.left)
     const start = selection.id===id && move.choices.find(c=>c.value===selection.position) || move
     drag = {node,id,start,pointer:e.pointerId,x:e.clientX,y:e.clientY,move,box,stops}
-    node.setPointerCapture(e.pointerId)
+    try { node.setPointerCapture(e.pointerId) } catch { /* ignore */ }
   }, true)
   function updateDrag(e) {
     if (!drag || e.pointerId!==drag.pointer) return

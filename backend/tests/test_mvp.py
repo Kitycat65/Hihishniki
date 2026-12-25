@@ -349,6 +349,29 @@ class Flow(unittest.TestCase):
         self.assertIn("margin-left:auto;margin-right:0", out_replace)
         self.assertIn("width:50%", out_replace)
 
+    def test_move_supports_form_fields_notice_footer_and_images(self):
+        from app.services.placement import add_placements, move_html
+        from app.services.visual import targets
+
+        files = {
+            "signup.html": (
+                '<!doctype html><html><head></head><body>'
+                '<div class="notice">Учебный сайт</div>'
+                '<main><h1>Запись</h1><img src="assets/a.png" alt="Баннер">'
+                '<form id="signup"><label for="code">Учебный код</label>'
+                '<input id="code" type="text"></form></main>'
+                '<footer>© 2026</footer></body></html>'
+            ),
+            "assets/a.png": b"img",
+        }
+        items = targets(files, "signup.html")
+        add_placements(files["signup.html"], items)
+        for kind in ("Объявление", "Изображение", "Подпись поля", "Поле формы", "Подвал"):
+            el = next(it for it in items if it["kind"] == kind)
+            self.assertIn("move", el, f"{kind} should be movable")
+            moved = move_html(files["signup.html"], items, el, "Слева 24px, сверху 16px")
+            self.assertIn('data-at="Слева 24px, сверху 16px"', moved)
+
     def test_p0_security_guards_forbidden_and_catalog_braces(self):
         from agent.cards import Blocked, forbidden
         from app.services.visual import _update_catalog_js
