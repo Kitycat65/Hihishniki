@@ -1,5 +1,6 @@
 """Read-only checks on an already verified proposal. No editor or file tools."""
 import difflib
+import json
 import re
 
 
@@ -33,6 +34,17 @@ def automatic_checks(card, changes, catalog):
             re.search(r"<footer>[^<>]*" + re.escape(value) + r"[^<>]*</footer>", f["after"]) for f in changes))
     elif op == "typo":
         add("Исправление есть в описании занятия", value in text)
+    elif op == "form":
+        from agent.cards import SIGNUP_FIELD_IDS, parse_form_spec
+        spec = parse_form_spec(card)
+        keep_set = set(spec["keep"])
+        kept_ok = all(f'id="{fid}"' in text for fid in spec["keep"])
+        removed_ok = all(f'id="{fid}"' not in text for fid in SIGNUP_FIELD_IDS if fid not in keep_set)
+        value_req = [fid for fid in spec["required"] if fid != "rules" and fid in keep_set]
+        req_ok = f"const required = {json.dumps(value_req, ensure_ascii=False)};" in text
+        err_ok = f"result.textContent = {json.dumps(spec['error'], ensure_ascii=False)};" in text
+        add("Оставлены только согласованные поля формы записи", kept_ok and removed_ok)
+        add("Обновлены обязательные поля и текст ошибки валидации", req_ok and err_ok)
     return results
 
 

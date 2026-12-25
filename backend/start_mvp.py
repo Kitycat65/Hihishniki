@@ -14,7 +14,7 @@ import time
 import warnings
 
 from agent.editors import Ollama, Qwen, TestEditor
-from agent.examples import demo_messages
+from agent.examples import seed_case_messages
 from mac_keychain import KeychainError, MacKeychain
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -261,9 +261,7 @@ def main():
     import uvicorn
     from app.config import CASE_DATA_DIR
     from app.moderator import create_app
-    examples = CASE_DATA_DIR / "messages.json"
-    if not examples.is_file():
-        examples.write_text(json.dumps(demo_messages(), ensure_ascii=False), encoding="utf-8")
+    seed_case_messages(CASE_DATA_DIR / "messages.json", defense=args.defense)
     with socket.socket() as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:

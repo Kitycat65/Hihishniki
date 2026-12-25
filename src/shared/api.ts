@@ -7,7 +7,7 @@ export type Edit = {
   visual?: Visual | null
   visual_edits?: VisualEdit[]
   anchor?: {target:string; revision:string; label:string} | null
-  title: string; page: string; before: string; after: string; operation: 'label'|'color'|'typo'|'filter'|'year'|'visual'
+  title: string; page: string; before: string; after: string; operation: 'label'|'color'|'typo'|'filter'|'year'|'form'|'visual'
   change: string; expected_result: string; answers: Record<string, string>; acceptance_checks: string[]
 }
 export type Site = {
@@ -95,6 +95,7 @@ export function previewUrl(prefix:string, url:string, task:Task, file?:string) {
   const entry = (task.visual || task.visual_edits?.length) && selected ? (selected==='catalog.js' ? 'index.html' :
     selected==='lesson.html' ? selectedLessonPages(task)[0] || (task.training?'lesson.html?id=1':'lesson.html') : pagePath(selected)) :
     task.lesson_id ? 'lesson.html?id='+task.lesson_id :
+    task.operation==='form' ? 'signup.html' :
     task.operation==='year' ? (file || 'index.html')+(file==='lesson.html'?'?id=1':'') : ''
   const page = entry ? previewBase(url)+entry : url
   return prefix+page

@@ -1657,3 +1657,95 @@ class Flow(unittest.TestCase):
         self.assertEqual(confirmed['status'], 'confirmed')
         run = self.send(path + '/run', {})
         self.assertEqual(run['status'], 'review')
+
+    def test_t3_signup_form_simplification_end_to_end(self):
+        from agent.cards import SIGNUP_Q_ERROR, SIGNUP_Q_FIELDS, SIGNUP_Q_REQUIRED, expected_signup_html
+
+        created = self.send('', {'text': 'В форме записи слишком много полей, надо упростить.'})
+        tid = created['id']
+        path = '/' + str(tid)
+        self.assertEqual(created['questions'], [SIGNUP_Q_FIELDS, SIGNUP_Q_REQUIRED, SIGNUP_Q_ERROR])
+        self.assertEqual(len(created['unresolved_critical_questions']), 3)
+
+        clarified = self.send(path + '/clarify', {
+            'answers': {
+                SIGNUP_Q_FIELDS: 'Оставить: учебный код, занятие, комментарий и правила. Убрать остальные.',
+                SIGNUP_Q_REQUIRED: 'Обязательны учебный код и правила',
+                SIGNUP_Q_ERROR: 'Заполните учебный код и подтвердите правила центра.',
+            }
+        })
+        self.assertFalse(clarified['needs_clarification'])
+        task = clarified['task']
+        self.assertEqual(task['operation'], 'form')
+        self.assertEqual(task['page'], 'Запись')
+        self.assertEqual(task['files'], ['signup.html'])
+        self.assertIn('code', task['after'])
+        self.assertIn('Заполните учебный код и подтвердите правила центра.', task['after'])
+
+        fields = ('title', 'page', 'change', 'expected_result', 'acceptance_checks', 'answers', 'before', 'after', 'operation')
+        card = {k: task[k] for k in fields}
+        confirmed = self.send(path + '/confirm', card)
+        self.assertEqual(confirmed['status'], 'confirmed')
+        self.assertEqual(confirmed['locations'], {'signup.html': ['#signup']})
+
+        proposed = self.send(path + '/run', {})
+        self.assertEqual(proposed['status'], 'review')
+        attempt = proposed['attempts'][-1]
+        self.assertEqual([d['path'] for d in attempt['file_diffs']], ['signup.html'])
+        after_html = attempt['file_diffs'][0]['after']
+
+        # Kept fields present, removed fields absent, required/asterisks/error updated
+        for kept in ('id="code"', 'id="lessonSelect"', 'id="comment"', 'id="rules"'):
+            self.assertIn(kept, after_html)
+        for dropped in ('id="level"', 'id="source"', 'id="sourceOther"', 'id="goal"', 'id="remind"', 'id="help"'):
+            self.assertNotIn(dropped, after_html)
+        self.assertIn('<label for="code">Учебный код *</label>', after_html)
+        self.assertIn('<label for="lessonSelect">Занятие</label>', after_html)
+        self.assertIn('<label for="comment">Комментарий</label>', after_html)
+        self.assertIn('<label><input type="checkbox" id="rules"> Я прочитал правила центра *</label>', after_html)
+        self.assertIn('const required = ["code"];', after_html)
+        self.assertIn('if (empty.length > 0 || !document.getElementById("rules").checked) {', after_html)
+        self.assertIn('result.textContent = "Заполните учебный код и подтвердите правила центра.";', after_html)
+        self.assertIn('Учебная запись оформлена. Данные никуда не отправлялись.', after_html)
+
+        reviewed = self.send(path + f'/{attempt["id"]}/review', {})
+        self.assertTrue(all(check['passed'] for check in reviewed['checks']))
+        accepted = self.send(path + f'/{attempt["id"]}/accept', {'token': reviewed['token']})
+        self.assertEqual(accepted['status'], 'accepted')
+
+        # Rollback cleanly restores original signup.html
+        undo = self.send(path + '/rollback/preview')
+        self.assertTrue(undo['can_rollback_cleanly'])
+        rolled = self.send(path + '/rollback/confirm', {'stage_id': undo['stage_id']})
+        self.assertEqual(rolled['status'], 'rolled_back')
+
+        # Edge case: removing lessonSelect & rules guards select loop and removes rules check
+        orig_signup = attempt['file_diffs'][0]['before']
+        minimal_html = expected_signup_html(orig_signup, {
+            'after': 'Поля: code, comment | Обязательные: code | Ошибка: Введите учебный код.',
+        })
+        self.assertIn('if (select) {', minimal_html)
+        self.assertIn('const required = ["code"];', minimal_html)
+        self.assertIn('if (empty.length > 0) {', minimal_html)
+        self.assertNotIn('document.getElementById("rules")', minimal_html)
+        self.assertIn('result.textContent = "Введите учебный код.";', minimal_html)
+
+    def test_defense_profile_loads_verbatim_case_messages(self):
+        from pathlib import Path
+        from agent.examples import CASE_MESSAGES_PATH, demo_messages, seed_case_messages
+
+        expected_verbatim = json.loads(CASE_MESSAGES_PATH.read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            defense_file = Path(tmp_dir) / 'defense' / 'messages.json'
+            # Even if stale shortened demo_messages were already written, --defense syncs verbatim case data
+            defense_file.parent.mkdir(parents=True, exist_ok=True)
+            defense_file.write_text(json.dumps(demo_messages(), ensure_ascii=False), encoding='utf-8')
+            seed_case_messages(defense_file, defense=True)
+            loaded = json.loads(defense_file.read_text(encoding='utf-8'))
+            self.assertEqual(loaded, expected_verbatim)
+            t7 = next(item for item in loaded if item['id'] == 'T7')
+            self.assertIn('базу пользователей', t7['message'])
+
+            regular_file = Path(tmp_dir) / 'regular' / 'messages.json'
+            seed_case_messages(regular_file, defense=False)
+            self.assertEqual(json.loads(regular_file.read_text(encoding='utf-8')), demo_messages())

@@ -28,7 +28,7 @@ from agent.dialogue import (
 from agent.questions import known_details, suggest_questions, distinct_labels, catalog_edit
 from agent.routing import classify, quick_tool
 from agent.blocks import suggest_block
-from agent.cards import Blocked, draft, forbidden, normalize_page
+from agent.cards import Blocked, draft, forbidden, form_fields, is_signup_form_task, normalize_page
 from app.config import REPO_DIR, BACKEND_DIR
 from app.services.visual import (
     PAGES,
@@ -138,7 +138,7 @@ class Fields(BaseModel):
     answers: dict[str, str]
     before: str
     after: str
-    operation: Literal["label", "color", "typo", "year", "filter", "visual"] = "label"
+    operation: Literal["label", "color", "typo", "year", "filter", "form", "visual"] = "label"
     approved_targets: list[str] = Field(default_factory=list, max_length=16)
     visual: Visual | None = None
     visual_edits: list[VisualEdit] = Field(default_factory=list, max_length=16)
@@ -262,16 +262,19 @@ def prepare(t, body, db, *, confirming=False):
     else:
         require(t.project.slug != "open-city" or not visual_selected or not structured, "Подтвердите смену правки.")
         require(body.operation == card.get("operation") if card.get("operation")
-                else body.operation in ("label", "color", "visual"),
+                else body.operation in ("label", "color", "form", "visual"),
                 "Вид правки не соответствует запросу.")
     require((body.operation == "visual") == visual_selected, "Проверьте выбранный элемент.")
+    default_files = ["signup.html"] if body.operation == "form" else (card["files"] or ["index.html"])
     card.update(body.model_dump(exclude_none=True, exclude={"question_edits","extra_questions","approved_targets"}), structured=structured, question_labels=labels, unresolved_critical_questions=[
         q for q in t.questions if not body.answers.get(q, "").strip()
-    ], files=(card["files"] or ["index.html"]) if t.project.slug == "open-city" else [])
+    ], files=default_files if t.project.slug == "open-city" else [])
     # Resolve human-entered names against the site, preserving requested new copy.
     page_title = " ".join(body.page.split())
     if t.project.slug == "open-city" and normalize_page(page_title) == "каталог":
         page_title = "Каталог"
+    elif t.project.slug == "open-city" and normalize_page(page_title) == "запись":
+        page_title = "Запись"
     if t.project.slug == "open-city":
         known = [*PAGES.values(), "Все страницы", original.get("page", "")]
         card["page"] = next((title for title in known if title and title.casefold() == page_title.casefold()), page_title)
@@ -938,12 +941,21 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                         answers[q] = location
             pending=[q for q in t.questions if not answers.get(q,"").strip()]
             key=pending[0] if pending else ""
+            if training and not pending and not custom and is_signup_form_task(t.source_message, t.questions):
+                try:
+                    proposal = form_fields(answers)
+                except Blocked:
+                    proposal = None
             card=initial_card(t.project,t.source_message,t.source_message_id)
             for k in ("title","page","change","expected_result","acceptance_checks","files","before","after","operation"):
                 card[k]=state[k]
             if proposal and not pending:
                 card.update(proposal)
-                response=proposal["change"]+" Ссылки останутся прежними. Подтверждаете?"
+                response = (
+                    proposal["change"] + " Подтверждаете?"
+                    if proposal.get("operation") == "form"
+                    else proposal["change"] + " Ссылки останутся прежними. Подтверждаете?"
+                )
             else:
                 if not custom:
                     if training and element and element==catalog_caption():
@@ -1067,6 +1079,11 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                     current["before"] = next((x for x in labels if x.casefold() == element.strip(' «»"').casefold()), "")
                 if t.project.slug=="open-city" and t.page=="Каталог" and not pending:
                     automatic = catalog_edit(t.source_message, catalog_caption(), element or current["before"], goal)
+                elif t.project.slug == "open-city" and not pending and is_signup_form_task(t.source_message, t.questions):
+                    try:
+                        automatic = form_fields(answers)
+                    except Blocked:
+                        automatic = None
                 if automatic:
                     current.update(automatic)
                     for key in ("title","page","files","change","expected_result","acceptance_checks"):

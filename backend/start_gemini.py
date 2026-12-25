@@ -113,7 +113,7 @@ def main() -> None:
         sys.path.insert(0, str(BACKEND))
 
     from agent.editors import EditorHTTPError, IncompleteReply, Ollama, parse_proposal, unique_keys
-    from agent.examples import demo_messages
+    from agent.examples import seed_case_messages
     from app.config import CASE_DATA_DIR
     from app.moderator import create_app
 
@@ -164,9 +164,7 @@ def main() -> None:
                 raise ValueError("Проверьте поля ответа Gemini.")
             return result
 
-    examples = CASE_DATA_DIR / "messages.json"
-    if not examples.is_file():
-        examples.write_text(json.dumps(demo_messages(), ensure_ascii=False), encoding="utf-8")
+    seed_case_messages(CASE_DATA_DIR / "messages.json", defense=args.defense)
 
     with socket.socket() as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

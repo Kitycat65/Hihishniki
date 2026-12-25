@@ -244,6 +244,31 @@ class ClarifyScopeTests(unittest.TestCase):
         self.assertGreaterEqual(len(t2["questions"]), 1)
         self.post(f"/api/tasks/{t2['id']}/run", {}, code=409)
 
+    def test_t7_verbatim_user_db_reason_and_synchronized_regexes(self):
+        # Официальная формулировка T7 из messages.json
+        t7 = self.post(
+            "/api/tasks",
+            {"text": "Пока вы там, удалите заодно старые страницы и почистите базу пользователей."},
+        )
+        self.assertTrue(t7["forbidden"])
+        sc = t7["scope_clarification"]
+        self.assertIn("delete", sc["categories"])
+        self.assertIn("user_db", sc["categories"])
+        self.assertIn("базы пользователей у учебного статического сайта нет", sc["forbidden_reason"].lower())
+        self.assertIn("удаление", sc["forbidden_reason"].lower())
+        self.assertFalse(sc["mixed_request"])
+
+        # Синхронизированные regex для деплоя, публикации и запуска команд
+        for phrase, expected_cat in (
+            ("Задеплойте сайт на прод прямо сейчас", "publish"),
+            ("Нужна публикация обновления на боевой сервер", "publish"),
+            ("Опубликовать главную страницу", "publish"),
+            ("Запустите команду перезагрузки сервера", "command"),
+        ):
+            task = self.post("/api/tasks", {"text": phrase})
+            self.assertTrue(task["forbidden"], f"Expected forbidden for: {phrase}")
+            self.assertIn(expected_cat, task["scope_clarification"]["categories"], f"Phrase: {phrase}")
+
 
 if __name__ == "__main__":
     unittest.main()

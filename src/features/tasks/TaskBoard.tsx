@@ -35,6 +35,7 @@ const EFFECT_TITLES: Record<string, string> = {
   filter: 'Фильтр',
   year: 'Год в подвале',
   typo: 'Опечатка',
+  form: 'Упрощение формы',
 }
 
 function activeModeOf(form: Edit): PickerMode | undefined {

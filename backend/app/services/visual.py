@@ -356,7 +356,7 @@ def review_locations(card, files):
     op = card.get("operation", "label")
     selector = {"label": "#catalog > .card > a.button", "color": "#catalog > .card > a.button",
                 "filter": "#catalog", "typo": "#lesson > p:first-of-type",
-                "year": "footer"}.get(op)
+                "year": "footer", "form": "#signup"}.get(op)
     if op == "typo" and selector and card.get("lesson_id"):
         return {f"lesson.html?id={card['lesson_id']}": [selector], "catalog.js": [selector]}
     return {name: [selector] for name in card["files"]} if selector else {}
