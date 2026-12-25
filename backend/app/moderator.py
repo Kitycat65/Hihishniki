@@ -47,6 +47,7 @@ from app.services.visual import (
     pages_for,
     preset,
     resolve,
+    resolve_selected_pages,
     review_locations,
     targets,
     task_options,
@@ -269,28 +270,7 @@ def prepare(t, body, db, *, confirming=False):
         site_files = live(t.project.slug)
         site_pages = pages_for(site_files)
         raw_page = " ".join(body.page.split())
-        selected_page_files: list[str] = []
-        if raw_page.casefold() in ("все страницы", "весь сайт", "все"):
-            selected_page_files = list(site_pages.keys())
-        elif raw_page:
-            for token in re.split(r"[,;]+", raw_page):
-                tok = token.strip()
-                if not tok:
-                    continue
-                norm = normalize_page(tok)
-                matched = next(
-                    (
-                        fname
-                        for fname, title in site_pages.items()
-                        if fname.casefold() == tok.casefold()
-                        or title.casefold() == tok.casefold()
-                        or (norm == "каталог" and fname == "index.html")
-                        or (norm == "запись" and fname == "signup.html")
-                    ),
-                    None,
-                )
-                if matched and matched not in selected_page_files:
-                    selected_page_files.append(matched)
+        selected_page_files = resolve_selected_pages(raw_page, site_files)
         body_desc = " ".join(
             part.strip()
             for part in (body.change, body.expected_result, body.before, body.after)

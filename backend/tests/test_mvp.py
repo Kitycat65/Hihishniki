@@ -335,6 +335,22 @@ class Flow(unittest.TestCase):
         self.assertEqual(len(confirmed_multi["visual_edits"]), 1)
         self.assertEqual(set(confirmed_multi["files"]), {"index.html", "signup.html", "about.html"})
 
+        # visual.py resolve_selected_pages & resolve() accept multi-page lists and 'Все страницы'
+        from app.services.visual import options as visual_options, resolve, resolve_selected_pages
+        from app.services.checked import live
+        site_files = live("open-city")
+        self.assertEqual(resolve_selected_pages("Каталог, Запись", site_files), ["index.html", "signup.html"])
+        self.assertEqual(set(resolve_selected_pages("Все страницы", site_files)), {"index.html", "lesson.html", "signup.html", "about.html"})
+        cat = visual_options(site_files)
+        idx_page = next(p for p in cat["pages"] if p["name"] == "index.html")
+        body_item = next(it for it in idx_page["targets"] if it["selector"] == "body")
+        resolved_name, _ = resolve({
+            "page": "Каталог, Запись",
+            "before": f"{body_item['kind']} · {body_item['label']}",
+            "visual": {"target": body_item["id"], "revision": cat["revision"], "effect": "background"},
+        }, site_files)
+        self.assertEqual(resolved_name, "index.html")
+
     def test_image_placement_before_align_width_offset_and_replace(self):
         from app.services.visual import targets, visual_html
 

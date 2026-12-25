@@ -308,19 +308,51 @@ def options(files):
     ])
 
 
+def resolve_selected_pages(raw_page, files):
+    """Parse a single page title, comma/semicolon-separated list, or 'Все страницы' into site file names."""
+    pages = pages_for(files)
+    cleaned = " ".join(str(raw_page or "").split())
+    if not cleaned:
+        return []
+    if cleaned.casefold() in ("все страницы", "весь сайт", "все"):
+        return list(pages.keys())
+    selected = []
+    for token in re.split(r"[,;]+", cleaned):
+        tok = token.strip()
+        if not tok:
+            continue
+        low = tok.casefold()
+        matched = next(
+            (
+                fname
+                for fname, title in pages.items()
+                if fname.casefold() == low
+                or title.casefold() == low
+                or (PAGES.get(fname) or "").casefold() == low
+                or (low in ("главная", "главная страница", "каталог") and fname == "index.html")
+                or (low in ("запись", "форма записи", "запись на занятие") and fname == "signup.html")
+            ),
+            None,
+        )
+        if matched and matched not in selected:
+            selected.append(matched)
+    return selected
+
+
 def resolve(card, files):
     choice = card["visual"]
     if choice["revision"] != snapshot_hash(files):
         raise Blocked("Сайт изменился. Выберите элемент заново.")
     name = choice["target"].rsplit("/",1)[0]
     pages = pages_for(files)
-    if name not in pages or card["page"] not in (pages[name], PAGES.get(name)):
+    allowed_pages = resolve_selected_pages(card.get("page"), files)
+    if name not in pages or (card["page"] not in (pages[name], PAGES.get(name)) and name not in allowed_pages):
         raise Blocked("Проверьте выбранную страницу.")
     target = next((t for t in targets(files, name) if t["id"] == choice["target"]), None)
     if not target or card["before"] != target["kind"] + " · " + target["label"]:
         raise Blocked("Выберите элемент на странице ещё раз.")
-    if target["kind"] == "Изображение" and choice["effect"] != "frame":
-        raise Blocked("Для изображения доступна рамка.")
+    if target["kind"] == "Изображение" and choice["effect"] not in ("frame", "image"):
+        raise Blocked("Для изображения доступна рамка или замена картинки.")
     return name, target
 
 
