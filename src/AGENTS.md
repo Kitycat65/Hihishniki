@@ -10,8 +10,8 @@
 - `features/editor/` — интерактивный редактор сайта: `VisualPicker.tsx/.css`, `BlockEditor.tsx`, `ToolChoice.tsx`.
 - `features/review/` — проверка изменений «Было / Стало»: `Result.tsx`, `PreviewPair.tsx/.css`, `PageCheck.tsx/.css`, `attempt-comparison/`.
 - `features/tasks/` — карточка задачи, свободный чат, фото по `Ctrl+V`, уточнение и расширение области: `TaskBoard.tsx`, `FreeChat.tsx`, `ChatPhoto.tsx/.css`, `ClarifyScope.tsx/.css`, `scope-extension/`.
-- `features/projects/` — проекты, папки, журнал/древо версий и клиентский отчёт: `ProjectPanel.tsx`, `SiteFolders.tsx/.css`, `Journal.tsx/.css`, `customer-report/`.
-- `features/conversation/` — компоненты истории диалогов (`ConversationPanel`, `Thread`).
+- `features/projects/` — проекты, папки, меню действий, журнал/древо версий и клиентский отчёт: `ProjectPanel.tsx`, `SiteFolders.tsx/.css`, `SiteActionsMenu.tsx/.css`, `Journal.tsx/.css`, `customer-report/`.
+- `features/conversation/` — автономные компоненты истории диалогов (`ConversationPanel`, `Thread`; пока используются только в `qa/conversation-ui/`).
 - `assets/` — изображения (`logo_01.png`, `fon.png`).
 
 ## 2. Темы оформления — ОБЯЗАТЕЛЬНОЕ ПРАВИЛО
@@ -30,8 +30,21 @@
 - **`shared/previewViewport.ts`** — единая ширина превью (`1280px` по умолчанию, `sessionStorage`). Используется во всех 3 окнах: `VisualPicker`, `PreviewPair` и `TaskBoard` (`LivePreviewFrame`).
 - **`features/editor/VisualPicker.tsx`** + `backend/app/preview_scripts/picker.js`:
   - Общение с sandboxed `iframe` (`origin === 'null'`) идёт через `postMessage` (`channel: 'visual'`).
+  - В тулбаре ровно **6 универсальных вкладок** (`style`, `move`, `content`, `image`, `background-image`, `block`); дублирующие legacy-вкладки удалены, а подсказки (`label`/`filter`/`year`/`typo`) маппятся на `content`/`style`.
+  - `iframe` остаётся смонтированным при переключении вкладок (`key={pageRef(currentPage)}`, без `mode` в `key`), черновики разделены по режимам (`blockText`, `pictureFile`, `contentText`, `focusText`, `color`/`effect`, `position`), а все отложенные правки из `edits` отображаются в живом превью через `queuedPreview` / `queuedIds` (`[data-queued]`) и бейджи на вкладках/карточке элемента.
   - Вкладка `Текст страницы` поддерживает inline-редактирование (`contentEditable="plaintext-only"`): передавайте `caption` без `.trim()` в live-превью, чтобы не сбрасывать курсор на пробелах.
-  - ПКМ внутри `iframe` перехвачен кастомным контекстным меню; поддерживается список мульти-правок (`visual_edits`, до 16 шт.) и выбор конкретных страниц/занятий (`lesson.html?id=N`).
+  - Единый выбор `Одна карточка / Все N` и блок `Ещё совпадений` (до 15 совпадений, контекст карточек, «Выбрать все / Снять все», подсветка по `hoverCopy`) работают одинаково для `content` и `style`.
+  - ПКМ внутри `iframe` перехвачен кастомным контекстным меню (`Escape` закрывает только меню; смена цели сбрасывает `copies`/`hoverCopy`/`position`). Кнопка `transferQueued` объединяет текущий черновик со списком по `editKey()` (до 16 правок) и сохраняет пользовательские `acceptance_checks` в `strict`-режиме.
+- **`features/projects/ProjectPanel.tsx`**:
+  - В блоке «Изображения» на каждой миниатюре есть кнопка-крестик удаления ассета (`deleteAsset` → `DELETE /api/projects/{project_key}/assets?path=...`, стилизована через `var(--theme-...)` для обеих тем).
+- **`features/tasks/TaskBoard.tsx`**:
+  - Главный экран `Landing` не показывает дополнительных полей при смене режимов «Свободный» ↔ «Строгий» (без прыжков верстки).
+  - Обязательный блок **«Критерии проверки *»** расположен внутри секции «Название и детали задачи» (`<details>`, автооткрывается при пустом списке критериев и блокирует подтверждение карточки).
+- **`features/projects/SiteActionsMenu.tsx`** и `App.tsx`:
+  - На десктопе кнопки «Открыть сайт», «Журнал и древо» и «Обзор сайта» сгруппированы в выпадающую шестерёнку справа сверху (дубль «Журнал проекта» из верхней шапки убран).
+  - Переключение темы использует `document.startViewTransition` + `flushSync` с учётом `prefers-reduced-motion` (`src/styles/theme.css`).
+- **`shared/api.ts`**:
+  - Используйте `safeRandomId()` вместо прямого `crypto.randomUUID()` (для работы на не-HTTPS LAN-адресах Orange Pi) и `readJsonSafe()` при обработке ответов `fetch`.
 - **`features/review/PreviewPair.tsx`** + `backend/app/preview_scripts/compare.js`:
   - Канал `channel: 'compare'`, синхронный скролл и синхронные переходы по внутренним ссылкам (`navigate`) с сохранением `?compare=1`.
 - **`features/projects/Journal.tsx`**:
@@ -48,4 +61,8 @@
 ```sh
 npm run lint && npm run build
 node --test qa/attempt-comparison/compare.test.mjs
+node --test qa/customer-report/logic.mjs
+node --check backend/app/preview_scripts/picker.js
+node --check backend/app/preview_scripts/compare.js
+node --check backend/app/preview_scripts/measure.js
 ```

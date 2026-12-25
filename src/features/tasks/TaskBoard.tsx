@@ -112,7 +112,9 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     }
     return nextAnswers
   }
-  const targets=form.visual?.copies?.length?[form.visual.target,...form.visual.copies]:[]
+  const targets = form.visual?.copies?.length
+    ? [form.visual.target, ...form.visual.copies]
+    : Array.from(new Set(form.visual_edits?.flatMap(e => e.visual.copies?.length ? [e.visual.target, ...e.visual.copies] : []) || []))
   const [approved,setApproved]=useState('')
   const consent=JSON.stringify([targets,form.visual?.revision,form.after])
   const canConfirm=(!targets.length || consent===approved) && editable && !editingQuestions && (t.training || visual) && !marked && !missing.length && checks.length>0 &&
@@ -205,7 +207,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     : editingQuestions ? 'Сохраните изменённые вопросы в черновик'
     : unresolvedQuestions.length ? `Ответьте на уточняющий вопрос слева (${unresolvedQuestions.length})`
     : targets.length && consent!==approved ? 'Подтвердите замену во всех выбранных местах'
-    : !checks.length ? 'Заполните обязательную секцию «Критерии проверки»'
+    : !checks.length ? 'Заполните блок «Критерии проверки» в «Название и детали задачи»'
     : !confirmReady ? 'Проверьте обязательные поля в «Название и детали задачи»'
     : ''
   const previewPrefix = home.preview + previewBase(t.live_preview_url)
@@ -361,51 +363,17 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
             {form.scope_change && <p className="card-inline-warn">Правка отличается от исходного шаблона — сверьте с заказчиком.</p>}
           </section>
 
-          {/* Зона 2 · Обязательные критерии проверки и доп. поля */}
-          <section className={'card-section' + (!checks.length ? ' is-missing' : '')} aria-labelledby="criteria-section-heading">
-            <div className="card-section-head">
-              <h3 id="criteria-section-heading">
-                <ClipboardCheck size={15} aria-hidden="true"/>
-                <span>Критерии проверки</span>
-                <span className="card-required-mark" aria-hidden="true">*</span>
-              </h3>
-              <span className={'card-chip ' + (checks.length > 0 ? 'card-chip-ready' : 'card-chip-warn')}>
-                {checks.length > 0 ? `Заполнено · ${checks.length}` : 'Обязательно'}
-              </span>
-            </div>
-
-            {!checks.length && (
-              <p className="card-inline-warn">
-                Обязательная секция: укажите хотя бы один критерий проверки — без него подтверждение и отправка заблокированы.
-              </p>
-            )}
-
-            <div className="checklist-editor">
-              {form.acceptance_checks.map((item,idx)=>(
-                <div key={idx} className="checklist-row">
-                  <CheckCircle2 size={14} className="icon-ok"/>
-                  <input disabled={locked} aria-label={`Критерий проверки ${idx+1}`} value={item}
-                    placeholder="Например: на карточке написано «500 ₽»"
-                    onChange={e=>updateCheck(idx,e.target.value)}/>
-                  <button type="button" className="checklist-remove" aria-label="Удалить критерий" disabled={locked}
-                    onClick={()=>removeCheck(idx)}><X size={13}/></button>
-                </div>
-              ))}
-              <div className="checklist-add">
-                <input disabled={locked} aria-label="Новый критерий проверки" required={!form.acceptance_checks.some(s=>s.trim())}
-                  value={newCheck} placeholder="Например: на карточке написано «500 ₽», ссылки сохранены"
-                  onChange={e=>setNewCheck(e.target.value)}
-                  onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addCheck()}}}/>
-                <button type="button" className="header-button" aria-label="Добавить критерий проверки" disabled={locked || !newCheck.trim()} onClick={addCheck}>
-                  <Plus size={14}/>
-                </button>
-              </div>
-            </div>
-
-            <details className="card-details">
+          {/* Зона 2 · Название, детали задачи и обязательные критерии проверки */}
+          <section className={'card-section' + (!checks.length ? ' is-missing' : '')}>
+            <details className="card-details is-standalone" open={!checks.length || undefined}>
               <summary>
                 <span>Название и детали задачи</span>
-                <small>{form.title.trim() || 'заполнится само'}</small>
+                <span className="card-details-meta">
+                  <small>{form.title.trim() || 'заполнится само'}</small>
+                  <span className={'card-chip ' + (checks.length > 0 ? 'card-chip-ready' : 'card-chip-warn')}>
+                    {checks.length > 0 ? `Критерии · ${checks.length}` : 'Нужны критерии'}
+                  </span>
+                </span>
               </summary>
               <div className="card-details-body">
                 <div className="task-row">
@@ -418,6 +386,46 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
                   {field('before',visual?'Выбранный элемент':fixed?'Было':'Текущее значение')}
                   {field('after',visual?'Новое значение':fixed?'Стало':color?'Цвет фона':'Новое значение',color?'#FF9D24':'',form.visual?.effect==='block'?4:0)}
                 </div>}
+
+                <div className={'card-subdetails criteria-subblock' + (!checks.length ? ' is-missing' : '')} aria-labelledby="criteria-section-heading">
+                  <div className="card-section-head">
+                    <h4 id="criteria-section-heading" className="criteria-subblock-title">
+                      <ClipboardCheck size={14} aria-hidden="true"/>
+                      <span>Критерии проверки</span>
+                      <span className="card-required-mark" aria-hidden="true">*</span>
+                    </h4>
+                    <span className={'card-chip ' + (checks.length > 0 ? 'card-chip-ready' : 'card-chip-warn')}>
+                      {checks.length > 0 ? `Заполнено · ${checks.length}` : 'Обязательно'}
+                    </span>
+                  </div>
+                  {!checks.length && (
+                    <p className="card-inline-warn">
+                      Обязательный блок: укажите хотя бы один критерий проверки — без него подтверждение и отправка заблокированы.
+                    </p>
+                  )}
+                  <div className="checklist-editor">
+                    {form.acceptance_checks.map((item,idx)=>(
+                      <div key={idx} className="checklist-row">
+                        <CheckCircle2 size={14} className="icon-ok"/>
+                        <input disabled={locked} aria-label={`Критерий проверки ${idx+1}`} value={item}
+                          placeholder="Например: на карточке написано «500 ₽»"
+                          onChange={e=>updateCheck(idx,e.target.value)}/>
+                        <button type="button" className="checklist-remove" aria-label="Удалить критерий" disabled={locked}
+                          onClick={()=>removeCheck(idx)}><X size={13}/></button>
+                      </div>
+                    ))}
+                    <div className="checklist-add">
+                      <input disabled={locked} aria-label="Новый критерий проверки" required={!form.acceptance_checks.some(s=>s.trim())}
+                        value={newCheck} placeholder="Например: на карточке написано «500 ₽», ссылки сохранены"
+                        onChange={e=>setNewCheck(e.target.value)}
+                        onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addCheck()}}}/>
+                      <button type="button" className="header-button" aria-label="Добавить критерий проверки" disabled={locked || !newCheck.trim()} onClick={addCheck}>
+                        <Plus size={14}/>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 {t.questions.length > 0 && <div className="card-subdetails">
                   <strong>Вопросы уточнения ({t.questions.length+extra.length})</strong>
                   {t.questions.map((q,i)=><div className="task-field" key={q}>

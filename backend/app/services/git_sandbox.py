@@ -299,6 +299,23 @@ class GitSandbox:
             git(clone, "add", "--", name)
             return self._commit(clone, repo, folder, base, ["-m", "Upload asset " + name])
 
+    def delete_asset(self, project_id, name):
+        parts = path_parts(name)
+        rel = "/".join(parts)
+        if extension(rel) not in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}:
+            raise SandboxError("Удалять можно только файлы изображений.", 422)
+        with self._locked(), tempfile.TemporaryDirectory(dir=self.staging) as folder:
+            repo = self._project(project_id)
+            base = self._head(repo)
+            if rel not in tracked_files(repo):
+                raise SandboxError("Изображение не найдено в проекте.", 404)
+            clone = self._clone(repo, folder)
+            target = safe_path(clone, *parts)
+            if not target.is_file():
+                raise SandboxError("Изображение не найдено в проекте.", 404)
+            git(clone, "rm", "--", rel)
+            return self._commit(clone, repo, folder, base, ["-m", "Delete asset " + rel])
+
     def _clone(self, repo, folder):
         clone = Path(folder) / "repo"
         shutil.copytree(repo, clone, symlinks=True)

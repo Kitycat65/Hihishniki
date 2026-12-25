@@ -8,7 +8,7 @@ from threading import Lock
 from typing import Literal
 
 from sqlalchemy import func
-from fastapi import UploadFile, FastAPI, HTTPException, Request, Response
+from fastapi import UploadFile, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,7 +19,7 @@ from agent.routing import classify, quick_tool
 from agent.blocks import suggest_block
 from agent.cards import Blocked, draft, forbidden, normalize_page
 from app.config import REPO_DIR, BACKEND_DIR
-from app.services.visual import compile_visual_batch, images, review_locations, task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
+from app.services.visual import compile_visual_batch, images, pages_for, review_locations, task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
 from app.services.site_archive import MAX_MEMBERS
 from app.database import Base, SessionLocal, engine
 from app.main import PREVIEW_HEADERS, serve_live_project_preview, serve_staging_preview
@@ -258,6 +258,13 @@ def prepare(t, body, db, *, confirming=False):
         if marked_page:
             card["files"] = [marked_page]
     if body.visual_edits:
+        for edit in body.visual_edits:
+            if edit.visual.copies:
+                require(edit.visual.effect in ("content", "background", "text", "frame"),
+                        "Несколько мест доступны для текста и оформления.")
+                selection = [edit.visual.target, *edit.visual.copies]
+                require(not confirming or set(selection) <= set(body.approved_targets),
+                        "Подтвердите выбранные элементы и дополнительные файлы.")
         card["files"] = list(compile_visual_batch(card["visual_edits"], live(t.project.slug)))
     elif body.visual:
         require(body.visual.layout is None or body.visual.effect == "block", "Проверьте формат блока.")
@@ -266,7 +273,8 @@ def prepare(t, body, db, *, confirming=False):
         is_catalog_field = body.visual.effect == "content" and bool(target.get("catalog_field"))
         card["files"] = ["catalog.js"] if is_catalog_field else [name]
         if body.visual.copies:
-            require(body.visual.effect == "content", "Только замена текста допускает несколько мест.")
+            require(body.visual.effect in ("content", "background", "text", "frame"),
+                    "Несколько мест доступны для текста и оформления.")
             selection = [body.visual.target, *body.visual.copies]
             require(not confirming or body.approved_targets == selection,
                     "Подтвердите выбранные элементы и дополнительные файлы.")
@@ -384,6 +392,11 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             result = project_api.upload_project_asset(project_key, file, "operator", db)
             result["preview_url"] = f"/view/{preview}" + result["preview_url"]
             return result
+
+    @app.delete("/api/projects/{project_key}/assets")
+    def remove_asset(project_key: str, path: str = Query(..., min_length=1, max_length=255)):
+        with write, SessionLocal() as db:
+            return project_api.delete_project_asset(project_key, path, "operator", db)
 
     @app.get("/api/projects/{project_key}/report")
     def report(project_key: str):
@@ -697,6 +710,51 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                                       existing_checks=state["acceptance_checks"])
             except Blocked:
                 planned = None
+        fallback_response = None
+        if planned and not planned.get("card"):
+            raw_question = planned.get("question", "")
+            prev_resp = history[-1]["response"] if history else ""
+            user_asked_meta = bool(reply and "?" in reply)
+            if not photo and (raw_question == prev_resp or user_asked_meta) and editor.mode != "test":
+                try:
+                    html_pages = list(PAGES if state["training"] else pages_for(files))
+                    sample_labels = [
+                        item["label"]
+                        for item in (targets(files, html_pages[0]) if html_pages else [])
+                        if not item.get("group")
+                    ][:8]
+                    chat_sys = (
+                        "Ты живой и понятный ИИ-ассистент кабинета правок сайта. "
+                        "Ответь человеку по-русски на его последнюю реплику коротко (1–3 предложения), без повтора прошлых фраз. "
+                        "Если пользователь спрашивает, почему открывается редактор или что ты умеешь — честно объясни, "
+                        "что ты можешь поменять текст, цвет/фон элемента или фон всей страницы, вставить картинку/блок или переместить элемент, "
+                        "и приведи 2–3 реальных элемента со страницы. Не подтверждай правки сам. "
+                        "Верни ТОЛЬКО JSON: {\"reply\": \"твой ответ\"}."
+                    )
+                    chat_out = editor.generate(
+                        chat_sys,
+                        {
+                            "dialogue": turns[-6:],
+                            "previous_assistant_reply": prev_resp,
+                            "available_elements_on_page": sample_labels,
+                        },
+                        ["reply"],
+                    )
+                    if isinstance(chat_out, dict) and isinstance(chat_out.get("reply"), str) and chat_out["reply"].strip():
+                        fallback_response = chat_out["reply"].strip()[:500]
+                except Exception:
+                    if raw_question == prev_resp:
+                        fallback_response = (
+                            "Не удалось автоматически сопоставить элемент. "
+                            "Напишите, например, «фон всей страницы», точную надпись кнопки/заголовка, "
+                            "или выберите элемент кликом в редакторе."
+                        )
+            elif not photo and raw_question == prev_resp:
+                fallback_response = (
+                    "Не удалось автоматически сопоставить элемент. "
+                    "Напишите, например, «фон всей страницы», точную надпись кнопки/заголовка, "
+                    "или выберите элемент кликом в редакторе."
+                )
         with write, SessionLocal() as db:
             t=tasks._get_task_or_404(db,tid)
             require(t.status=="draft" and status(t)["journal"][-1]["id"]==version)
@@ -719,48 +777,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                 else:
                     answers={}
                     pending=list(t.questions)
-                    response=question
-                    prev_resp = history[-1]["response"] if history else ""
-                    user_asked_meta = bool(reply and "?" in reply)
-                    if not photo and (response == prev_resp or user_asked_meta) and editor.mode != "test":
-                        try:
-                            sample_labels = [
-                                item["label"]
-                                for item in targets(files, next(iter(PAGES if state["training"] else files)))
-                                if not item.get("group")
-                            ][:8]
-                            chat_sys = (
-                                "Ты живой и понятный ИИ-ассистент кабинета правок сайта. "
-                                "Ответь человеку по-русски на его последнюю реплику коротко (1–3 предложения), без повтора прошлых фраз. "
-                                "Если пользователь спрашивает, почему открывается редактор или что ты умеешь — честно объясни, "
-                                "что ты можешь поменять текст, цвет/фон элемента или фон всей страницы, вставить картинку/блок или переместить элемент, "
-                                "и приведи 2–3 реальных элемента со страницы. Не подтверждай правки сам. "
-                                "Верни ТОЛЬКО JSON: {\"reply\": \"твой ответ\"}."
-                            )
-                            chat_out = editor.generate(
-                                chat_sys,
-                                {
-                                    "dialogue": turns[-6:],
-                                    "previous_assistant_reply": prev_resp,
-                                    "available_elements_on_page": sample_labels,
-                                },
-                                ["reply"],
-                            )
-                            if isinstance(chat_out, dict) and isinstance(chat_out.get("reply"), str) and chat_out["reply"].strip():
-                                response = chat_out["reply"].strip()[:500]
-                        except Exception:
-                            if response == prev_resp:
-                                response = (
-                                    "Не удалось автоматически сопоставить элемент. "
-                                    "Напишите, например, «фон всей страницы», точную надпись кнопки/заголовка, "
-                                    "или выберите элемент кликом в редакторе."
-                                )
-                    elif not photo and response == prev_resp:
-                        response = (
-                            "Не удалось автоматически сопоставить элемент. "
-                            "Напишите, например, «фон всей страницы», точную надпись кнопки/заголовка, "
-                            "или выберите элемент кликом в редакторе."
-                        )
+                    response=fallback_response or question
                 card.update(chat_plan=planned,answers=answers,questions=t.questions,
                             unresolved_critical_questions=pending,question_labels=state["question_labels"])
                 if proposal and not pending:
@@ -891,6 +908,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                     and not current["visual"] and not current["visual_edits"] and not current["anchor"],
                     "Уточняйте задачу до выбора правки.")
             require(set(body.answers) <= set(t.questions))
+            require(not forbidden(body.message) and not any(forbidden(v) for v in body.answers.values()),
+                    "Удаление, команды и публикация недоступны.")
             answers = {**current["answers"], **body.answers}
             pending = [q for q in t.questions if not answers.get(q, "").strip()]
             if pending and body.message.strip():

@@ -14,7 +14,7 @@
 | Сквозная архитектура, новые фичи, рефакторинг | [`docs/agents/architecture.md`](docs/agents/architecture.md), [`docs/agents/decisions.md`](docs/agents/decisions.md) | `qa/windows/` |
 | Тестирование, CI, запуск, деплой на Orange Pi | [`docs/agents/testing.md`](docs/agents/testing.md), [`README.md`](README.md), [`docs/TEAM_START.md`](docs/TEAM_START.md) | `backend/site_seed/` |
 
-Локальные скиллы под повторяющиеся операции лежат в `.agents/skills/` (`review-pr`, `add-endpoint`, `deploy-opi`). Автоподгружаемые glob-правила — в `.agents/rules/`.
+Локальные скиллы под повторяющиеся операции лежат в `.agents/skills/`: `commit-and-push`, `verify-suite`, `triage-discord-task`, `sync-docs-and-smoke`, `visual-editor-change`, `theme-and-ui-check`, `merge-team-branch`, `review-pr`, `add-endpoint`, `deploy-opi`. Автоподгружаемые glob-правила — в `.agents/rules/`.
 
 ## 2. Карта репозитория
 
@@ -23,7 +23,7 @@
 ├── START.bat / DEPLOY_OPI.bat / start.sh / run.py / deploy_opi.py
 ├── .agents/
 │   ├── rules/          # Glob-правила (backend-invariants, frontend-guidelines, docs-and-git)
-│   └── skills/         # Проектные скиллы (review-pr, add-endpoint, deploy-opi)
+│   └── skills/         # Проектные скиллы (commit-and-push, verify-suite, triage-discord-task, sync-docs-and-smoke, visual-editor-change, theme-and-ui-check, merge-team-branch, review-pr, add-endpoint, deploy-opi)
 ├── docs/
 │   ├── TEAM_START.md, TEAM_MVP.md, VISUAL_PICKER.md, CASE_AUDIT.md
 │   └── agents/         # architecture.md, api-contracts.md, decisions.md, testing.md
@@ -53,5 +53,8 @@
 - **Бэкенд:** из каталога `backend/`:
   - `python -m unittest discover -s tests -p "test_*.py"`
   - `python -m unittest discover -s agent/tests -p "test_*.py"`
-- **QA юнит-тесты:** `node --test qa/attempt-comparison/compare.test.mjs`
+- **QA юнит-тесты и превью-скрипты:**
+  - `node --test qa/attempt-comparison/compare.test.mjs`
+  - `node --test qa/customer-report/logic.mjs`
+  - `node --check backend/app/preview_scripts/picker.js` (и `compare.js`, `measure.js`)
 - **Лаунчер:** `python run.py --check`

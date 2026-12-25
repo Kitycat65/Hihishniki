@@ -231,7 +231,7 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
               <div role="button" tabIndex={0}
                 className={`tree-card ${isSelected ? 'selected' : ''} ${isFlash ? 'flash' : ''}`}
                 onClick={() => setSelectedHash(entry.commit_hash)}
-                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedHash(entry.commit_hash) } }}>
+                onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setSelectedHash(entry.commit_hash) } }}>
                 <div className="tree-card-top">
                   <span className="version-pill">v{ver}</span>
                   <span className="commit-hash">#{entry.short_commit}</span>

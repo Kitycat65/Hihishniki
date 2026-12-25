@@ -61,8 +61,12 @@ def _parse_retry_after(header: str | None) -> float | None:
     if not header:
         return None
     raw = header.strip()
-    if raw.isdigit():
-        return float(raw)
+    try:
+        val = float(raw)
+        if val >= 0:
+            return val
+    except ValueError:
+        pass
     try:
         dt = parsedate_to_datetime(raw)
         if dt.tzinfo is None:
@@ -108,7 +112,7 @@ def main() -> None:
     if str(BACKEND) not in sys.path:
         sys.path.insert(0, str(BACKEND))
 
-    from agent.editors import EditorHTTPError, Ollama, parse_proposal, unique_keys
+    from agent.editors import EditorHTTPError, IncompleteReply, Ollama, parse_proposal, unique_keys
     from agent.examples import demo_messages
     from app.config import CASE_DATA_DIR
     from app.moderator import create_app
@@ -140,15 +144,21 @@ def main() -> None:
             except httpx.TimeoutException as exc:
                 raise TimeoutError("Gemini API request timed out") from exc
             except httpx.TransportError as exc:
-                raise OSError(f"Gemini API transport error: {type(exc).__name__}") from exc
+                raise ConnectionResetError(f"Gemini API transport error: {type(exc).__name__}") from exc
             if resp.status_code != 200:
                 retry_after = _parse_retry_after(resp.headers.get("retry-after"))
                 raise EditorHTTPError(resp.status_code, retry_after=retry_after)
-            body = json.loads(resp.text, object_pairs_hook=unique_keys)
+            try:
+                body = json.loads(resp.text, object_pairs_hook=unique_keys)
+            except json.JSONDecodeError as exc:
+                raise IncompleteReply("Неполный JSON-ответ Gemini.") from exc
             choice = body["choices"][0]
             if choice.get("finish_reason") not in (None, "stop"):
-                raise ValueError("Генерация Gemini не завершена.")
-            result = parse_proposal(choice["message"]["content"])
+                raise IncompleteReply("Генерация Gemini не завершена.")
+            try:
+                result = parse_proposal(choice["message"]["content"])
+            except ValueError as exc:
+                raise IncompleteReply(str(exc)) from exc
             if (not isinstance(result, dict) or set(result) != set(keys)
                     or not all(isinstance(s, str) for s in result.values())):
                 raise ValueError("Проверьте поля ответа Gemini.")

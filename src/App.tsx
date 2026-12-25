@@ -5,7 +5,7 @@ import ProjectPanel from './features/projects/ProjectPanel'
 import { ChartColumn, Menu } from 'lucide-react'
 import SiteFolders from './features/projects/SiteFolders'
 import SiteActionsMenu from './features/projects/SiteActionsMenu'
-import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Clock, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown, ClipboardCheck } from 'lucide-react'
+import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown } from 'lucide-react'
 import { useDictation } from './shared/hooks/useDictation'
 import logo from './assets/logo_01.png'
 import { api, names, previewUrl, type Home, type Item, type Task, type Review, type Undo } from './shared/api'
@@ -82,10 +82,9 @@ function GrowingTextarea(
 function Landing({home,busy,create}:{
   home: Home
   busy: boolean
-  create: (text: string, mode: 'free' | 'strict', photo?: File, acceptanceChecks?: string[]) => void
+  create: (text: string, mode: 'free' | 'strict', photo?: File) => void
 }) {
   const [input,setInput]=useState('')
-  const [criteria,setCriteria]=useState('')
   const [chosen,setChosen]=useState('')
   const [voiceOpen,setVoiceOpen]=useState(false)
   const voice=useDictation(busy,input,text=>{setInput(text);setChosen('')})
@@ -101,15 +100,9 @@ function Landing({home,busy,create}:{
     setRequestMode(mode)
     localStorage.setItem('request-mode', mode)
   }
-  const criteriaList = criteria.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
-  const strictCriteriaMissing = requestMode === 'strict' && criteriaList.length === 0
-  const canSend = !blocked && (!!input.trim() || !!photo.file) && !strictCriteriaMissing
+  const canSend = !blocked && (!!input.trim() || !!photo.file)
   function send() {
-    if(canSend){
-      create(input,requestMode,photo.file,requestMode==='strict'?criteriaList:undefined)
-    }else if(strictCriteriaMissing && (input.trim() || photo.file)){
-      document.getElementById('strict-criteria-input')?.focus()
-    }
+    if(canSend)create(input,requestMode,photo.file)
   }
   return <div className="workspace site-enter">
     <section className="chat-panel welcome">
@@ -241,61 +234,12 @@ function Landing({home,busy,create}:{
             onChange={e=>{setInput(e.target.value);setChosen('')}}
             onPaste={blocked ? undefined : photo.paste}
             onKeyDown={e=>{
-              if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){
+              if(e.key==='Enter' && !e.shiftKey && !e.repeat && !e.nativeEvent.isComposing){
                 e.preventDefault()
                 send()
               }
             }}/>
           <PastedPhoto draft={photo} disabled={blocked}/>
-          {requestMode === 'strict' && (
-            <div className={'strict-criteria' + (strictCriteriaMissing && input.trim() ? ' is-missing' : '')}>
-              <div className="strict-criteria-head">
-                <label className="strict-criteria-label" htmlFor="strict-criteria-input">
-                  <ClipboardCheck size={14} aria-hidden="true"/>
-                  <span>Критерии проверки</span>
-                  <span className="card-required-mark" aria-hidden="true">*</span>
-                </label>
-                <span className={'card-chip ' + (criteriaList.length > 0 ? 'card-chip-ready' : 'card-chip-warn')}>
-                  {criteriaList.length > 0 ? `Заполнено · ${criteriaList.length}` : 'Обязательно'}
-                </span>
-              </div>
-              <textarea
-                id="strict-criteria-input"
-                className="strict-criteria-input"
-                rows={2}
-                maxLength={1500}
-                required
-                aria-required="true"
-                disabled={busy}
-                value={criteria}
-                placeholder="Как проверить результат? По одному критерию на строку, например: На каждой карточке кнопка «Перейти»; ссылки сохранены"
-                onChange={e => setCriteria(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
-                    e.preventDefault()
-                    send()
-                  }
-                }}
-              />
-              <div className="strict-criteria-foot">
-                <span className={strictCriteriaMissing && input.trim() ? 'strict-criteria-warn' : ''}>
-                  {strictCriteriaMissing
-                    ? 'Без заполнения «Критериев проверки» отправка в строгом режиме заблокирована.'
-                    : 'Каждый критерий попадёт в карточку ТЗ и чек-лист приёмки.'}
-                </span>
-                {strictCriteriaMissing && (
-                  <button
-                    type="button"
-                    className="strict-criteria-preset"
-                    disabled={busy}
-                    onClick={() => setCriteria('Результат соответствует ТЗ; соседние элементы и ссылки сохранены.')}
-                  >
-                    + Базовый критерий
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
           <div className="chat-toolbar">
             {home.messages.length>0 && <span>Примеры</span>}
             <div className="examples">{home.messages.map(m=><button key={m.id}
@@ -319,8 +263,7 @@ function Landing({home,busy,create}:{
                 : <Mic size={16}/>
               }
             </button>
-            <button className="send-button" aria-label="Создать карточку"
-              title={strictCriteriaMissing ? 'Заполните обязательную секцию «Критерии проверки»' : 'Создать карточку'}
+            <button className="send-button" aria-label="Создать карточку" title="Создать карточку"
               disabled={!canSend} onClick={send}><SendHorizontal size={18}/></button>
           </div>
           {voiceOpen && <div className="voice-panel">
@@ -385,6 +328,9 @@ export default function App() {
     update()
     return () => screen.removeEventListener('change', update)
   }, [])
+  const busyRef = useRef(false)
+  const taskRef = useRef<Task | undefined>(undefined)
+  const [pollTick, setPollTick] = useState(0)
   const locked=!!busy
   const archivedChats=home?.archived_tasks || []
   const path='tasks/'+task?.id
@@ -392,6 +338,7 @@ export default function App() {
   const journal=(tab:'tree'|'events'='events')=>{setError('');setModal(undefined);setOverview(false);setJournalTab(tab)}
   const close=()=>{setOverview(false);setError('');setModal(undefined)}
   const show=(next?:Task)=>{
+    taskRef.current = next
     setTask(next)
     if(next && archivedChats.some(chat=>chat.id===next.id))setArchiveOpen(true)
     setJournalTab(null)
@@ -400,6 +347,10 @@ export default function App() {
     setNote('')
     close()
   }
+
+  useEffect(()=>{
+    taskRef.current = task
+  },[task])
 
   useEffect(()=>{
     let active=true
@@ -422,28 +373,35 @@ export default function App() {
         const t=await api<Task>(path)
         const h=await loadHome()
         if(active){setHome(h);setTask(t)}
-      }catch(e){if(active && e instanceof Error)setError(e.message)}
+      }catch(e){
+        if(active){
+          if(e instanceof Error)setError(e.message)
+          setPollTick(n=>n+1)
+        }
+      }
     },1600)
     return ()=>{active=false;clearTimeout(handle)}
-  },[task,busy,path])
+  },[task,busy,path,pollTick])
 
   async function act(work:()=>Promise<void>,message='Сохраняем…'){
-    if(locked)return
+    if(busyRef.current || locked)return
+    busyRef.current = true
     setBusy(message);setError('');setNote('')
     try{
       await work()
       setHome(await loadHome())
     }catch(e){
       setError(e instanceof Error?e.message:'Не удалось получить ответ сервера.')
-      if(task){
+      const current = taskRef.current
+      if(current){
         try{
-          const latest=await api<Task>(path)
+          const latest=await api<Task>('tasks/'+current.id)
           setTask(latest)
-          if(latest.status!==task.status || latest.attempts.length!==task.attempts.length)setModal(undefined)
+          if(latest.status!==current.status || latest.attempts.length!==current.attempts.length)setModal(undefined)
           setHome(await loadHome())
         }catch{ /* Keep the last known state if the local service is unavailable. */ }
       }
-    }finally{setBusy('')}
+    }finally{busyRef.current = false; setBusy('')}
   }
 
   function openChat(id: number) {
@@ -708,7 +666,6 @@ function toggleTheme() {
         {(!mobile || task) && <div className="header-right">
           {task && <>
             <button className="header-button" disabled={locked || !last} onClick={review}><Eye/><span className="wide-action">Открыть последнюю правку</span><span className="compact-action">Правка</span></button>
-            <button className={'header-button '+(journalTab==='events'?'selected':'')} disabled={locked} onClick={()=>journalTab==='events'?setJournalTab(null):journal('events')}><Clock/>Журнал проекта</button>
             <button className="header-button" disabled={locked || (!restoring && task?.status!=='accepted')} onClick={undo}><Undo2/>{restoring?'Отменить откат':'Откатить'}</button>
           </>}
           {!mobile && themeButton}
@@ -800,14 +757,13 @@ function toggleTheme() {
             key={reset}
             home={home}
             busy={locked || overview}
-            create={(text, mode, photo, acceptanceChecks) =>
+            create={(text, mode, photo) =>
               act(async () => {
                 const newTask = await api<Task>('tasks', {
                   text,
                   project_id: activeSite.id,
                   request_mode: mode,
-                  photo: photo ? await uploadChatPhoto(activeSite.id,photo) : undefined,
-                  ...(mode === 'strict' ? { acceptance_checks: acceptanceChecks ?? [] } : {})
+                  photo: photo ? await uploadChatPhoto(activeSite.id,photo) : undefined
                 })
 
                 setExpanded(undefined)

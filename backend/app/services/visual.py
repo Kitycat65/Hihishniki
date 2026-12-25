@@ -139,8 +139,8 @@ def _parse_catalog_lessons(js_source):
 def _update_catalog_js(js_source, lesson_ids, field, new_value):
     import json as _json
     raw = new_value.strip()
-    if not raw or any(c in raw for c in "<>\x00"):
-        raise Blocked("Введите обычный текст без HTML-разметки.")
+    if not raw or any(c in raw for c in "<>{}\x00"):
+        raise Blocked("Введите обычный текст без HTML-разметки и фигурных скобок.")
     target_ids = {int(i) for i in lesson_ids}
     updated = js_source
     need_str_format = False
@@ -384,12 +384,22 @@ def replace_literals(card, files, primary):
                 raise Blocked("Дополнительный элемент должен совпадать по типу и значению в каталоге.")
             lesson_ids.append(item["lesson_id"])
         return {"catalog.js": _update_catalog_js(files["catalog.js"], lesson_ids, primary["catalog_field"], card["after"])}
-    # Точечная замена подписи кнопки одной карточки каталога (генерируется JS-циклом в index.html)
-    if primary.get("lesson_id") is not None and len(ids) == 1 and card["files"] == ["index.html"]:
+    # Точечная замена подписи кнопки одной или нескольких карточек каталога (генерируется JS-циклом в index.html)
+    if primary.get("lesson_id") is not None and not primary.get("catalog_field") and card["files"] == ["index.html"]:
         import json as _json
         source = files["index.html"]
-        lid = str(primary["lesson_id"])
-        safe_val = escape(card["after"].strip(), quote=False)
+        lookup = {item["id"]: item for item in targets(files, "index.html")}
+        lids = []
+        for key in ids:
+            item = lookup.get(key)
+            if (not item or item.get("lesson_id") is None or item["kind"] != primary["kind"]
+                    or item.get("content") != original):
+                raise Blocked("Дополнительный элемент должен совпадать по типу и тексту.")
+            lids.append(str(item["lesson_id"]))
+        trimmed = card["after"].strip()
+        if any(c in trimmed for c in "<>{}\x00"):
+            raise Blocked("Введите обычный текст без HTML-разметки и фигурных скобок.")
+        safe_val = escape(trimmed, quote=False)
         map_re = re.compile(
             r"""(lesson\.id \+ "')>" \+ \(\((\{[^}]*\})\)\[lesson\.id\] \|\| ("[^"]+")\) \+ "</a>\""""
         )
@@ -399,14 +409,15 @@ def replace_literals(card, files, primary):
         if m_map:
             mapping = _json.loads(m_map[2])
             default_label = _json.loads(m_map[3])
-            mapping[lid] = safe_val
+            for lid in lids:
+                mapping[lid] = safe_val
             repl = (
                 f"""{m_map[1]}>" + (({_json.dumps(mapping, ensure_ascii=False)})[lesson.id] || {_json.dumps(default_label, ensure_ascii=False)}) + "</a>\""""
             )
             return {"index.html": source[:m_map.start()] + repl + source[m_map.end():]}
         if m_plain:
             default_label = m_plain[2]
-            mapping = {lid: safe_val}
+            mapping = {lid: safe_val for lid in lids}
             repl = (
                 f"""{m_plain[1]}>" + (({_json.dumps(mapping, ensure_ascii=False)})[lesson.id] || {_json.dumps(default_label, ensure_ascii=False)}) + "</a>\""""
             )
@@ -486,6 +497,44 @@ def visual_html(card, files, resolved=None):
         prop, value = {"background": ("background-color", color), "text": ("color", color),
                        "frame": ("box-shadow", f"0 0 0 3px {color}")}[effect]
         declarations = f"{prop}: {value} !important;"
+    copies = card["visual"].get("copies") or []
+    if copies and effect in ("background", "text", "frame"):
+        ids = [card["visual"]["target"], *copies]
+        if len(ids) != len(set(ids)) or len(ids) > 16 or target.get("count"):
+            raise Blocked("Проверьте выбранные элементы оформления.")
+        pages = pages_for(files)
+        by_file = {}
+        for key in ids:
+            page_name = key.rsplit("/", 1)[0]
+            if page_name not in pages or len(key) > 200:
+                raise Blocked("Выбрана неизвестная страница.")
+            by_file.setdefault(page_name, []).append(key)
+        if list(by_file) != card["files"]:
+            raise Blocked("Набор страниц не совпадает с карточкой.")
+        result = {}
+        for page_name, keys in by_file.items():
+            page_source = files[page_name]
+            if "</head>" not in page_source:
+                page_source = re.sub(
+                    r"^(\s*(?:<!doctype[^>]*>\s*)?(?:<html[^>]*>\s*)?)",
+                    r"\1<head></head>", page_source, count=1, flags=re.I
+                )
+            if page_source.count("</head>") != 1:
+                raise Blocked("Проверьте структуру страницы и область правки.")
+            lookup = {item["id"]: item for item in targets(files, page_name)}
+            selectors = []
+            for key in keys:
+                item = lookup.get(key)
+                if not item or item.get("count") or item["kind"] != target["kind"]:
+                    raise Blocked("Дополнительный элемент должен совпадать по типу.")
+                selectors.append(item["selector"])
+            rule = f':where({", ".join(selectors)}) {{ {declarations} }}'
+            line = f'  <style data-visual>{rule}</style>\n'
+            if line + "</head>" in page_source:
+                raise Blocked("Этот стиль уже применён.")
+            page_source = page_source.replace(line, "")
+            result[page_name] = page_source.replace("</head>", line + "</head>")
+        return result
     source = files[name]
     if "</head>" not in source:
         source = re.sub(r"^(\s*(?:<!doctype[^>]*>\s*)?(?:<html[^>]*>\s*)?)", r"\1<head></head>",source,count=1,flags=re.I)
@@ -536,7 +585,7 @@ def batch_parts(edits, files):
         effect = choice["effect"]
         validate_visual_value(choice, part["after"])
         copies = choice.get("copies") or []
-        if (copies and effect != "content") or (choice.get("layout") and effect != "block"):
+        if (copies and effect not in ("content", "background", "text", "frame")) or (choice.get("layout") and effect != "block"):
             raise Blocked("Проверьте параметры выбранной правки.")
         name, target = resolve(part, files)
         selected_pages = edit.get("pages")

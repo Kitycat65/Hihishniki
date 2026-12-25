@@ -7,8 +7,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/api": "http://127.0.0.1:8766",
-      "/preview": "http://127.0.0.1:8766",
+      "/api": "http://127.0.0.1:8787",
+      "/view": "http://127.0.0.1:8787",
+      "/preview": "http://127.0.0.1:8787",
     },
   },
 });

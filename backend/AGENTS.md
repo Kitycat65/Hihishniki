@@ -7,12 +7,13 @@
 - `start_mvp.py`, `start_gemini.py` — точки входа кабинета (`test`, `local`, `tusur`, `gemini`, `--defense`, `--bind`, `--port`, `--public-host`, `OPEN_CITY_ACCESS_TOKEN`). Не переносите их: на них завязаны `run.py`, `qa/` и `systemd` на Orange Pi.
 - `app/moderator.py` — главный роутер кабинета, middleware `guard` (проверка `Host`, `Origin`, `x-mvp`, CSP), жизненный цикл задачи и маршруты `/view/{key}/preview/*`.
 - `app/models.py` — SQLite-схема: `Project`, `Task`, `Attempt`, `AuditLog`, `ArchivedChat`.
-- `app/routers/projects.py` — загрузка `.zip`, `/stats`, Git-журнал `/journal`, лента событий `/events`, `/diff/{commit_hash}`, ассеты `/assets`.
-- `app/services/visual.py` — парсер HTML/каталога (`Elements`), `compile_visual_batch`, генерация патчей (`style`, `content`, `image`, `background-image`, `block`, `move`), `review_locations`, таргетинг занятий `lesson.html?id=N`.
+- `app/routers/projects.py` — загрузка `.zip`, `/stats`, Git-журнал `/journal`, лента событий `/events`, `/diff/{commit_hash}`, ассеты `POST /assets` и `DELETE /assets?path=...` (только tracked-изображения с проверкой пути, `AuditLog` `asset_deleted` и коммитом в `GitSandbox.delete_asset`).
+- `app/services/visual.py` — парсер HTML/каталога (`Elements`, с `context` карточек для дублирующихся кнопок), `compile_visual_batch`, генерация патчей (`style`, `content`, `image`, `background-image`, `block`, `move`), поддержка `copies` (до 15 мест с `approved_targets`) для `content` и `style` (`background`/`text`/`frame`), `review_locations`, таргетинг занятий `lesson.html?id=N`.
 - `app/services/checked.py` — оркестратор генерации, единый слой ретраев `propose_with_retry` (учитывает `Retry-After` и `TimeoutError`), материализация и сверка с `check_card`.
 - `app/services/placement.py` — позиционирование элементов (`Слева Xpx, сверху Ypx` относительно стабильного контейнера и слоты внутри блока).
-- `app/services/git_sandbox.py` — песочница, staging, коммиты, двухшаговый откат (`git revert`) и отмена отката.
-- `app/services/chat_plan.py`, `clarify_scope.py`, `scope_extension.py` — планировщик чата, возврат запрещённых заявок на уточнение и расширение области файлов.
+- `app/services/git_sandbox.py`, `app/services/site_archive.py` — песочница, импорт ZIP (контроль реальных распакованных байт `MAX_EXPANDED_BYTES`), staging, коммиты, двухшаговый откат (`git revert`) и отмена отката.
+- `app/services/chat_plan.py`, `clarify_scope.py`, `scope_extension.py` — планировщик чата, валидация/слияние `acceptance_checks` (`normalize_acceptance_checks`, `merge_acceptance_checks`), возврат запрещённых заявок и расширение области файлов.
+- Автономные сервисные пакеты (покрыты юнит-тестами, пока не подключены в `moderator.py`): `app/services/conversations/`, `app/services/criterion_review/`, `app/services/site_map/`.
 - `app/preview_scripts/` — `picker.js`, `compare.js`, `measure.js`: скрипты, инжектируемые **только** в sandbox-превью (`?pick=1`, `?compare=1`, `?measure=1`), никогда не записываются в сайт.
 
 ## 2. Критические инварианты — НЕ ЛОМАТЬ
@@ -34,7 +35,7 @@
    - Свободное перемещение сохраняется в целых пикселях (`Слева Xpx, сверху Ypx`) относительно `main`/`header`/`footer` (иначе `body`) без `transform: translate(-@x%,-@y%)`. Старый `%`-формат сохранён для обратной совместимости.
 6. **Скрипты превью (`app/preview_scripts/`):**
    - В `compare.js` **не ставьте `!important`** на `outline-color`, `outline-width` и `box-shadow` у `[data-review-current]` — это глушит `@keyframes`-пульсацию.
-   - В `picker.js` при каждом `renderSelection()` обязательно снимается `data-page-frame` с `document.body`.
+   - В `picker.js` при каждом `renderSelection()` обновляется `data-page-frame` через `toggleAttribute` по `nextQueued`, перестраивается слой отложенных правок (`queuedStyle`, `restoreQueued()`, `allById`, `[data-queued]`) и сохраняется `stayingInline` при непрерывном inline-вводе текста.
    - В `visual.py` `Elements` выставляет `insert` для `h1..h6`, `p`, `div.notice`, `#catalog`, `#lesson`, `footer` (проверяется `test_visual_static_markup`).
 7. **Ретраи внешних LLM (`start_gemini.py`, `checked.py`):**
    - Единственный слой ретраев — `checked.py::propose_with_retry`. Не добавляйте внутренние циклы ретраев в `Editor.generate()`; при `429`/`503` передавайте `EditorHTTPError(status, retry_after=...)` (fail-fast при `retry_after > 10s`), а сетевые таймауты (`httpx.TimeoutException`) транслируйте в `TimeoutError`.
@@ -46,4 +47,4 @@ cd backend
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-*(На Windows без Developer Mode `agent/tests/test_agent.py::test_symlink` требует прав администратора; на Linux в CI проходят все тесты.)*
+*(На Windows без Developer Mode `agent/tests/test_agent.py::test_symlink` автоматически пропускается через `skipTest` при `WinError 1314`; на Linux в CI проходят 100% тестов.)*

@@ -597,8 +597,30 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
 .project-link:hover { text-decoration:underline }
 .photos { display:grid; gap:9px; grid-template-columns:repeat(auto-fill,minmax(100px,1fr)) }
 .photos img { width:100%; height:86px; object-fit:contain; background:var(--theme-surface-soft, #eee2d5); border-radius:7px }
-.photos figure { margin:0 }
-.photos figcaption { font-size:12px }
+.photos figure { position:relative; margin:0 }
+.photos figcaption { font-size:12px; overflow-wrap:anywhere }
+.photo-delete {
+  position:absolute;
+  top:4px;
+  right:4px;
+  z-index:2;
+  width:22px;
+  height:22px;
+  padding:0;
+  border-radius:50%;
+  display:grid;
+  place-items:center;
+  border:1px solid var(--theme-border-strong, #5e4730);
+  background:var(--theme-surface, #1b1712e6);
+  color:var(--theme-text-muted, #d5c6b5);
+  transition:background-color .15s, border-color .15s, color .15s;
+}
+.photo-delete:hover:not(:disabled),
+.photo-delete:focus-visible {
+  background:var(--theme-danger-soft, #431e19);
+  border-color:var(--theme-danger-border, #d15545);
+  color:var(--theme-danger, #ffb9ab);
+}
 .assistant-message small { display:block; line-height:1.5; margin:8px 0 }
 .assistant-message > .header-button { margin-top:14px }
 @media (max-width:1100px){
@@ -729,85 +751,39 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
   color:var(--theme-danger, #ff8f82);
   font-weight:700;
 }
-.strict-criteria {
-  display:flex;
-  flex-direction:column;
-  gap:8px;
-  padding:10px 12px;
-  border-radius:10px;
-  background:var(--theme-surface-soft, #16120d);
-  border:1px solid var(--theme-border, #3f3224);
-  transition:border-color 180ms ease, background-color 180ms ease;
+.card-details.is-standalone {
+  border-top:0;
+  padding-top:0;
 }
-.strict-criteria.is-missing {
-  border-color:var(--theme-border-strong, #7a4f24);
-}
-.strict-criteria-head {
-  display:flex;
+.card-details-meta {
+  display:inline-flex;
   align-items:center;
-  justify-content:space-between;
   gap:8px;
   flex-wrap:wrap;
+  justify-content:flex-end;
 }
-.strict-criteria-label {
+.criteria-subblock {
+  padding:11px 12px;
+  border-radius:10px;
+  border:1px solid var(--theme-border, #3c2f22);
+  background:var(--theme-page, #130f0b);
+}
+.criteria-subblock.is-missing {
+  border-color:var(--theme-border-strong, #744b23);
+  background:var(--theme-surface-soft, #1f1710);
+}
+.criteria-subblock-title {
+  margin:0;
+  font-size:13px;
+  font-weight:650;
+  color:var(--theme-text, #f5e8d8);
   display:inline-flex;
   align-items:center;
   gap:6px;
-  font-size:12.5px;
-  font-weight:600;
-  color:var(--theme-text, #f5e8d8);
 }
-.strict-criteria-label svg {
+.criteria-subblock-title svg {
   color:var(--theme-accent, #ffa239);
   flex:none;
-}
-.strict-criteria-input {
-  width:100%;
-  min-height:54px;
-  resize:vertical;
-  padding:8px 10px;
-  border-radius:8px;
-  border:1px solid var(--theme-border, #47392b);
-  background:var(--theme-page, #110e0b);
-  color:var(--theme-text, #fff1df);
-  font:inherit;
-  font-size:13px;
-  line-height:1.45;
-}
-.strict-criteria-input::placeholder {
-  color:var(--theme-text-muted, #9e8d7b);
-}
-.strict-criteria-input:focus-visible {
-  outline:2px solid var(--theme-accent, #ffab4a);
-  outline-offset:1px;
-  border-color:var(--theme-accent-border, #ff9d24);
-}
-.strict-criteria-foot {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:8px;
-  flex-wrap:wrap;
-  font-size:11.5px;
-  color:var(--theme-text-muted, #b9a997);
-}
-.strict-criteria-warn {
-  color:var(--theme-warning, #ffbe76);
-}
-.strict-criteria-preset {
-  flex:none;
-  padding:4px 9px;
-  border-radius:7px;
-  border:1px solid var(--theme-border, #4c3b2a);
-  background:var(--theme-surface, #221b14);
-  color:var(--theme-accent, #ffbe76);
-  font-size:11.5px;
-  font-weight:500;
-}
-.strict-criteria-preset:hover:not(:disabled) {
-  border-color:var(--theme-accent-border, #ff9d24);
-  background:var(--theme-accent-soft, #3a2615);
-  color:var(--theme-accent, #ffd196);
 }
 .card-section-head {
   display:flex;

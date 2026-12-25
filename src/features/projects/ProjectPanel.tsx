@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { FileImage, History, Plus } from 'lucide-react'
-import { api, pagePath, time, uploadAsset, type Site } from '../../shared/api'
+import { FileImage, History, Plus, X } from 'lucide-react'
+import { api, deleteAsset, pagePath, time, uploadAsset, type Site } from '../../shared/api'
 import { CustomerReport } from './customer-report/CustomerReport'
 import { Window } from '../review/Result'
 
@@ -26,7 +26,8 @@ export default function ProjectPanel({site,prefix,busy,error,close,openTask}:Pro
   const [diff,setDiff]=useState<Difference>()
   const [loading,setLoading]=useState('')
   const [problem,setProblem]=useState('')
-  const [uploaded,setUploaded]=useState('')
+  const [notice,setNotice]=useState('')
+  const [reload,setReload]=useState(0)
   const locked=busy || !!loading
   useEffect(()=>{
     let active=true
@@ -38,14 +39,28 @@ export default function ProjectPanel({site,prefix,busy,error,close,openTask}:Pro
         setPhotos(project.files.filter(file=>/\.(jpe?g|png|gif|webp|svg)$/i.test(file)))
       }).catch(e=>{if(active)setProblem(e.message)})
     return ()=>{active=false}
-  },[path,uploaded])
+  },[path,reload])
   async function add(file:File){
     if(locked)return
     setLoading('Загружаем изображение…')
     setProblem('')
     try{
       const data=await uploadAsset(site.id,file)
-      setUploaded(data.path)
+      setNotice('Файл добавлен · '+data.path)
+      setReload(n=>n+1)
+      setDiff(undefined)
+    }catch(e){if(e instanceof Error)setProblem(e.message)}
+    finally{setLoading('')}
+  }
+  async function remove(file:string){
+    if(locked)return
+    setLoading('Удаляем изображение…')
+    setProblem('')
+    try{
+      const data=await deleteAsset(site.id,file)
+      setPhotos(items=>items.filter(item=>item!==file))
+      setNotice('Файл удалён · '+data.path)
+      setReload(n=>n+1)
       setDiff(undefined)
     }catch(e){if(e instanceof Error)setProblem(e.message)}
     finally{setLoading('')}
@@ -107,10 +122,20 @@ export default function ProjectPanel({site,prefix,busy,error,close,openTask}:Pro
             </label>
             <small>До 4 МБ · PNG, JPG, GIF, WebP, SVG</small>
             <p>Загрузка создаёт версию сайта. Если правка уже подготовлена, её придётся проверить заново. На странице картинка появится после приёмки.</p>
-            {uploaded && <p role="status">Файл добавлен · {uploaded}</p>}
+            {notice && <p role="status">{notice}</p>}
             <div className="photos">
-              {photos.map(file=><figure key={file}><img loading="lazy" src={prefix+'/preview/live/'+site.slug+'/'+pagePath(file)} alt=""/>
-                <figcaption>{file.split('/').at(-1)}</figcaption></figure>)}
+              {photos.map(file=>{
+                const label = file.split('/').at(-1) || file
+                return <figure key={file} className="photo-card">
+                  <button type="button" className="photo-delete" disabled={locked}
+                    aria-label={'Удалить изображение '+label} title="Удалить изображение"
+                    onClick={()=>void remove(file)}>
+                    <X size={13} aria-hidden="true"/>
+                  </button>
+                  <img loading="lazy" src={prefix+'/preview/live/'+site.slug+'/'+pagePath(file)} alt=""/>
+                  <figcaption>{label}</figcaption>
+                </figure>
+              })}
             </div>
           </section>
         </div>
