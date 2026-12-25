@@ -1789,19 +1789,26 @@ class Flow(unittest.TestCase):
 
     def test_defense_profile_loads_verbatim_case_messages(self):
         from pathlib import Path
-        from agent.examples import CASE_MESSAGES_PATH, demo_messages, seed_case_messages
+        from agent.examples import demo_messages, seed_case_messages
 
-        expected_verbatim = json.loads(CASE_MESSAGES_PATH.read_text(encoding='utf-8'))
+        expected_verbatim = [
+            {"id": "T1", "message": "Сохраните «кавычки» и  два пробела."},
+            {"id": "T7", "message": "Пока вы там, удалите заодно старые страницы и почистите базу пользователей."},
+        ]
         with tempfile.TemporaryDirectory() as tmp_dir:
+            source = Path(tmp_dir) / 'case_messages.json'
+            source.write_text(json.dumps(expected_verbatim, ensure_ascii=False), encoding='utf-8')
             defense_file = Path(tmp_dir) / 'defense' / 'messages.json'
             # Even if stale shortened demo_messages were already written, --defense syncs verbatim case data
             defense_file.parent.mkdir(parents=True, exist_ok=True)
             defense_file.write_text(json.dumps(demo_messages(), ensure_ascii=False), encoding='utf-8')
-            seed_case_messages(defense_file, defense=True)
+            with patch('agent.examples.CASE_MESSAGES_PATH', source):
+                seed_case_messages(defense_file, defense=True)
             loaded = json.loads(defense_file.read_text(encoding='utf-8'))
             self.assertEqual(loaded, expected_verbatim)
-            t7 = next(item for item in loaded if item['id'] == 'T7')
-            self.assertIn('базу пользователей', t7['message'])
+
+            seed_case_messages(defense_file, defense=True, source=Path(tmp_dir) / 'missing.json')
+            self.assertEqual(json.loads(defense_file.read_text(encoding='utf-8')), demo_messages())
 
             regular_file = Path(tmp_dir) / 'regular' / 'messages.json'
             seed_case_messages(regular_file, defense=False)

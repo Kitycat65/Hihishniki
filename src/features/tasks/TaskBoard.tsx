@@ -1,5 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import { readPreviewSize, scaleFrame } from '../../shared/previewViewport'
+import { useState } from 'react'
 import FreeChat from './FreeChat'
 import VisualPicker, { type PickerMode } from '../editor/VisualPicker'
 import ClarifyScope from './ClarifyScope'
@@ -513,20 +512,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
 }
 
 function LivePreviewFrame({src}:{src:string}){
-  const box = useRef<HTMLDivElement>(null)
-  useLayoutEffect(()=>{
-    const el = box.current
-    if(!el) return
-    const size = readPreviewSize() || 1280
-    const update = () => scaleFrame(el, size)
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(el)
-    return () => observer.disconnect()
-  },[src])
-  return <div className="discussion-viewport" ref={box}>
-    <iframe title="Рабочая версия" sandbox="allow-scripts" src={src} onLoad={()=>{
-      if(box.current) scaleFrame(box.current, readPreviewSize() || 1280)
-    }}/>
+  return <div className="discussion-viewport">
+    <iframe title="Рабочая версия" sandbox="allow-scripts" src={src}/>
   </div>
 }
