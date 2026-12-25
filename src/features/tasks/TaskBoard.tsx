@@ -7,7 +7,7 @@ import ScopeExtension from './scope-extension/ScopeExtension'
 import type { ScopeExtensionState } from './scope-extension/types'
 import {
   MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save, ExternalLink,
-  Palette, Move, Type, FileImage, SquarePlus, CheckCircle2, CircleAlert, Plus, X, ClipboardCheck
+  Palette, Move, Type, FileImage, Image, SquarePlus, CheckCircle2, CircleAlert, Plus, X, ClipboardCheck
 } from 'lucide-react'
 import { modelLabel, names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from '../../shared/api'
 import { CardSummary } from '../projects/Journal'
@@ -18,6 +18,7 @@ const QUICK_TOOLS: readonly [PickerMode, string, typeof Palette][] = [
   ['move', 'Перемещение', Move],
   ['content', 'Текст', Type],
   ['image', 'Картинка', FileImage],
+  ['background-image', 'Фото на фон', Image],
   ['block', 'Новый блок', SquarePlus],
 ]
 const EFFECT_TITLES: Record<string, string> = {
@@ -117,7 +118,9 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     : Array.from(new Set(form.visual_edits?.flatMap(e => e.visual.copies?.length ? [e.visual.target, ...e.visual.copies] : []) || []))
   const [approved,setApproved]=useState('')
   const consent=JSON.stringify([targets,form.visual?.revision,form.after])
-  const canConfirm=(!targets.length || consent===approved) && editable && !editingQuestions && (t.training || visual) && !marked && !missing.length && checks.length>0 &&
+  const boundCatalogOrPreset=Boolean(t.training && (form.anchor || structured || fixed || color || (form.operation==='label' && Boolean(t.before.trim()))))
+  const hasBoundTarget=Boolean(visual || boundCatalogOrPreset)
+  const canConfirm=(!targets.length || consent===approved) && editable && !editingQuestions && hasBoundTarget && !marked && !missing.length && checks.length>0 &&
     [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim()) &&
     (!color || /^#[0-9a-f]{6}$/i.test(form.after))
   const dirty=editingQuestions || Boolean(newCheck.trim()) || JSON.stringify(form)!==JSON.stringify(fields(t))
@@ -126,8 +129,8 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const statusText:Record<string,string>={
     draft: t.forbidden?(t.scope_clarification?.forbidden_reason || 'Запрос запрещён. Удаление, публикация и команды недоступны.'):
       missing.length?'Уточните детали у заказчика и внесите ответы ниже.':
-      !canConfirm && t.training && !visual?'Ещё не определена точная правка. Уточните результат или выберите элемент на сайте.':
-      !t.training && !visual?'Укажите место правки через «Выбрать на сайте».':'Проверьте объём правки и подтвердите карточку.',
+      !hasBoundTarget?'Выберите элемент и тип правки в блоке «Правка на сайте» (оформление, перемещение, текст, картинка, фото на фон или новый блок).':
+      !canConfirm && t.training && !visual?'Ещё не определена точная правка. Уточните результат или выберите элемент на сайте.':'Проверьте объём правки и подтвердите карточку.',
     confirmed:'Карточка подтверждена. Можно передать её агенту.',
     rejected:'Попытка возвращена. При повторном запуске агент получит ваш комментарий.',
     in_progress:'Агент готовит предложение. Рабочий сайт не меняется.',
@@ -191,7 +194,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     setPickerMode(undefined)
   }
   const activeMode=activeModeOf(form)
-  const hasConcreteEdit=Boolean(!marked && (visual || (form.before.trim() && form.after.trim())))
+  const hasConcreteEdit=Boolean(!marked && (visual || (boundCatalogOrPreset && form.before.trim() && form.after.trim())))
   const hasSelection=Boolean(hasConcreteEdit || form.anchor)
   const activeTypeLabel=form.visual_edits?.length ? 'Правок в списке: '+form.visual_edits.length :
     form.visual ? (EFFECT_TITLES[form.visual.effect] || 'Правка')
@@ -202,7 +205,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const isPixelMove=form.visual?.effect==='move'
   const effectiveAnswers=hasConcreteEdit ? autoFillAnswers(form) : form.answers
   const unresolvedQuestions=t.questions.filter(q=>!effectiveAnswers[q]?.trim())
-  const confirmReady=(!targets.length || consent===approved) && editable && !editingQuestions && (t.training || visual) && hasConcreteEdit && !unresolvedQuestions.length && checks.length>0 &&
+  const confirmReady=(!targets.length || consent===approved) && editable && !editingQuestions && hasBoundTarget && hasConcreteEdit && !unresolvedQuestions.length && checks.length>0 &&
     [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim()) &&
     (!color || /^#[0-9a-f]{6}$/i.test(form.after))
   const nextBlocker = !hasSelection ? 'Нажмите «Выбрать на сайте» или выберите тип правки выше'
@@ -370,6 +373,9 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
                     : <span>{form.after.trim()}</span>}
                 </span>
               </div>}
+              {!!form.visual_edits?.length && <ul className="selection-edits-list">
+                {form.change.split('\n').map(s=>s.trim()).filter(Boolean).map((line,idx)=><li key={idx}>{line}</li>)}
+              </ul>}
               <div className="selection-actions">
                 <button type="button" className="header-button" disabled={locked} onClick={()=>openPicker(activeMode)}>
                   <MousePointer2 size={14}/>{marked ? 'Выбрать, что изменить' : 'Изменить на сайте'}
@@ -409,10 +415,15 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
                 </div>
                 {field('change','Что изменить','Краткое описание правки',2)}
                 {field('expected_result','Ожидаемый результат','Что увидит посетитель?',2)}
-                {!marked && <div className="task-row">
+                {!marked && hasBoundTarget && !form.visual_edits?.length && <div className="task-row">
                   {field('before',visual?'Выбранный элемент':fixed?'Было':'Текущее значение')}
                   {field('after',visual?'Новое значение':fixed?'Стало':color?'Цвет фона':'Новое значение',color?'#FF9D24':'',form.visual?.effect==='block'?4:0)}
                 </div>}
+                {!marked && !hasBoundTarget && (
+                  <p className="card-muted">
+                    Выберите элемент и тип правки в блоке «Правка на сайте» выше (оформление, перемещение, текст, картинка, фото на фон или новый блок) — поля «Было» и «Стало» заполнятся автоматически.
+                  </p>
+                )}
 
                 <div className={'card-subdetails criteria-subblock' + (!checks.length ? ' is-missing' : '')} aria-labelledby="criteria-section-heading">
                   <div className="card-section-head">

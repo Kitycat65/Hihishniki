@@ -208,6 +208,74 @@ class Flow(unittest.TestCase):
         self.assertEqual(merge_acceptance_checks(["Мой критерий"], ["Дефолт"]), ["Мой критерий"])
         self.assertEqual(merge_acceptance_checks([], ["Дефолт"]), ["Дефолт"])
 
+    def test_strict_mode_supports_full_visual_capabilities(self):
+        # 1. Style (background color on main page) auto-planned in strict mode and confirmable
+        style_task = self.send("", {
+            "text": "На главной странице сделать задний фон #FCE7F3",
+            "request_mode": "strict",
+            "acceptance_checks": ["Фон главной страницы стал #FCE7F3"],
+        })
+        self.assertEqual(style_task["request_mode"], "strict")
+        self.assertEqual(style_task["operation"], "visual")
+        self.assertEqual(style_task["visual"]["effect"], "background")
+        self.assertEqual(style_task["after"], "#FCE7F3")
+        self.assertEqual(style_task["acceptance_checks"], ["Фон главной страницы стал #FCE7F3"])
+        self.assertEqual(style_task["unresolved_critical_questions"], [])
+        confirm_keys = ("title", "page", "change", "expected_result", "acceptance_checks", "answers", "before", "after", "operation", "visual")
+        confirmed_style = self.send(f"/{style_task['id']}/confirm", {k: style_task[k] for k in confirm_keys})
+        self.assertEqual(confirmed_style["status"], "confirmed")
+
+        # 2. Content (heading text) auto-planned in strict mode
+        content_task = self.send("", {
+            "text": "На главной странице заменить заголовок «Каталог занятий» на «Учебный центр»",
+            "request_mode": "strict",
+        })
+        self.assertEqual(content_task["operation"], "visual")
+        self.assertEqual(content_task["visual"]["effect"], "content")
+        self.assertEqual(content_task["after"], "Учебный центр")
+        confirmed_content = self.send(f"/{content_task['id']}/confirm", {k: content_task[k] for k in confirm_keys})
+        self.assertEqual(confirmed_content["status"], "confirmed")
+
+        # 3. Move (heading alignment) auto-planned in strict mode
+        move_task = self.send("", {
+            "text": "На главной странице переместить заголовок «Каталог занятий» по центру",
+            "request_mode": "strict",
+        })
+        self.assertEqual(move_task["operation"], "visual")
+        self.assertEqual(move_task["visual"]["effect"], "move")
+        self.assertIn("по центру", move_task["after"].casefold())
+        confirmed_move = self.send(f"/{move_task['id']}/confirm", {k: move_task[k] for k in confirm_keys})
+        self.assertEqual(confirmed_move["status"], "confirmed")
+
+        # 4. New block (note) auto-planned in strict mode
+        block_task = self.send("", {
+            "text": "Добавить объявление после заголовка «Каталог занятий» на главной: Занятия идут всю неделю",
+            "request_mode": "strict",
+        })
+        self.assertEqual(block_task["operation"], "visual")
+        self.assertEqual(block_task["visual"]["effect"], "block")
+        self.assertEqual(block_task["visual"]["layout"], "note")
+        confirmed_block = self.send(f"/{block_task['id']}/confirm", {k: block_task[k] for k in confirm_keys})
+        self.assertEqual(confirmed_block["status"], "confirmed")
+
+        # 5. Background image auto-planned in strict mode
+        png = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+               b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0"
+               b"\x00\x00\x00\x00IEND\xaeB`\x82")
+        pid = style_task["project_id"]
+        up = self.client.post(f"/api/projects/{pid}/assets", files={"file": ("bg-strict.png", png, "image/png")})
+        self.assertEqual(up.status_code, 201)
+        asset_path = up.json()["path"]
+        bg_task = self.send("", {
+            "text": f"Поставить фото {asset_path} на фон главной страницы",
+            "request_mode": "strict",
+        })
+        self.assertEqual(bg_task["operation"], "visual")
+        self.assertEqual(bg_task["visual"]["effect"], "background-image")
+        self.assertEqual(bg_task["after"], asset_path)
+        confirmed_bg = self.send(f"/{bg_task['id']}/confirm", {k: bg_task[k] for k in confirm_keys})
+        self.assertEqual(confirmed_bg["status"], "confirmed")
+
     def test_p0_security_guards_forbidden_and_catalog_braces(self):
         from agent.cards import Blocked, forbidden
         from app.services.visual import _update_catalog_js

@@ -252,6 +252,13 @@ def plan(files, tool, request, reply, prior, facts, generate=None, existing_chec
     if len(location)>5000:
         return None
     data.update(location=location,raw=raw)
+    if tool == "image" and re.search(r"\b(?:фон(?:а|е|ом|ов(?:ый|ое|ую))?|подложк\w*)\b", location, re.I):
+        available = images(files)
+        paths = [path for path in available if contains(raw or location, path)]
+        if len(paths) == 1:
+            photo_plan = plan_photo(files, paths[0], location, existing_checks=existing_checks)
+            if photo_plan.get("card"):
+                return photo_plan
     catalog=options(files)
     found,question=find_target(catalog["pages"],tool,location,facts)
     if not found:

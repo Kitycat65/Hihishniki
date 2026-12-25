@@ -592,6 +592,43 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                 c.update(questions=missing, unresolved_critical_questions=missing)
                 if missing:
                     c.update(page="", files=[])
+        if (
+            not photo
+            and request_mode == "strict"
+            and not forbidden(text)
+            and not c["title"]
+            and not automatic
+            and c["questions"]
+            and all(topic(q) in ("goal", "element", "page", "place") for q in c["questions"])
+            and not any("заметность" in q for q in c["questions"])
+        ):
+            strict_tool = quick_tool(text)
+            if strict_tool != "ask":
+                site_files = live(project.slug)
+                planned = plan_visual(
+                    site_files,
+                    strict_tool,
+                    text,
+                    "",
+                    {},
+                    {},
+                    existing_checks=acceptance_checks,
+                )
+                proposal = planned.get("card") if planned else None
+                if proposal:
+                    c.update(proposal)
+                    standard = {
+                        "page": c["page"],
+                        "element": c["before"],
+                        "place": c["page"] + " · " + c["before"],
+                        "goal": c["expected_result"],
+                    }
+                    answers = {q: standard[topic(q)] for q in c["questions"] if topic(q) in standard}
+                    pending = [q for q in c["questions"] if q not in answers]
+                    c.update(answers=answers, unresolved_critical_questions=pending)
+                    if not pending:
+                        check_card(c, site_files)
+                    automatic = proposal
         if not photo and request_mode == "free" and not forbidden(text) and not c["title"]:
             result = run_clarifier_agent(source_message=text, current_card=c,
                 requested_mode="mock", available_files=tracked_files(Path(project.repo_path)))
@@ -614,7 +651,12 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         event(db, task, "request_mode", "Свободный режим" if request_mode=="free" else "Строгий режим",
               mode=request_mode, reply=reply, **({"photo": photo} if photo else {}))
         if automatic:
-            event(db, task, "draft_saved", "Подписи определены по заявке и каталогу.", card=c)
+            summary = (
+                "Правка определена по тексту заявки."
+                if automatic.get("operation") == "visual"
+                else "Подписи определены по заявке и каталогу."
+            )
+            event(db, task, "draft_saved", summary, card=c)
         return task
 
     @app.post("/api/tasks")
