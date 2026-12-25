@@ -378,16 +378,50 @@ def resolve_chat_proposal(files, proposal, *, training=False, existing_checks=No
         value = raw_after.strip().strip('«»"')
         if not value or len(value) > 400 or re.search(r"[<>\x00-\x1f]", value):
             return None
-        if item.get("count") and training and name == "index.html" and item.get("kind") == "Кнопка":
-            caption = item.get("caption") or item.get("text") or ""
-            cat_card = catalog_edit("", caption, caption, f"«{value}»")
-            if cat_card:
-                cat_card["acceptance_checks"] = merge_acceptance_checks(
-                    preferred_checks, cat_card["acceptance_checks"]
-                )
-                return cat_card
-            return None
-        if item.get("count") or not item.get("content"):
+        if item.get("count"):
+            if training and name == "index.html" and item.get("kind") == "Кнопка":
+                caption = item.get("caption") or item.get("text") or ""
+                cat_card = catalog_edit("", caption, caption, f"«{value}»")
+                if cat_card:
+                    cat_card["acceptance_checks"] = merge_acceptance_checks(
+                        preferred_checks, cat_card["acceptance_checks"]
+                    )
+                    return cat_card
+            members = [
+                t for t in page["targets"]
+                if not t.get("count") and t.get("group") == item["selector"] and t.get("content")
+            ]
+            if not members:
+                return None
+            primary = members[0]
+            if value == primary["content"].strip():
+                return None
+            if primary.get("catalog_field") and ("{" in value or "}" in value):
+                return None
+            if primary.get("lesson_id") is not None and ("{" in value or "}" in value):
+                return None
+            extra_ids = [
+                t["id"] for t in members[1:16]
+                if t.get("kind") == primary.get("kind") and t.get("content") == primary.get("content")
+            ]
+            visual["target"] = primary["id"]
+            if extra_ids:
+                visual["copies"] = extra_ids
+            target_files = ["catalog.js"] if primary.get("catalog_field") else [name]
+            count_total = 1 + len(extra_ids)
+            title = f"Изменить текст · {label}"
+            change = f"{primary['kind']} · «{label}» ({count_total} шт.). Заменить текст на «{value}»."
+            expected = f"На странице «{page['title']}» виден текст «{value}» ({count_total} шт.)."
+            return dict(
+                operation="visual", visual=visual, page=page["title"], files=target_files,
+                title=title[:160], before=f"{primary['kind']} · {primary['label']}", after=value,
+                change=change, expected_result=expected,
+                acceptance_checks=merge_acceptance_checks(
+                    preferred_checks,
+                    [expected, "Остальные элементы и адреса ссылок сохранены."],
+                ),
+            )
+        if not item.get("content"):
             return None
         if value == item["content"].strip():
             return None

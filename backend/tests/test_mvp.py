@@ -1614,3 +1614,46 @@ class Flow(unittest.TestCase):
                 with patch.object(self.editor, 'generate', create=True, return_value=dict(title='Вход', rows='1', bold='', question='')):
                     res = self.send(path + '/block-draft', {})
                     self.assertEqual(res, {'value': 'Вход\nВход по билету.'})
+
+    def test_live_chat_group_button_rename_works_on_uploaded_zip(self):
+        import io, zipfile
+        from pathlib import Path
+        seed_dir = Path(__file__).resolve().parents[1] / 'site_seed'
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+            for item in seed_dir.iterdir():
+                if item.is_file():
+                    zf.writestr('site/' + item.name, item.read_bytes())
+        uploaded = self.client.post(
+            '/api/projects/upload',
+            files={'file': ('test-site.zip', buf.getvalue(), 'application/zip')},
+            data={'name': 'test site', 'slug': 'test-site'},
+        )
+        self.assertEqual(uploaded.status_code, 201, uploaded.text)
+        proj_id = uploaded.json()['id']
+
+        t = self.send('', dict(text='поменяй текст кнопок далее на записаться', project_id=proj_id, request_mode='free'))
+        self.assertFalse(t['training'])
+        path = '/' + str(t['id'])
+        elements = self.client.get('/api/tasks' + path + '/elements?unified=true').json()
+        group_btn = next(it for it in elements['pages'][0]['targets'] if it['kind'] == 'Кнопка' and it.get('count'))
+
+        with patch.object(self.editor, 'mode', 'qwen-api'), patch.object(self.editor, 'generate', create=True, return_value={
+            'reply': 'Подготовил замену текста всех 6 кнопок «Далее» на «Записаться».',
+            'action': 'propose', 'tool': 'content', 'target_id': group_btn['id'], 'effect': 'content',
+            'after': 'Записаться', 'layout': '', 'whole_page': '',
+            'checks': 'На всех карточках кнопка «Записаться».; Ссылки сохранены.',
+        }):
+            t = self.send(path + '/dialogue', dict(message='все кнопки далее на записаться'))
+        self.assertEqual(t['operation'], 'visual')
+        self.assertIsNotNone(t['visual'])
+        self.assertEqual(t['after'], 'Записаться')
+        self.assertEqual(len(t['visual']['copies']), 5)
+        self.assertFalse(t['unresolved_critical_questions'])
+
+        approved_targets = [t['visual']['target'], *t['visual']['copies']]
+        keys = ('title', 'page', 'change', 'expected_result', 'acceptance_checks', 'answers', 'before', 'after', 'operation', 'visual')
+        confirmed = self.send(path + '/confirm', {**{k: t[k] for k in keys}, 'approved_targets': approved_targets})
+        self.assertEqual(confirmed['status'], 'confirmed')
+        run = self.send(path + '/run', {})
+        self.assertEqual(run['status'], 'review')
