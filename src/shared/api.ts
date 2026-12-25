@@ -7,7 +7,7 @@ export type Edit = {
   visual?: Visual | null
   visual_edits?: VisualEdit[]
   anchor?: {target:string; revision:string; label:string} | null
-  title: string; page: string; before: string; after: string; operation: 'label'|'color'|'typo'|'filter'|'year'|'visual'
+  title: string; page: string; before: string; after: string; operation: 'label'|'color'|'typo'|'filter'|'year'|'form'|'visual'
   change: string; expected_result: string; answers: Record<string, string>; acceptance_checks: string[]
 }
 export type Site = {
@@ -95,6 +95,7 @@ export function previewUrl(prefix:string, url:string, task:Task, file?:string) {
   const entry = (task.visual || task.visual_edits?.length) && selected ? (selected==='catalog.js' ? 'index.html' :
     selected==='lesson.html' ? selectedLessonPages(task)[0] || (task.training?'lesson.html?id=1':'lesson.html') : pagePath(selected)) :
     task.lesson_id ? 'lesson.html?id='+task.lesson_id :
+    task.operation==='form' ? 'signup.html' :
     task.operation==='year' ? (file || 'index.html')+(file==='lesson.html'?'?id=1':'') : ''
   const page = entry ? previewBase(url)+entry : url
   return prefix+page
@@ -147,9 +148,19 @@ export async function api<T>(path:string, body?:unknown):Promise<T> {
 }
 export const names:Record<string,string> = {
   draft:'Черновик',confirmed:'Подтверждена',in_progress:'Генерация',review:'На проверке',
-  rejected:'На доработке',accepted:'Принята', rolled_back:'Отменена',declined:'Отказ',
+  rejected:'На доработке',accepted:'Принята', rolled_back:'Отменена',declined:'Отменена',
   pending:'Ожидает решения', blocked:'Заблокирована',
-  'local-qwen3:8b':navigator.platform.startsWith('Mac')?'Qwen3 8B · на Mac':'Qwen3 8B · локально','qwen-api':'Qwen · ТУСУР',test:'Тест · без ИИ',
+  'local-qwen3:8b':navigator.platform.startsWith('Mac')?'Qwen3 8B · на Mac':'Qwen3 8B · локально',
+  'qwen-api':'Qwen · ТУСУР',
+  'gemini-api':'Gemini API',
+  test:'Тест · без ИИ',
+}
+
+export function modelLabel(mode?:string):string {
+  if(!mode || mode==='test') return 'ИИ'
+  if(mode==='gemini-api') return 'Gemini'
+  if(mode==='local-qwen3:8b' || mode==='qwen-api') return 'Qwen'
+  return 'ИИ'
 }
 
 export async function loadHome(

@@ -4,13 +4,14 @@ import re
 from agent.blocks import parse_block, paired_draft
 from agent.cards import Blocked, forbidden
 from agent.dialogue import BLOCK_QUESTIONS
-from agent.questions import COLORS
+from agent.questions import COLORS, catalog_edit
 from app.services.placement import placements
 from app.services.visual import options, images
 
 TITLES = {"table":"Расписание", "faq":"Вопросы и ответы", "list":"Список",
           "cards":"Карточки", "note":"Объявление"}
 LABELS = {"content":"Заменить текст", "move":"Переместить элемент", "image":"Вставить изображение",
+          "background-image":"Фото на фон",
           "background":"Изменить фон", "text":"Изменить цвет текста", "frame":"Добавить рамку"}
 QUOTES = r'[«„"]([^»“”"]+)[»“”"]'
 
@@ -318,3 +319,203 @@ def plan(files, tool, request, reply, prior, facts, generate=None, existing_chec
                    "Соседние элементы и адреса ссылок сохранены."],
               ))
     return dict(data,need="value",card=card)
+
+
+def resolve_chat_proposal(files, proposal, *, training=False, existing_checks=None):
+    """Strictly validate a live-chat LLM proposal against the site's actual catalog."""
+    if not isinstance(proposal, dict) or proposal.get("action") != "propose":
+        return None
+    effect = str(proposal.get("effect") or "").strip().lower()
+    raw_after = str(proposal.get("after") or "").strip()
+    target_id = str(proposal.get("target_id") or "").strip()
+    if not effect or not raw_after or not target_id or forbidden(raw_after):
+        return None
+
+    catalog = options(files)
+    found = None
+    for page in catalog["pages"]:
+        for item in page["targets"]:
+            if item["id"] == target_id:
+                found = (page, item)
+                break
+        if found:
+            break
+    if not found:
+        return None
+
+    page, item = found
+    name = page["name"]
+    label = item["label"]
+    visual = dict(target=item["id"], revision=catalog["revision"], effect=effect)
+    model_checks = proposal.get("acceptance_checks") or []
+    preferred_checks = existing_checks or model_checks
+
+    if effect in ("background", "text", "frame"):
+        if item.get("kind") == "Изображение" and effect != "frame":
+            return None
+        norm = raw_after.lower().replace("ё", "е")
+        color_map = {k.replace("ё", "е"): v for k, v in COLORS.items()}
+        if re.fullmatch(r"#[0-9a-f]{6}", raw_after, re.I):
+            value = raw_after.upper()
+        elif norm in color_map:
+            value = color_map[norm]
+        else:
+            return None
+        title = f"{LABELS[effect]} · {label}"
+        change = f"{LABELS[effect]} · «{label}» → {value}."
+        expected = f"На странице «{page['title']}»: {change}"
+        return dict(
+            operation="visual", visual=visual, page=page["title"], files=[name],
+            title=title[:160], before=f"{item['kind']} · {label}", after=value,
+            change=change, expected_result=expected,
+            acceptance_checks=merge_acceptance_checks(
+                preferred_checks,
+                [expected, "Остальные элементы и адреса ссылок сохранены."],
+            ),
+        )
+
+    if effect == "content":
+        value = raw_after.strip().strip('«»"')
+        if not value or len(value) > 400 or re.search(r"[<>\x00-\x1f]", value):
+            return None
+        if item.get("count"):
+            if training and name == "index.html" and item.get("kind") == "Кнопка":
+                caption = item.get("caption") or item.get("text") or ""
+                cat_card = catalog_edit("", caption, caption, f"«{value}»")
+                if cat_card:
+                    cat_card["acceptance_checks"] = merge_acceptance_checks(
+                        preferred_checks, cat_card["acceptance_checks"]
+                    )
+                    return cat_card
+            members = [
+                t for t in page["targets"]
+                if not t.get("count") and t.get("group") == item["selector"] and t.get("content")
+            ]
+            if not members:
+                return None
+            primary = members[0]
+            if value == primary["content"].strip():
+                return None
+            if primary.get("catalog_field") and ("{" in value or "}" in value):
+                return None
+            if primary.get("lesson_id") is not None and ("{" in value or "}" in value):
+                return None
+            extra_ids = [
+                t["id"] for t in members[1:16]
+                if t.get("kind") == primary.get("kind") and t.get("content") == primary.get("content")
+            ]
+            visual["target"] = primary["id"]
+            if extra_ids:
+                visual["copies"] = extra_ids
+            target_files = ["catalog.js"] if primary.get("catalog_field") else [name]
+            count_total = 1 + len(extra_ids)
+            title = f"Изменить текст · {label}"
+            change = f"{primary['kind']} · «{label}» ({count_total} шт.). Заменить текст на «{value}»."
+            expected = f"На странице «{page['title']}» виден текст «{value}» ({count_total} шт.)."
+            return dict(
+                operation="visual", visual=visual, page=page["title"], files=target_files,
+                title=title[:160], before=f"{primary['kind']} · {primary['label']}", after=value,
+                change=change, expected_result=expected,
+                acceptance_checks=merge_acceptance_checks(
+                    preferred_checks,
+                    [expected, "Остальные элементы и адреса ссылок сохранены."],
+                ),
+            )
+        if not item.get("content"):
+            return None
+        if value == item["content"].strip():
+            return None
+        if item.get("catalog_field") and ("{" in value or "}" in value):
+            return None
+        target_files = ["catalog.js"] if item.get("catalog_field") else [name]
+        title = f"Изменить текст · {label}"
+        change = f"{item['kind']} · «{label}». Заменить текст на «{value}»."
+        expected = f"На странице «{page['title']}» виден текст «{value}»."
+        return dict(
+            operation="visual", visual=visual, page=page["title"], files=target_files,
+            title=title[:160], before=f"{item['kind']} · {label}", after=value,
+            change=change, expected_result=expected,
+            acceptance_checks=merge_acceptance_checks(
+                preferred_checks,
+                [expected, "Остальные элементы и адреса ссылок сохранены."],
+            ),
+        )
+
+    if effect == "block":
+        layout = str(proposal.get("layout") or "note").strip().lower()
+        if not item.get("canInsert") or layout not in TITLES:
+            return None
+        try:
+            parse_block(raw_after, layout)
+        except Blocked:
+            return None
+        visual["layout"] = layout
+        heading = raw_after.splitlines()[0]
+        title = f"Добавить блок «{heading}»"
+        change = f"Разместить блок «{heading}» после «{label}»."
+        expected = f"Под «{label}» на странице «{page['title']}» виден блок «{heading}»."
+        return dict(
+            operation="visual", visual=visual, page=page["title"], files=[name],
+            title=title[:160], before=f"{item['kind']} · {label}", after=raw_after,
+            change=change, expected_result=expected,
+            acceptance_checks=merge_acceptance_checks(
+                preferred_checks,
+                [expected, "Остальной текст и ссылки сохранены."],
+            ),
+        )
+
+    if effect in ("image", "background-image"):
+        if raw_after not in images(files):
+            return None
+        if effect == "image" and not item.get("canInsert"):
+            return None
+        if effect == "background-image" and item.get("kind") == "Изображение":
+            return None
+        title = f"{LABELS[effect]} · {label}"
+        change = (
+            f"Установить {raw_after} фоном для «{label}»."
+            if effect == "background-image"
+            else f"Разместить {raw_after} после «{label}»."
+        )
+        expected = f"На странице «{page['title']}»: {change}"
+        return dict(
+            operation="visual", visual=visual, page=page["title"], files=[name],
+            title=title[:160], before=f"{item['kind']} · {label}", after=raw_after,
+            change=change, expected_result=expected,
+            acceptance_checks=merge_acceptance_checks(
+                preferred_checks,
+                [expected, "Текст читаем, ссылки сохранены."],
+            ),
+        )
+
+    if effect == "move":
+        move = next((m for _, m, _, _ in placements(files[name], page["targets"], item)), None)
+        if not move:
+            return None
+        choice = next((c["value"] for c in move["choices"] if c["value"].casefold() == raw_after.casefold()), None)
+        if not choice:
+            direction = [
+                i for i, words in enumerate(("слева|влево", "по центру|в центр", "справа|вправо"))
+                if re.search(r"\b(?:" + words + r")\b", raw_after, re.I)
+            ]
+            if len(direction) == 1 and not move["menu"]:
+                choice = next(
+                    (c["value"] for c in move["choices"] if c["slot"] == move["slot"] and c["align"] == direction[0]),
+                    None,
+                )
+        if not choice:
+            return None
+        title = f"Переместить · {label}"
+        change = f"{item['kind']} · «{label}»: {move['value']} → {choice}."
+        expected = f"На странице «{page['title']}» элемент размещён: {choice}."
+        return dict(
+            operation="visual", visual=visual, page=page["title"], files=[name],
+            title=title[:160], before=f"{item['kind']} · {label}", after=choice,
+            change=change, expected_result=expected,
+            acceptance_checks=merge_acceptance_checks(
+                preferred_checks,
+                [expected, "Элементы не перекрывают друг друга, ссылки сохранены."],
+            ),
+        )
+
+    return None

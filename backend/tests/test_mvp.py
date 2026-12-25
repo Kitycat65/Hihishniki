@@ -1400,9 +1400,38 @@ class Flow(unittest.TestCase):
     def test_declined_without_agent(self):
         self.create("Удалите страницы")
         t=self.send(self.path+'/decline',{'reason':'Удаление запрещено'})
+        self.assertEqual(t['status'], 'declined')
         self.assertEqual(t['journal'][-1]['kind'],'task_declined')
         self.assertEqual(t['attempts'],[])
         self.send(self.path+'/run',code=409)
+
+    def test_decline_review_closes_attempt_without_applying_it(self):
+        card = self.create()
+        self.send(self.path + "/confirm", card)
+        proposal = self.send(self.path + "/run", {})
+        attempt = proposal["attempts"][-1]
+        review_path = f"{self.path}/{attempt['id']}"
+        token = self.send(review_path + "/review", {})["token"]
+        prefix = self.client.get("/api/home").json()["preview"]
+        url = prefix + proposal["live_preview_url"]
+        before = self.client.get(url).content
+
+        reason = "Отменить предложение после проверки."
+        cancelled = self.send(self.path + "/decline", {"reason": reason})
+        self.assertEqual(cancelled["status"], "declined")
+        self.assertEqual(cancelled["decline_reason"], reason)
+        self.assertFalse(cancelled["human_confirmed"])
+        self.assertEqual(cancelled["attempts"][-1]["decision"], "rejected")
+        self.assertEqual(cancelled["attempts"][-1]["comment"], reason)
+        self.assertTrue(cancelled["attempts"][-1]["decided_at"])
+        self.assertEqual(self.client.get("/api/tasks" + self.path).json()["status"], "declined")
+        self.send(review_path + "/accept", {"token": token}, 409)
+        self.send(self.path + "/decline", {"reason": reason}, 409)
+        self.assertEqual(self.client.get(url).content, before)
+
+        stats = self.client.get(f"/api/projects/{proposal['project_id']}/stats").json()
+        matching = [item["count"] for item in stats["top_rejection_reasons"] if item["reason"] == reason]
+        self.assertEqual(matching, [1])
 
     def test_strict_filter_and_footer_scope(self):
         card=self.create("В каталоге добавьте фильтр «Бесплатно». Оставить занятия с нулевой ценой.")
@@ -1486,3 +1515,294 @@ class Flow(unittest.TestCase):
         stage.write_text(stage.read_text().replace('lesson.html?id=', 'about.html?id='))
         self.send(q+'/accept',{'token':key},409)
         self.assertEqual(self.client.get('/api/tasks'+p).json()['status'],'review')
+
+    def test_live_conversational_chat_and_iterative_refinement(self):
+        # 1. Expanded Russian palette works even in offline test mode
+        t = self.send('', dict(text='Сделай бирюзовый фон заголовка «Каталог занятий»', request_mode='free'))
+        t = self.send('/' + str(t['id']) + '/dialogue', dict(message=''))
+        self.assertEqual(t['visual']['effect'], 'background')
+        self.assertEqual(t['after'], '#0F766E')
+
+        # 2. Live LLM conversational chat: ask about site, propose arbitrary hex color, refine in chat, reject bad target
+        t = self.send('', dict(text='Хочу освежить главную страницу', request_mode='free'))
+        path = '/' + str(t['id'])
+        elements = self.client.get('/api/tasks' + path + '/elements?unified=true').json()
+        heading = next(it for it in elements['pages'][0]['targets'] if it['kind'] == 'Заголовок')
+        catalog_btn = next(it for it in elements['pages'][0]['targets'] if it['kind'] == 'Кнопка' and it.get('count'))
+
+        def strict_string_generate(result):
+            def _gen(system, data, keys):
+                self.assertEqual(set(result), set(keys))
+                self.assertTrue(all(isinstance(v, str) for v in result.values()))
+                return result
+            return _gen
+
+        with patch.object(self.editor, 'mode', 'qwen-api'):
+            # Turn 1: pure conversation (action=chat) grounded in safe site_catalog (no raw HTML!)
+            captured = []
+            def _turn1(system, data, keys):
+                res = {
+                    'reply': 'На главной есть заголовок «Каталог занятий» и карточки с кнопками «Далее». Что именно хотите обновить?',
+                    'action': 'chat', 'tool': 'style', 'target_id': '', 'effect': '', 'after': '',
+                    'layout': '', 'whole_page': '', 'checks': '',
+                }
+                self.assertEqual(set(res), set(keys))
+                self.assertTrue(all(isinstance(v, str) for v in res.values()))
+                captured.append(data)
+                return res
+            with patch.object(self.editor, 'generate', create=True, side_effect=_turn1):
+                t = self.send(path + '/dialogue', dict(message='А что вообще есть на главной?'))
+                sent_payload = captured[0]
+                self.assertIn('site_catalog', sent_payload)
+                self.assertNotIn('<html', str(sent_payload).lower())
+                self.assertIsNone(t['visual'])
+                self.assertIn('Каталог занятий', t['dialogue'][-1]['response'])
+
+            # Turn 2: model proposes concrete style edit with custom hex color (all string values)
+            with patch.object(self.editor, 'generate', create=True, side_effect=strict_string_generate({
+                'reply': 'Поставил бирюзовый фон #0F766E для заголовка «Каталог занятий». Подтвердите или напишите, если нужен другой оттенок.',
+                'action': 'propose', 'tool': 'style', 'target_id': heading['id'], 'effect': 'background',
+                'after': '#0F766E', 'layout': '', 'whole_page': '',
+                'checks': 'У заголовка «Каталог занятий» бирюзовый фон #0F766E.; Остальные элементы сохранены.',
+            })):
+                t = self.send(path + '/dialogue', dict(message='Покрась фон заголовка в бирюзовый'))
+                self.assertEqual(t['visual']['target'], heading['id'])
+                self.assertEqual(t['after'], '#0F766E')
+                self.assertEqual(t['status'], 'draft')
+                self.assertFalse(t['unresolved_critical_questions'])
+                self.assertEqual(len(t['acceptance_checks']), 2)
+
+            # Turn 3: iterative refinement directly in chat updates the draft card
+            with patch.object(self.editor, 'generate', create=True, side_effect=strict_string_generate({
+                'reply': 'Сделал оттенок фиолетовым (#6D28D9). Можно подтверждать.',
+                'action': 'propose', 'tool': 'style', 'target_id': heading['id'], 'effect': 'background',
+                'after': '#6D28D9', 'layout': '', 'whole_page': '',
+                'checks': 'У заголовка фиолетовый фон #6D28D9.',
+            })):
+                t = self.send(path + '/dialogue', dict(message='Давай лучше фиолетовый'))
+                self.assertEqual(t['after'], '#6D28D9')
+
+            # Turn 4: renaming all catalog buttons via group target_id
+            with patch.object(self.editor, 'generate', create=True, side_effect=strict_string_generate({
+                'reply': 'Подготовил замену подписи всех кнопок «Далее» в каталоге на «Открыть карточку».',
+                'action': 'propose', 'tool': 'content', 'target_id': catalog_btn['id'], 'effect': 'content',
+                'after': 'Открыть карточку', 'layout': '', 'whole_page': '',
+                'checks': 'На всех карточках кнопка «Открыть карточку».; Ссылки сохранены.',
+            })):
+                t = self.send(path + '/dialogue', dict(message='Переименуй кнопки каталога на Открыть карточку'))
+                self.assertEqual((t['operation'], t['before'], t['after']), ('label', 'Далее', 'Открыть карточку'))
+
+            # Turn 5: hallucinated target_id is safely ignored without corrupting the valid draft
+            with patch.object(self.editor, 'generate', create=True, side_effect=strict_string_generate({
+                'reply': 'Уточните, какой элемент вы имеете в виду.',
+                'action': 'propose', 'tool': 'style', 'target_id': 'nonexistent.html/999', 'effect': 'background',
+                'after': '#FFFFFF', 'layout': '', 'whole_page': '', 'checks': '',
+            })):
+                t = self.send(path + '/dialogue', dict(message='А еще тот блок'))
+                self.assertEqual(t['after'], 'Открыть карточку')
+                self.assertEqual(t['dialogue'][-1]['response'], 'Уточните, какой элемент вы имеете в виду.')
+
+    def test_live_dialogue_excludes_off_topic_turns_and_preserves_draft(self):
+        source = 'В каталоге на всех карточках вместо «Далее» напишите «Перейти».'
+        off_topic = 'Как приготовить борщ?'
+        site_question = 'Есть ли на сайте кнопка «QA-фантом-732»?'
+        rename = 'Переименуй все кнопки «Далее» в «Борщ».'
+        original = self.send('', dict(text=source, request_mode='free'))
+        path = '/' + str(original['id'])
+        elements = self.client.get('/api/tasks' + path + '/elements?unified=true').json()
+        group = next(item for item in elements['pages'][0]['targets']
+                     if item['kind'] == 'Кнопка' and item.get('count'))
+        with patch.object(self.editor, 'mode', 'qwen-api'), patch.object(
+            self.editor, 'generate', create=True, side_effect=[
+                dict(action='off_topic', reply='Длинный рецепт.', target_id=group['id'], after='Рецепт'),
+                dict(action='chat', reply='На сайте нет кнопки «QA-фантом-732».'),
+                dict(action='propose', reply='Подготовил замену подписи на «Борщ».',
+                     tool='content', target_id=group['id'], effect='content', after='Борщ',
+                     checks='Все кнопки «Далее» теперь подписаны «Борщ».'),
+            ],
+        ) as generate:
+            declined = self.send(path + '/dialogue', dict(message=off_topic))
+            entry = declined['dialogue'][-1]
+            self.assertEqual(entry['message'], off_topic)
+            self.assertTrue(entry['off_topic'])
+            self.assertEqual(entry['response'], 'Я могу помочь с вопросами по сайту и его правкам.')
+            for field in ('status', 'visual', 'after', 'acceptance_checks', 'answers'):
+                self.assertEqual(declined[field], original[field], field)
+
+            resumed = self.send(path + '/dialogue', dict(message=site_question))
+            self.assertEqual(resumed['dialogue'][-1]['response'], 'На сайте нет кнопки «QA-фантом-732».')
+            self.assertEqual(generate.call_args.args[1]['dialogue'], [source, site_question])
+
+            changed = self.send(path + '/dialogue', dict(message=rename))
+            self.assertEqual(changed['after'], 'Борщ')
+            self.assertEqual(generate.call_args.args[1]['dialogue'], [source, site_question, rename])
+
+    def test_live_dialogue_excludes_off_topic_opening(self):
+        first_message = 'Как приготовить борщ?'
+        site_question = 'Какие страницы есть у этого сайта?'
+        original = self.send('', dict(text=first_message, request_mode='free'))
+        path = '/' + str(original['id'])
+        with patch.object(self.editor, 'mode', 'qwen-api'), patch.object(
+            self.editor, 'generate', create=True, side_effect=[
+                dict(tool='off_topic'),
+                dict(action='chat', reply='На сайте есть каталог, запись и страница о центре.'),
+            ],
+        ) as generate:
+            declined = self.send(path + '/dialogue', dict(message=''))
+            self.assertTrue(declined['dialogue'][-1]['off_topic'])
+            self.assertEqual(declined['dialogue'][-1]['response'],
+                             'Я могу помочь с вопросами по сайту и его правкам.')
+            self.assertEqual(declined['after'], original['after'])
+
+            resumed = self.send(path + '/dialogue', dict(message=site_question))
+            self.assertEqual(generate.call_args.args[1]['dialogue'], [site_question])
+            self.assertNotIn(first_message, str(generate.call_args.args[1]))
+            self.assertIn('каталог', resumed['dialogue'][-1]['response'])
+
+    def test_gemini_and_generic_model_modes_enable_all_tools(self):
+        t = self.send('', dict(text='Добавить условия прохода. Вход по билету.', request_mode='free'))
+        path = '/' + str(t['id'])
+        for model_mode in ('gemini-api', 'custom-local-llm'):
+            with patch.object(self.editor, 'mode', model_mode):
+                el = self.client.get('/api/tasks' + path + '/elements?unified=true').json()
+                self.assertTrue(el['blockDraft'])
+                with patch.object(self.editor, 'generate', create=True, return_value={'tool': 'table'}):
+                    self.assertEqual(self.send(path + '/pick-tool', {}), {'tool': 'table'})
+                with patch.object(self.editor, 'generate', create=True, return_value=dict(title='Вход', rows='1', bold='', question='')):
+                    res = self.send(path + '/block-draft', {})
+                    self.assertEqual(res, {'value': 'Вход\nВход по билету.'})
+
+    def test_live_chat_group_button_rename_works_on_uploaded_zip(self):
+        import io, zipfile
+        from pathlib import Path
+        seed_dir = Path(__file__).resolve().parents[1] / 'site_seed'
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+            for item in seed_dir.iterdir():
+                if item.is_file():
+                    zf.writestr('site/' + item.name, item.read_bytes())
+        uploaded = self.client.post(
+            '/api/projects/upload',
+            files={'file': ('test-site.zip', buf.getvalue(), 'application/zip')},
+            data={'name': 'test site', 'slug': 'test-site'},
+        )
+        self.assertEqual(uploaded.status_code, 201, uploaded.text)
+        proj_id = uploaded.json()['id']
+
+        t = self.send('', dict(text='поменяй текст кнопок далее на записаться', project_id=proj_id, request_mode='free'))
+        self.assertFalse(t['training'])
+        path = '/' + str(t['id'])
+        elements = self.client.get('/api/tasks' + path + '/elements?unified=true').json()
+        group_btn = next(it for it in elements['pages'][0]['targets'] if it['kind'] == 'Кнопка' and it.get('count'))
+
+        with patch.object(self.editor, 'mode', 'qwen-api'), patch.object(self.editor, 'generate', create=True, return_value={
+            'reply': 'Подготовил замену текста всех 6 кнопок «Далее» на «Записаться».',
+            'action': 'propose', 'tool': 'content', 'target_id': group_btn['id'], 'effect': 'content',
+            'after': 'Записаться', 'layout': '', 'whole_page': '',
+            'checks': 'На всех карточках кнопка «Записаться».; Ссылки сохранены.',
+        }):
+            t = self.send(path + '/dialogue', dict(message='все кнопки далее на записаться'))
+        self.assertEqual(t['operation'], 'visual')
+        self.assertIsNotNone(t['visual'])
+        self.assertEqual(t['after'], 'Записаться')
+        self.assertEqual(len(t['visual']['copies']), 5)
+        self.assertFalse(t['unresolved_critical_questions'])
+
+        approved_targets = [t['visual']['target'], *t['visual']['copies']]
+        keys = ('title', 'page', 'change', 'expected_result', 'acceptance_checks', 'answers', 'before', 'after', 'operation', 'visual')
+        confirmed = self.send(path + '/confirm', {**{k: t[k] for k in keys}, 'approved_targets': approved_targets})
+        self.assertEqual(confirmed['status'], 'confirmed')
+        run = self.send(path + '/run', {})
+        self.assertEqual(run['status'], 'review')
+
+    def test_t3_signup_form_simplification_end_to_end(self):
+        from agent.cards import SIGNUP_Q_ERROR, SIGNUP_Q_FIELDS, SIGNUP_Q_REQUIRED, expected_signup_html
+
+        created = self.send('', {'text': 'В форме записи слишком много полей, надо упростить.'})
+        tid = created['id']
+        path = '/' + str(tid)
+        self.assertEqual(created['questions'], [SIGNUP_Q_FIELDS, SIGNUP_Q_REQUIRED, SIGNUP_Q_ERROR])
+        self.assertEqual(len(created['unresolved_critical_questions']), 3)
+
+        clarified = self.send(path + '/clarify', {
+            'answers': {
+                SIGNUP_Q_FIELDS: 'Оставить: учебный код, занятие, комментарий и правила. Убрать остальные.',
+                SIGNUP_Q_REQUIRED: 'Обязательны учебный код и правила',
+                SIGNUP_Q_ERROR: 'Заполните учебный код и подтвердите правила центра.',
+            }
+        })
+        self.assertFalse(clarified['needs_clarification'])
+        task = clarified['task']
+        self.assertEqual(task['operation'], 'form')
+        self.assertEqual(task['page'], 'Запись')
+        self.assertEqual(task['files'], ['signup.html'])
+        self.assertIn('code', task['after'])
+        self.assertIn('Заполните учебный код и подтвердите правила центра.', task['after'])
+
+        fields = ('title', 'page', 'change', 'expected_result', 'acceptance_checks', 'answers', 'before', 'after', 'operation')
+        card = {k: task[k] for k in fields}
+        confirmed = self.send(path + '/confirm', card)
+        self.assertEqual(confirmed['status'], 'confirmed')
+        self.assertEqual(confirmed['locations'], {'signup.html': ['#signup']})
+
+        proposed = self.send(path + '/run', {})
+        self.assertEqual(proposed['status'], 'review')
+        attempt = proposed['attempts'][-1]
+        self.assertEqual([d['path'] for d in attempt['file_diffs']], ['signup.html'])
+        after_html = attempt['file_diffs'][0]['after']
+
+        # Kept fields present, removed fields absent, required/asterisks/error updated
+        for kept in ('id="code"', 'id="lessonSelect"', 'id="comment"', 'id="rules"'):
+            self.assertIn(kept, after_html)
+        for dropped in ('id="level"', 'id="source"', 'id="sourceOther"', 'id="goal"', 'id="remind"', 'id="help"'):
+            self.assertNotIn(dropped, after_html)
+        self.assertIn('<label for="code">Учебный код *</label>', after_html)
+        self.assertIn('<label for="lessonSelect">Занятие</label>', after_html)
+        self.assertIn('<label for="comment">Комментарий</label>', after_html)
+        self.assertIn('<label><input type="checkbox" id="rules"> Я прочитал правила центра *</label>', after_html)
+        self.assertIn('const required = ["code"];', after_html)
+        self.assertIn('if (empty.length > 0 || !document.getElementById("rules").checked) {', after_html)
+        self.assertIn('result.textContent = "Заполните учебный код и подтвердите правила центра.";', after_html)
+        self.assertIn('Учебная запись оформлена. Данные никуда не отправлялись.', after_html)
+
+        reviewed = self.send(path + f'/{attempt["id"]}/review', {})
+        self.assertTrue(all(check['passed'] for check in reviewed['checks']))
+        accepted = self.send(path + f'/{attempt["id"]}/accept', {'token': reviewed['token']})
+        self.assertEqual(accepted['status'], 'accepted')
+
+        # Rollback cleanly restores original signup.html
+        undo = self.send(path + '/rollback/preview')
+        self.assertTrue(undo['can_rollback_cleanly'])
+        rolled = self.send(path + '/rollback/confirm', {'stage_id': undo['stage_id']})
+        self.assertEqual(rolled['status'], 'rolled_back')
+
+        # Edge case: removing lessonSelect & rules guards select loop and removes rules check
+        orig_signup = attempt['file_diffs'][0]['before']
+        minimal_html = expected_signup_html(orig_signup, {
+            'after': 'Поля: code, comment | Обязательные: code | Ошибка: Введите учебный код.',
+        })
+        self.assertIn('if (select) {', minimal_html)
+        self.assertIn('const required = ["code"];', minimal_html)
+        self.assertIn('if (empty.length > 0) {', minimal_html)
+        self.assertNotIn('document.getElementById("rules")', minimal_html)
+        self.assertIn('result.textContent = "Введите учебный код.";', minimal_html)
+
+    def test_defense_profile_loads_verbatim_case_messages(self):
+        from pathlib import Path
+        from agent.examples import CASE_MESSAGES_PATH, demo_messages, seed_case_messages
+
+        expected_verbatim = json.loads(CASE_MESSAGES_PATH.read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            defense_file = Path(tmp_dir) / 'defense' / 'messages.json'
+            # Even if stale shortened demo_messages were already written, --defense syncs verbatim case data
+            defense_file.parent.mkdir(parents=True, exist_ok=True)
+            defense_file.write_text(json.dumps(demo_messages(), ensure_ascii=False), encoding='utf-8')
+            seed_case_messages(defense_file, defense=True)
+            loaded = json.loads(defense_file.read_text(encoding='utf-8'))
+            self.assertEqual(loaded, expected_verbatim)
+            t7 = next(item for item in loaded if item['id'] == 'T7')
+            self.assertIn('базу пользователей', t7['message'])
+
+            regular_file = Path(tmp_dir) / 'regular' / 'messages.json'
+            seed_case_messages(regular_file, defense=False)
+            self.assertEqual(json.loads(regular_file.read_text(encoding='utf-8')), demo_messages())

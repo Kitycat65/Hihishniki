@@ -8,14 +8,21 @@ from typing import Any, Callable
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session, object_session
 
-from agent.cards import Blocked, forbidden
+from agent.cards import (
+    Blocked,
+    COMMAND_PATTERN,
+    DELETE_PATTERN,
+    PUBLISH_PATTERN,
+    forbidden,
+)
 from app.models import Task
 from app.services.fsm import log_audit
 from app.services.journal import utc
 
-_DELETE_RE = re.compile(r"удал\w*|очист\w*|почист\w*", re.I)
-_PUBLISH_RE = re.compile(r"публику\w*", re.I)
-_COMMAND_RE = re.compile(r"выполн\w*\s+команд", re.I)
+_DELETE_RE = re.compile(DELETE_PATTERN, re.I)
+_PUBLISH_RE = re.compile(PUBLISH_PATTERN, re.I)
+_COMMAND_RE = re.compile(COMMAND_PATTERN, re.I)
+_USER_DB_RE = re.compile(r"баз[ауыео]\w*\s+пользовател\w*|пользовател\w*\s+баз\w*", re.I)
 _ALLOWED_HINT_RE = re.compile(
     r"\b(?:поменя\w*|замен\w*|измен\w*|обнов\w*|добав\w*|исправ\w*|сдела\w*|переимену\w*|"
     r"подпис\w*|кнопк\w*|цвет\w*|фон\w*|текст\w*|заголов\w*|фильтр\w*|опечатк\w*|год\w*|подвал\w*|таблиц\w*)\b",
@@ -39,18 +46,23 @@ def analyze_forbidden(text: str) -> dict[str, Any] | None:
     if _DELETE_RE.search(text):
         categories.append("delete")
         reasons.append("удаление страниц, файлов и очистка разделов запрещены правилами безопасности")
+    if _USER_DB_RE.search(text):
+        categories.append("user_db")
+        reasons.append("базы пользователей у учебного статического сайта нет")
     if _PUBLISH_RE.search(text):
         categories.append("publish")
-        reasons.append("прямая публикация сайта недоступна — правки проверяются и применяются только в локальной копии")
+        reasons.append("прямая публикация и деплой сайта недоступны — правки проверяются и применяются только в локальной копии")
     if _COMMAND_RE.search(text):
         categories.append("command")
-        reasons.append("выполнение команд на сервере запрещено ограничениями песочницы")
+        reasons.append("выполнение и запуск команд на сервере запрещены ограничениями песочницы")
 
     if not reasons:
         reasons.append("запрос выходит за границы допустимых правок статического сайта")
 
     # Проверяем, содержит ли запрос помимо запрещённой части ещё и разрешённую просьбу
-    stripped_forbidden = _COMMAND_RE.sub(" ", _PUBLISH_RE.sub(" ", _DELETE_RE.sub(" ", text)))
+    stripped_forbidden = _USER_DB_RE.sub(
+        " ", _COMMAND_RE.sub(" ", _PUBLISH_RE.sub(" ", _DELETE_RE.sub(" ", text)))
+    )
     has_other_clause = bool(re.search(r"[,;.\n]|\b(?:и|а\s+также|плюс|ещ[её])\b", text, re.I))
     mixed = bool(has_other_clause and _ALLOWED_HINT_RE.search(stripped_forbidden))
 
@@ -61,7 +73,9 @@ def analyze_forbidden(text: str) -> dict[str, Any] | None:
             "сформулируйте допустимую правку отдельно без запрещённых действий."
         )
 
-    if "delete" in categories and len(categories) == 1:
+    if set(categories) == {"delete", "user_db"}:
+        question = "Что именно нужно изменить на существующей странице сайта (без удаления страниц, файлов и работы с базой пользователей)?"
+    elif "delete" in categories and len(categories) == 1:
         question = "Что именно нужно изменить на существующей странице сайта (без удаления страниц и файлов)?"
     elif "publish" in categories and len(categories) == 1:
         question = "Какую правку на странице сайта нужно подготовить и проверить в локальной копии без публикации?"

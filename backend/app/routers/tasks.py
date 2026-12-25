@@ -484,10 +484,24 @@ def decline_task(
     task = _get_task_or_404(db, task_id)
     if task.status == "accepted":
         raise HTTPException(status_code=409, detail="Задача уже принята — используйте откат (rollback)")
+    if task.status not in ("draft", "confirmed", "review", "rejected"):
+        raise HTTPException(status_code=409, detail="Задачу в этом статусе нельзя отменить.")
 
+    reason = payload.reason.strip()
+    if not 3 <= len(reason) <= 1500:
+        raise HTTPException(status_code=409, detail="Укажите причину отмены от 3 до 1500 символов.")
+    details = {"reason": reason}
+    if task.status == "review":
+        attempt = next((item for item in reversed(task.attempts) if item.decision == "pending"), None)
+        if attempt:
+            attempt.decision = "rejected"
+            attempt.comment = reason
+            attempt.decided_at = datetime.now(timezone.utc)
+            details["attempt_id"] = attempt.id
+            details["attempt_number"] = attempt.number
     task.status = "declined"
     task.human_confirmed = False
-    task.decline_reason = payload.reason.strip()
+    task.decline_reason = reason
 
     log_audit(
         db,
@@ -495,8 +509,8 @@ def decline_task(
         actor=x_actor,
         project_id=task.project_id,
         task_id=task.id,
-        summary=f"Задача #{task.id} отклонена оператором без передачи агенту: {task.decline_reason}",
-        details={"reason": task.decline_reason},
+        summary=f"Задача #{task.id} забракована модератором. Причина — {reason}",
+        details=details,
     )
     db.commit()
     db.refresh(task)
@@ -958,7 +972,7 @@ def get_client_report(task_id: int, db: Session = Depends(get_db)) -> dict[str, 
         "accepted": "Выполнено и применено на сайте",
         "rejected": "Возвращено ИИ-агенту на доработку",
         "rolled_back": "Изменение отменено (выполнен откат к прежней версии)",
-        "declined": "Отклонено (выходит за рамки допустимых изменений)",
+        "declined": "Задача отменена модератором",
     }
     report_lines = [
         f"Запрос заказчика: «{task.source_message}»",

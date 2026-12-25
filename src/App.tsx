@@ -8,7 +8,7 @@ import SiteActionsMenu from './features/projects/SiteActionsMenu'
 import { Plus, SendHorizontal, MessageSquare, Bot, Eye, Undo2, LoaderCircle, X, Mic, Square, ExternalLink, GitBranch, Moon, Sun, Archive, ArchiveRestore, ChevronDown } from 'lucide-react'
 import { useDictation } from './shared/hooks/useDictation'
 import logo from './assets/logo_01.png'
-import { api, names, previewUrl, type Home, type Item, type Task, type Review, type Undo } from './shared/api'
+import { api, modelLabel, names, previewUrl, type Home, type Item, type Task, type Review, type Undo } from './shared/api'
 import Journal from './features/projects/Journal'
 import TaskBoard from './features/tasks/TaskBoard'
 import { PastedPhoto } from './features/tasks/ChatPhoto'
@@ -222,17 +222,21 @@ function Landing({home,busy,create}:{
           <p className="request-mode-description" aria-live="polite">
             <span aria-hidden={requestMode !== 'free'}>
               {home.mode === 'test'
-                ? 'Диалог без ИИ. Используем правила сервиса.'
-                : 'Уточнитель Qwen получит текст разговора без файлов сайта. Карточку заполним по ходу диалога.'}
+                ? 'Диалог по правилам сервиса без ИИ — соберём правку шаг за шагом.'
+                : 'Живой диалог с ИИ: обсудим идею, подскажем варианты и соберём правку прямо в чате.'}
             </span>
 
             <span aria-hidden={requestMode !== 'strict'}>
-              Сформулируйте конкретную задачу или выберите готовый пример.
+              Инженерный бланк ТЗ: сразу поля задачи, цель на сайте и обязательные критерии приёмки.
             </span>
           </p>
         </div>
         <div className="chat-input">
-          <GrowingTextarea className="chat-textarea" placeholder="Напишите пожелание заказчика или надиктуйте голосом" aria-label="Исходное сообщение"
+          <GrowingTextarea className="chat-textarea"
+            placeholder={requestMode === 'free'
+              ? 'Опишите задачу своими словами — можно обсудить детали с ассистентом или надиктовать голосом'
+              : 'Сформулируйте точное ТЗ: страница, элемент, что изменить и как проверить'}
+            aria-label="Исходное сообщение"
             rows={3} maxLength={4000} value={voice.preview || input} disabled={busy} readOnly={voice.active}
             onChange={e=>{setInput(e.target.value);setChosen('')}}
             onPaste={blocked ? undefined : photo.paste}
@@ -266,7 +270,9 @@ function Landing({home,busy,create}:{
                 : <Mic size={16}/>
               }
             </button>
-            <button className="send-button" aria-label="Создать карточку" title="Создать карточку"
+            <button className="send-button"
+              aria-label={requestMode === 'free' ? 'Начать диалог' : 'Создать бланк ТЗ'}
+              title={requestMode === 'free' ? 'Начать диалог' : 'Создать бланк ТЗ'}
               disabled={!canSend} onClick={send}><SendHorizontal size={18}/></button>
           </div>
           {voiceOpen && <div className="voice-panel">
@@ -488,6 +494,7 @@ export default function App() {
     setTask(await api<Task>(path))
     setModal({kind:'rollback',undo:result})
   },restoring?'Готовим возврат правки…':'Готовим откат…')
+  const aiName = modelLabel(home?.mode)
   function submit(action:string,body:object={},photo?:File){
     void act(async()=>{
       if(photo && task)body={...body,photo:await uploadChatPhoto(task.project_id,photo)}
@@ -495,7 +502,7 @@ export default function App() {
         const confirmed=await api<Task>(path+'/confirm',body)
         show(confirmed)
         if(confirmed.status!=='confirmed')return
-        setBusy(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…')
+        setBusy(home?.mode==='test'?'Идёт тест без модели…':`${aiName} готовит черновик…`)
         const result=await api<Task>(path+'/run',{})
         show(result)
         if(result.status==='review')await openReview(result)
@@ -525,7 +532,7 @@ export default function App() {
       if(action==='return-for-clarification')setNote('Заявка возвращена на уточнение. Введите допустимую формулировку.')
       if(action==='save')setNote('Черновик сохранён в журнале.')
       if(action==='run' && next.status==='review')await openReview(next)
-    },action==='dialogue'?'Разбираем ответ…':action==='questions' || action==='continue'?'Qwen уточняет пожелание…':action==='run'?(home?.mode==='test'?'Идёт тест без модели…':'Qwen готовит черновик…'):'Сохраняем…')
+    },action==='dialogue'?'Разбираем ответ…':action==='questions' || action==='continue'?`${aiName} уточняет пожелание…`:action==='run'?(home?.mode==='test'?'Идёт тест без модели…':`${aiName} готовит черновик…`):'Сохраняем…')
   }
   const title=modal?.kind==='rollback'?(restoring?'Отмена отката':'Откат правки')+' · Задача №'+task?.id:
     (modal?.kind==='archive'?'История правок':home?.mode==='test'?'Результат теста без ИИ':'Результат работы агента')+' · Задача №'+task?.id+' · Попытка №'+modal?.attempt.number

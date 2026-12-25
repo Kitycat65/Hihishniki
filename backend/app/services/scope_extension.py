@@ -103,13 +103,12 @@ def _extract_context(source: str, content: str) -> str:
 
 def has_pending_extension(task: Task) -> bool:
     """True, если у задачи есть открытый (неразрешённый и неотменённый) запрос на расширение."""
-    for entry in reversed(task.audit_logs):
-        if entry.event_type in _EXTENSION_EVENTS:
-            return entry.event_type == "scope_extension_requested"
-    return False
+    return _pending_request_entry(task) is not None
 
 
 def _pending_request_entry(task: Task):
+    if task.status == "declined":
+        return None
     for entry in reversed(task.audit_logs):
         if entry.event_type in _EXTENSION_EVENTS:
             return entry if entry.event_type == "scope_extension_requested" else None

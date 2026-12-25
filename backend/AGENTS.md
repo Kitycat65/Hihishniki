@@ -6,14 +6,16 @@
 
 - `start_mvp.py`, `start_gemini.py` — точки входа кабинета (`test`, `local`, `tusur`, `gemini`, `--defense`, `--bind`, `--port`, `--public-host`, `OPEN_CITY_ACCESS_TOKEN`). Не переносите их: на них завязаны `run.py`, `qa/` и `systemd` на Orange Pi.
 - `app/moderator.py` — главный роутер кабинета, middleware `guard` (проверка `Host`, `Origin`, `x-mvp`, CSP), жизненный цикл задачи и маршруты `/view/{key}/preview/*`.
+- Окончательная отмена задачи (`declined`) закрывает ожидающую приёмки попытку и запрос на расширение области. Для принятой правки используется откат.
 - `app/models.py` — SQLite-схема: `Project`, `Task`, `Attempt`, `AuditLog`, `ArchivedChat`.
 - `app/routers/projects.py` — загрузка `.zip`, `/stats`, Git-журнал `/journal`, лента событий `/events`, `/diff/{commit_hash}`, ассеты `POST /assets` и `DELETE /assets?path=...` (только tracked-изображения с проверкой пути, `AuditLog` `asset_deleted` и коммитом в `GitSandbox.delete_asset`).
 - `app/services/visual.py` — парсер HTML/каталога (`Elements`, с `context` карточек для дублирующихся кнопок), `compile_visual_batch`, генерация патчей (`style`, `content`, `image`, `background-image`, `block`, `move`), поддержка `copies` (до 15 мест с `approved_targets`) для `content` и `style` (`background`/`text`/`frame`), `review_locations`, таргетинг занятий `lesson.html?id=N`.
 - `app/services/checked.py` — оркестратор генерации, единый слой ретраев `propose_with_retry` (учитывает `Retry-After` и `TimeoutError`), материализация и сверка с `check_card`.
 - `app/services/placement.py` — позиционирование элементов (`Слева Xpx, сверху Ypx` относительно стабильного контейнера и слоты внутри блока).
 - `app/services/git_sandbox.py`, `app/services/site_archive.py` — песочница, импорт ZIP (контроль реальных распакованных байт `MAX_EXPANDED_BYTES`), staging, коммиты, двухшаговый откат (`git revert`) и отмена отката.
-- `app/services/chat_plan.py`, `clarify_scope.py`, `scope_extension.py` — планировщик чата, валидация/слияние `acceptance_checks` (`normalize_acceptance_checks`, `merge_acceptance_checks`), возврат запрещённых заявок и расширение области файлов.
+- `app/services/chat_plan.py`, `clarify_scope.py`, `scope_extension.py` — планировщик чата (`plan`, `plan_photo`, серверная валидация живого чата `resolve_chat_proposal`, `normalize_acceptance_checks`, `merge_acceptance_checks`), возврат запрещённых заявок и расширение области файлов. В живых режимах `/dialogue` вызывает `agent/dialogue.py::converse` с безопасным каталогом элементов `build_site_catalog` (без сырого HTML/кода), позволяя вести естественный диалог и собирать/уточнять правку прямо в чате без сброса в редактор.
 - Автономные сервисные пакеты (покрыты юнит-тестами, пока не подключены в `moderator.py`): `app/services/conversations/`, `app/services/criterion_review/`, `app/services/site_map/`.
+- Реплика, помеченная живым чатом как `off_topic`, получает фиксированный ответ сервера. Запись остаётся в журнале диалога, исключается при сборке контекста и не обновляет черновик.
 - `app/preview_scripts/` — `picker.js`, `compare.js`, `measure.js`: скрипты, инжектируемые **только** в sandbox-превью (`?pick=1`, `?compare=1`, `?measure=1`), никогда не записываются в сайт.
 
 ## 2. Критические инварианты — НЕ ЛОМАТЬ

@@ -38,8 +38,8 @@ export function BlockEditor({taskId,local,value,change,layout,select}:{
       value={value} onChange={e=>change(e.target.value)}/>
     {value && blockError(value,layout) && <p role="alert">{blockError(value,layout)}</p>}
     {local && <>
-      <button type="button" className="pick-locate" disabled={busy} onClick={suggest}>{busy?'Готовим подсказку…':'Предложить текст с Qwen'}</button>
-      <small>Локальная модель увидит только заявку и сохранённые ответы.</small>
+      <button type="button" className="pick-locate" disabled={busy} onClick={suggest}>{busy?'Готовим подсказку…':'Предложить текст с ИИ'}</button>
+      <small>Модель увидит только заявку и сохранённые ответы.</small>
       {hint && <div role="status">{'question' in hint ? <p>{hint.question}</p> : <>
         <p style={{whiteSpace:'pre-wrap'}}>{hint.value}</p>
         <button type="button" className="pick-locate" onClick={()=>{change(hint.value);setHint(undefined)}}>

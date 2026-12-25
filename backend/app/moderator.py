@@ -1,5 +1,6 @@
 """Loopback-only MVP. Reuses the team's Task, Attempt, audit, Git and preview code."""
 import json
+import logging
 import re
 import secrets
 from contextlib import asynccontextmanager
@@ -13,13 +14,38 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent.dialogue import extract, interpret, topic, matches_topic, chat_tool, BLOCK_QUESTIONS, placement
+from agent.dialogue import (
+    BLOCK_QUESTIONS,
+    OFF_TOPIC_REPLY,
+    build_site_catalog,
+    chat_tool,
+    converse,
+    extract,
+    interpret,
+    matches_topic,
+    placement,
+    topic,
+)
 from agent.questions import known_details, suggest_questions, distinct_labels, catalog_edit
 from agent.routing import classify, quick_tool
 from agent.blocks import suggest_block
-from agent.cards import Blocked, draft, forbidden, normalize_page
+from agent.cards import Blocked, draft, forbidden, form_fields, is_signup_form_task, normalize_page
 from app.config import REPO_DIR, BACKEND_DIR
-from app.services.visual import compile_visual_batch, images, pages_for, review_locations, task_options, editor_options, preset, verify_anchor, resolve, visual_html, targets, PAGES
+from app.services.visual import (
+    PAGES,
+    compile_visual_batch,
+    editor_options,
+    images,
+    options as visual_catalog_options,
+    pages_for,
+    preset,
+    resolve,
+    review_locations,
+    targets,
+    task_options,
+    verify_anchor,
+    visual_html,
+)
 from app.services.site_archive import MAX_MEMBERS
 from app.database import Base, SessionLocal, engine
 from app.main import PREVIEW_HEADERS, serve_live_project_preview, serve_staging_preview
@@ -28,7 +54,12 @@ from app.routers import projects as project_api
 from app.routers import tasks
 from app.schemas import AttemptRejectRequest, RollbackConfirmRequest, TaskCreate, TaskDeclineRequest
 from app.seed import seed_initial_data, load_case_messages
-from app.services.chat_plan import plan as plan_visual, plan_photo, normalize_acceptance_checks
+from app.services.chat_plan import (
+    normalize_acceptance_checks,
+    plan as plan_visual,
+    plan_photo,
+    resolve_chat_proposal,
+)
 from app.services.review import automatic_checks, examine
 from app.services.checked import check_card, checked_generator, live
 from app.services.fsm import log_audit
@@ -108,7 +139,7 @@ class Fields(BaseModel):
     answers: dict[str, str]
     before: str
     after: str
-    operation: Literal["label", "color", "typo", "year", "filter", "visual"] = "label"
+    operation: Literal["label", "color", "typo", "year", "filter", "form", "visual"] = "label"
     approved_targets: list[str] = Field(default_factory=list, max_length=16)
     visual: Visual | None = None
     visual_edits: list[VisualEdit] = Field(default_factory=list, max_length=16)
@@ -232,16 +263,19 @@ def prepare(t, body, db, *, confirming=False):
     else:
         require(t.project.slug != "open-city" or not visual_selected or not structured, "Подтвердите смену правки.")
         require(body.operation == card.get("operation") if card.get("operation")
-                else body.operation in ("label", "color", "visual"),
+                else body.operation in ("label", "color", "form", "visual"),
                 "Вид правки не соответствует запросу.")
     require((body.operation == "visual") == visual_selected, "Проверьте выбранный элемент.")
+    default_files = ["signup.html"] if body.operation == "form" else (card["files"] or ["index.html"])
     card.update(body.model_dump(exclude_none=True, exclude={"question_edits","extra_questions","approved_targets"}), structured=structured, question_labels=labels, unresolved_critical_questions=[
         q for q in t.questions if not body.answers.get(q, "").strip()
-    ], files=(card["files"] or ["index.html"]) if t.project.slug == "open-city" else [])
+    ], files=default_files if t.project.slug == "open-city" else [])
     # Resolve human-entered names against the site, preserving requested new copy.
     page_title = " ".join(body.page.split())
     if t.project.slug == "open-city" and normalize_page(page_title) == "каталог":
         page_title = "Каталог"
+    elif t.project.slug == "open-city" and normalize_page(page_title) == "запись":
+        page_title = "Запись"
     if t.project.slug == "open-city":
         known = [*PAGES.values(), "Все страницы", original.get("page", "")]
         card["page"] = next((title for title in known if title and title.casefold() == page_title.casefold()), page_title)
@@ -485,12 +519,12 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             original = draft(t.source_message)
             original["questions"] = t.questions if original["questions"] else []
             if unified or not training:
-                return dict(editor_options(site, original, training), hint=quick_tool(t.source_message), blockDraft=editor.mode=="local-qwen3:8b")
+                return dict(editor_options(site, original, training), hint=quick_tool(t.source_message), blockDraft=editor.mode!="test")
             return task_options(site, original)
 
     @app.post("/api/tasks/{tid}/pick-tool")
     def pick_tool(tid: int):
-        require(editor.mode == "local-qwen3:8b", "Для подбора нужна локальная Qwen.")
+        require(editor.mode != "test", "В тестовом режиме подбор с моделью недоступен.")
         with SessionLocal() as db:
             task = tasks._get_task_or_404(db, tid)
             require(task.status == "draft" and not forbidden(task.source_message))
@@ -503,7 +537,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
     @app.post("/api/tasks/{tid}/block-draft")
     def block_draft(tid: int, body: BlockRequest):
         # Advisory only. No site access, writes or automatic confirmation.
-        require(editor.mode == "local-qwen3:8b", "Для подсказки нужна локальная Qwen.")
+        require(editor.mode != "test", "В тестовом режиме подсказка модели недоступна.")
         with SessionLocal() as db:
             task = tasks._get_task_or_404(db, tid)
             require(task.status == "draft" and not forbidden(task.source_message))
@@ -618,14 +652,18 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                 require(False, "Напишите осмысленный ответ (текст, название элемента или цвет), а не знак препинания.")
             if state["after"] and reply.casefold().strip(" .!") in ("да","ок","окей","подтверждаю","согласен","сделай","запускай"):
                 require(False,"Используйте кнопку подтверждения под описанием правки. Черновик пока не запускался.")
-            turns=[task.source_message]+[e["message"] for e in history if e["message"]]
+            relevant_history = [entry for entry in history if not entry.get("off_topic")]
+            source_off_topic = bool(history and history[0].get("off_topic") and not history[0]["message"])
+            turns = [] if source_off_topic else [task.source_message]
+            turns.extend(entry["message"] for entry in relevant_history if entry["message"])
             if reply:
                 turns.append(reply)
+            first_turn = turns[0] if turns else ""
             last_rejection = next(
                 (a["comment"] for a in reversed(state["attempts"]) if a.get("decision") == "rejected" and a.get("comment")),
                 "",
             )
-            previous=history[-1]["key"] if history else ""
+            previous = relevant_history[-1]["key"] if relevant_history else ""
             custom=any(e.event_type=="questions_edited" for e in task.audit_logs)
             prior = {}
             if state["auto_planned"]:
@@ -635,44 +673,104 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
             generic = (not custom and not state["structured"] and
                        all(topic(q) in ("goal","element","page","place") for q in task.questions)
                        and not any("заметность" in q for q in task.questions))
+        if not photo and editor.mode != "test" and reply:
+            files = live(slug)
+            site_catalog = build_site_catalog(visual_catalog_options(files))
+            pending_qs = [q for q in task.questions if not state["answers"].get(q, "").strip()]
+            current_draft = {
+                "page": state["page"],
+                "title": state["title"],
+                "before": state["before"],
+                "after": state["after"],
+                "change": state["change"],
+                "operation": state["operation"],
+                "visual_edits_count": len(state["visual_edits"]),
+                "acceptance_checks": state["acceptance_checks"],
+            }
+            conv = None
+            try:
+                conv = converse(
+                    editor.generate,
+                    turns,
+                    site_catalog,
+                    current_draft=current_draft,
+                    unresolved_questions=pending_qs,
+                    last_rejection=last_rejection,
+                    has_visual_edits=bool(state["visual_edits"]),
+                )
+            except Exception as exc:
+                logging.getLogger(__name__).warning("converse() failed on reply turn: %s", exc)
+                conv = None
+            if conv is not None:
+                with write, SessionLocal() as db:
+                    t = tasks._get_task_or_404(db, tid)
+                    require(t.status == "draft" and status(t)["journal"][-1]["id"] == version)
+                    resolved_card = None
+                    if conv["action"] == "propose" and not state["visual_edits"]:
+                        candidate_card = resolve_chat_proposal(
+                            files,
+                            conv,
+                            training=state["training"],
+                            existing_checks=state["acceptance_checks"],
+                        )
+                        if candidate_card is not None:
+                            card = initial_card(t.project, t.source_message, t.source_message_id)
+                            card.update(candidate_card)
+                            standard = {
+                                "page": card["page"],
+                                "element": card["before"],
+                                "place": card["page"] + " · " + card["before"],
+                                "goal": card["expected_result"],
+                            }
+                            answers = {
+                                **state["answers"],
+                                **{q: standard[topic(q)] for q in t.questions if topic(q) in standard},
+                            }
+                            pending = [q for q in t.questions if not answers.get(q, "").strip()]
+                            card.update(
+                                chat_plan=dict(tool=conv["tool"], location=reply, raw=conv["after"], need="value"),
+                                answers=answers,
+                                questions=t.questions,
+                                unresolved_critical_questions=pending,
+                                question_labels=state["question_labels"],
+                            )
+                            try:
+                                if not pending:
+                                    check_card(card, files)
+                                resolved_card = card
+                            except Blocked:
+                                resolved_card = None
+                    if resolved_card is not None:
+                        require(
+                            snapshot_hash(files) == snapshot_hash(live(slug)),
+                            "Сайт изменился. Повторите уточнение.",
+                        )
+                        for name in ("title", "page", "change", "expected_result", "files", "acceptance_checks", "unresolved_critical_questions"):
+                            setattr(t, name, resolved_card[name])
+                        event(db, t, "dialogue", "Уточнение в свободном режиме.", message=reply, key="", response=conv["reply"], mode=editor.mode, tool=conv["tool"])
+                        event(db, t, "draft_saved", "Подготовка карточки по диалогу.", card=resolved_card)
+                    else:
+                        event(db, t, "dialogue", "Уточнение в свободном режиме.",
+                              message=reply, key="", response=conv["reply"], mode=editor.mode, tool=conv["tool"],
+                              **({"off_topic": True} if conv["action"] == "off_topic" else {}))
+                    db.commit()
+                    return status(t)
+
         if preserve_selection:
-            require(reply, "Напишите комментарий или откройте редактор сайта для изменения правок.")
+            require(reply, "Напишите комментарий или уточните правку в чате.")
             tool = chat_tool(turns)
             mode = "rules"
             count = len(state["visual_edits"])
             if count:
                 response = (
                     f"Учёл замечание в чате. Текущий список правок ({count} шт.) сохранён — "
-                    "нажмите «Изменить выбор», чтобы скорректировать элементы, или подтвердите карточку."
+                    "можете продолжить обсуждение здесь или скорректировать список в редакторе."
                 )
             else:
                 response = (
                     "Учёл замечание в чате. Текущая выбранная правка сохранена — "
-                    "нажмите «Изменить выбор», чтобы скорректировать элемент, или подтвердите карточку."
+                    "напишите, что изменить, или подтвердите карточку."
                 )
-            if editor.mode != "test":
-                try:
-                    chat_sys = (
-                        "Ты ассистент кабинета правок сайта. Пользователь продолжает диалог по уже выбранной правке "
-                        "(возможно, после отклонения черновика). Кратко ответь по-русски (1–3 предложения) на его реплику, "
-                        "подтверди, что текущие выбранные правки сохранены, и подскажи, что их можно скорректировать через «Изменить выбор» "
-                        "или подтвердить заново. Не подтверждай правки сам. Верни ТОЛЬКО JSON: {\"reply\": \"твой ответ\"}."
-                    )
-                    chat_out = editor.generate(
-                        chat_sys,
-                        {
-                            "dialogue": turns[-6:],
-                            "current_change": state["change"],
-                            "visual_edits_count": count,
-                            "last_rejection_comment": last_rejection,
-                        },
-                        ["reply"],
-                    )
-                    if isinstance(chat_out, dict) and isinstance(chat_out.get("reply"), str) and chat_out["reply"].strip():
-                        response = chat_out["reply"].strip()[:500]
-                        mode = editor.mode
-                except Exception:
-                    mode = "fallback"
             with write, SessionLocal() as db:
                 t = tasks._get_task_or_404(db, tid)
                 require(t.status == "draft" and status(t)["journal"][-1]["id"] == version)
@@ -683,10 +781,18 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         tool = chat_tool(turns)
         if not photo and editor.mode!="test":
             try:
-                facts,suggestion,tool=extract(editor.generate,[turns[0],*turns[1:][-10:]])
+                facts,suggestion,tool=extract(editor.generate,[first_turn,*turns[1:][-10:]])
                 mode=editor.mode
             except Exception:
                 mode="fallback"
+        if tool == "off_topic":
+            with write, SessionLocal() as db:
+                t = tasks._get_task_or_404(db, tid)
+                require(t.status == "draft" and status(t)["journal"][-1]["id"] == version)
+                event(db, t, "dialogue", "Сообщение вне темы правки.",
+                      message=reply, key="", response=OFF_TOPIC_REPLY, mode=mode, tool="ask", off_topic=True)
+                db.commit()
+                return status(t)
         # Work from one read-only snapshot, without holding the write lock during inference.
         if prior:
             tool = prior["tool"]
@@ -694,7 +800,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         if photo:
             files = live(slug)
             require(photo in images(files), "Фото не найдено в библиотеке этого сайта.")
-            location = " ".join(filter(None, (prior.get("photo_location") or prior.get("location") or turns[0], reply)))
+            location = " ".join(filter(None, (prior.get("photo_location") or prior.get("location") or first_turn, reply)))
             planned = plan_photo(files, photo, location, existing_checks=state["acceptance_checks"])
             tool = "image"
         elif generic and tool!="ask" and not (state["training"] and tool in ("style","content")
@@ -705,55 +811,90 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                 require(state["visual"]["revision"]==snapshot_hash(files),
                         "Сайт изменился. Повторно выберите элемент в редакторе.")
             try:
-                planned = plan_visual(files,tool,turns[0],reply,prior,facts,
-                                      editor.generate if mode=="local-qwen3:8b" else None,
+                planned = plan_visual(files,tool,first_turn,reply,prior,facts,
+                                      editor.generate if editor.mode!="test" else None,
                                       existing_checks=state["acceptance_checks"])
             except Blocked:
                 planned = None
+        quick_catalog = None
+        if not photo and not reply and state["training"]:
+            _, _, _, quick_catalog = interpret(
+                turns, facts, catalog_caption(), previous, reply, state["answers"].copy(), task.page
+            )
+        if not photo and not reply and editor.mode != "test" and mode != "fallback" and tool != "ask" and not (planned and planned.get("card")) and not quick_catalog:
+            files = live(slug)
+            site_catalog = build_site_catalog(visual_catalog_options(files))
+            pending_qs = [q for q in task.questions if not state["answers"].get(q, "").strip()]
+            try:
+                conv = converse(
+                    editor.generate,
+                    turns,
+                    site_catalog,
+                    current_draft={"page": state["page"], "title": state["title"]},
+                    unresolved_questions=pending_qs,
+                )
+            except Exception as exc:
+                logging.getLogger(__name__).warning("converse() failed on initial turn: %s", exc)
+                conv = None
+            if conv is not None:
+                with write, SessionLocal() as db:
+                    t = tasks._get_task_or_404(db, tid)
+                    require(t.status == "draft" and status(t)["journal"][-1]["id"] == version)
+                    resolved_card = None
+                    if conv["action"] == "propose":
+                        candidate_card = resolve_chat_proposal(
+                            files,
+                            conv,
+                            training=state["training"],
+                            existing_checks=state["acceptance_checks"],
+                        )
+                        if candidate_card is not None:
+                            card = initial_card(t.project, t.source_message, t.source_message_id)
+                            card.update(candidate_card)
+                            standard = {
+                                "page": card["page"],
+                                "element": card["before"],
+                                "place": card["page"] + " · " + card["before"],
+                                "goal": card["expected_result"],
+                            }
+                            answers = {q: standard[topic(q)] for q in t.questions if topic(q) in standard}
+                            pending = [q for q in t.questions if q not in answers]
+                            card.update(
+                                chat_plan=dict(tool=conv["tool"], location=turns[0], raw=conv["after"], need="value"),
+                                answers=answers,
+                                questions=t.questions,
+                                unresolved_critical_questions=pending,
+                                question_labels=state["question_labels"],
+                            )
+                            try:
+                                if not pending:
+                                    check_card(card, files)
+                                resolved_card = card
+                            except Blocked:
+                                resolved_card = None
+                    if resolved_card is not None:
+                        require(
+                            snapshot_hash(files) == snapshot_hash(live(slug)),
+                            "Сайт изменился. Повторите уточнение.",
+                        )
+                        for name in ("title", "page", "change", "expected_result", "files", "acceptance_checks", "unresolved_critical_questions"):
+                            setattr(t, name, resolved_card[name])
+                        event(db, t, "dialogue", "Уточнение в свободном режиме.", message="", key="", response=conv["reply"], mode=editor.mode, tool=conv["tool"])
+                        event(db, t, "draft_saved", "Подготовка карточки по диалогу.", card=resolved_card)
+                    else:
+                        event(db, t, "dialogue", "Уточнение в свободном режиме.",
+                              message="", key="", response=conv["reply"], mode=editor.mode, tool=conv["tool"],
+                              **({"off_topic": True} if conv["action"] == "off_topic" else {}))
+                    db.commit()
+                    return status(t)
         fallback_response = None
         if planned and not planned.get("card"):
             raw_question = planned.get("question", "")
-            prev_resp = history[-1]["response"] if history else ""
-            user_asked_meta = bool(reply and "?" in reply)
-            if not photo and (raw_question == prev_resp or user_asked_meta) and editor.mode != "test":
-                try:
-                    html_pages = list(PAGES if state["training"] else pages_for(files))
-                    sample_labels = [
-                        item["label"]
-                        for item in (targets(files, html_pages[0]) if html_pages else [])
-                        if not item.get("group")
-                    ][:8]
-                    chat_sys = (
-                        "Ты живой и понятный ИИ-ассистент кабинета правок сайта. "
-                        "Ответь человеку по-русски на его последнюю реплику коротко (1–3 предложения), без повтора прошлых фраз. "
-                        "Если пользователь спрашивает, почему открывается редактор или что ты умеешь — честно объясни, "
-                        "что ты можешь поменять текст, цвет/фон элемента или фон всей страницы, вставить картинку/блок или переместить элемент, "
-                        "и приведи 2–3 реальных элемента со страницы. Не подтверждай правки сам. "
-                        "Верни ТОЛЬКО JSON: {\"reply\": \"твой ответ\"}."
-                    )
-                    chat_out = editor.generate(
-                        chat_sys,
-                        {
-                            "dialogue": turns[-6:],
-                            "previous_assistant_reply": prev_resp,
-                            "available_elements_on_page": sample_labels,
-                        },
-                        ["reply"],
-                    )
-                    if isinstance(chat_out, dict) and isinstance(chat_out.get("reply"), str) and chat_out["reply"].strip():
-                        fallback_response = chat_out["reply"].strip()[:500]
-                except Exception:
-                    if raw_question == prev_resp:
-                        fallback_response = (
-                            "Не удалось автоматически сопоставить элемент. "
-                            "Напишите, например, «фон всей страницы», точную надпись кнопки/заголовка, "
-                            "или выберите элемент кликом в редакторе."
-                        )
-            elif not photo and raw_question == prev_resp:
+            prev_resp = relevant_history[-1]["response"] if relevant_history else ""
+            if not photo and raw_question == prev_resp:
                 fallback_response = (
                     "Не удалось автоматически сопоставить элемент. "
-                    "Напишите, например, «фон всей страницы», точную надпись кнопки/заголовка, "
-                    "или выберите элемент кликом в редакторе."
+                    "Напишите страницу и точную надпись элемента или цвет — я соберу карточку прямо здесь."
                 )
         with write, SessionLocal() as db:
             t=tasks._get_task_or_404(db,tid)
@@ -817,12 +958,21 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                         answers[q] = location
             pending=[q for q in t.questions if not answers.get(q,"").strip()]
             key=pending[0] if pending else ""
+            if training and not pending and not custom and is_signup_form_task(t.source_message, t.questions):
+                try:
+                    proposal = form_fields(answers)
+                except Blocked:
+                    proposal = None
             card=initial_card(t.project,t.source_message,t.source_message_id)
             for k in ("title","page","change","expected_result","acceptance_checks","files","before","after","operation"):
                 card[k]=state[k]
             if proposal and not pending:
                 card.update(proposal)
-                response=proposal["change"]+" Ссылки останутся прежними. Подтверждаете?"
+                response = (
+                    proposal["change"] + " Подтверждаете?"
+                    if proposal.get("operation") == "form"
+                    else proposal["change"] + " Ссылки останутся прежними. Подтверждаете?"
+                )
             else:
                 if not custom:
                     if training and element and element==catalog_caption():
@@ -844,8 +994,10 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                     elif block and topic(key) in ("place","element"):
                         response="Под каким заголовком или абзацем разместить блок?"
                 else:
-                    response=("Покажите место на сайте и проверьте примерку. Я перенесу ваш выбор в карточку."
-                              if tool != "ask" else "Уточните, что изменить на странице, или выберите элемент на сайте.")
+                    response=(
+                        "Уточните, что и на какой странице изменить (текст, цвет, блок или картинку), "
+                        "и я соберу карточку прямо в чате."
+                    )
             card.update(answers=answers,questions=t.questions,unresolved_critical_questions=pending,
                         question_labels=state["question_labels"])
             for name in ("title","page","change","expected_result","files","acceptance_checks","unresolved_critical_questions"):
@@ -872,7 +1024,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
     @app.post("/api/tasks/{tid}/questions")
     def questions(tid: int):
         # Never pass the project, card, files or the editing prompt to this call.
-        require(editor.mode in ("local-qwen3:8b", "qwen-api"), "В тестовом режиме нет модели.")
+        require(editor.mode != "test", "В тестовом режиме нет модели.")
         with SessionLocal() as db:
             task = tasks._get_task_or_404(db, tid)
             current = status(task)
@@ -887,13 +1039,13 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         try:
             labels = suggest_questions(editor.generate, message, answers, pending)
         except Exception:
-            raise HTTPException(502, "Не удалось получить вопросы Qwen. Оставили прежние вопросы.") from None
+            raise HTTPException(502, "Не удалось получить вопросы от модели. Оставили прежние вопросы.") from None
         # The moderator may have changed the draft while the model was running.
         with write, SessionLocal() as db:
             task = tasks._get_task_or_404(db, tid)
             require(task.status == "draft" and status(task)["journal"][-1]["id"] == version)
             labels = distinct_labels(task.questions, {**current["question_labels"], **labels})
-            event(db, task, "questions_suggested", "Qwen предложила вопросы. " + " ".join(labels.values()),
+            event(db, task, "questions_suggested", "Модель предложила вопросы. " + " ".join(labels.values()),
                   mode=editor.mode, labels=labels)
             db.commit()
             return status(task)
@@ -944,6 +1096,11 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                     current["before"] = next((x for x in labels if x.casefold() == element.strip(' «»"').casefold()), "")
                 if t.project.slug=="open-city" and t.page=="Каталог" and not pending:
                     automatic = catalog_edit(t.source_message, catalog_caption(), element or current["before"], goal)
+                elif t.project.slug == "open-city" and not pending and is_signup_form_task(t.source_message, t.questions):
+                    try:
+                        automatic = form_fields(answers)
+                    except Blocked:
+                        automatic = None
                 if automatic:
                     current.update(automatic)
                     for key in ("title","page","files","change","expected_result","acceptance_checks"):
@@ -977,8 +1134,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
     def decline(tid: int, body: TaskDeclineRequest):
         with write, SessionLocal() as db:
             t = tasks._get_task_or_404(db, tid)
-            require(t.status == "draft" and len(body.reason.strip()) >= 3)
             tasks.decline_task(tid, body, "operator", db)
+            reviews.pop(tid, None)
             return status(t)
 
     @app.post("/api/tasks/{tid}/confirm")
@@ -1064,7 +1221,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
 
     @app.post("/api/tasks/{tid}/{aid}/examine")
     def examine_attempt(tid: int, aid: int, body: Decision):
-        require(editor.mode in ("local-qwen3:8b", "qwen-api"), "Тестовый режим не вызывает модель.")
+        require(editor.mode != "test", "Тестовый режим не вызывает модель.")
         with write, SessionLocal() as db:
             t, a = current(db, tid, aid)
             require(reviews.get(tid) == (aid, verify(t, a), body.token))
@@ -1077,7 +1234,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         with write, SessionLocal() as db:
             t, a = current(db, tid, aid)
             require(reviews.get(tid) == (aid, verify(t, a), body.token), "Откройте актуальную попытку.")
-            event(db, t, "model_review", f"Проверка Qwen · попытка №{a.number}. " + opinion["note"],
+            event(db, t, "model_review", f"Проверка ИИ · попытка №{a.number}. " + opinion["note"],
                   attempt_id=aid, opinion=opinion, mode=editor.mode)
             db.commit()
             return opinion

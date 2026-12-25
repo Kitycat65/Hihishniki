@@ -5,7 +5,15 @@ import re
 import ssl
 import time
 
-from agent.cards import Blocked, corrected_description, expected_html, validate, forbidden
+from agent.cards import (
+    Blocked,
+    corrected_description,
+    expected_html,
+    expected_signup_html,
+    forbidden,
+    parse_form_spec,
+    validate,
+)
 from agent.editors import BLOCK_LINES, LITERAL_VISUAL_EFFECTS, Ollama, EditorHTTPError, IncompleteReply, instruction
 from app.services.visual import compile_visual_batch, visual_html, preset, verify_anchor
 from app.services.agent_bridge import sandbox, stage_changes
@@ -62,6 +70,8 @@ def check_card(card, files):
         return visual_html(card, files)
     if operation == "typo":
         return {"catalog.js": corrected_description(files["catalog.js"], card)}
+    if operation == "form":
+        return {"signup.html": expected_signup_html(files["signup.html"], card)}
     if operation == "filter":
         return {"index.html": filter_html(files["index.html"],
                                           {"label":card["after"], "field":"price", "equals":"0"})}
@@ -92,6 +102,16 @@ def materialize(card, files, answer, snapshot=None):
         if answer != {"label":card["after"], "field":"price", "equals":"0"}:
             raise invalid
         return {"index.html": filter_html(files["index.html"], answer)}
+    if card.get("operation") == "form":
+        spec = parse_form_spec(card)
+        expected_answer = {
+            "keep": ",".join(spec["keep"]),
+            "required": ",".join(spec["required"]),
+            "error": spec["error"],
+        }
+        if answer != expected_answer:
+            raise invalid
+        return {"signup.html": expected_signup_html(files["signup.html"], card)}
     if answer.keys() != files.keys():
         raise invalid
     if card.get("operation") == "year":
@@ -151,7 +171,7 @@ def propose_with_retry(editor, card, files, comment):
 
 def full_proposal(editor, card, files, comment, expected, prompts=None):
     """Defense profile: return full files. Constrain non-text edits with approved line replacements."""
-    if card.get("operation") not in ("year", "filter", "visual"):
+    if card.get("operation") not in ("year", "filter", "visual", "form"):
         return propose_with_retry(editor, card, files, comment)
     if card.get("operation") == "year":
         patches = {}

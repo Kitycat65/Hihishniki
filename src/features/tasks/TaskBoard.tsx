@@ -2,13 +2,14 @@ import { useState } from 'react'
 import FreeChat from './FreeChat'
 import VisualPicker, { type PickerMode } from '../editor/VisualPicker'
 import ClarifyScope from './ClarifyScope'
+import DiscardTask from './DiscardTask'
 import ScopeExtension from './scope-extension/ScopeExtension'
 import type { ScopeExtensionState } from './scope-extension/types'
 import {
   MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save, ExternalLink,
   Palette, Move, Type, FileImage, SquarePlus, CheckCircle2, CircleAlert, Plus, X, ClipboardCheck
 } from 'lucide-react'
-import { names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from '../../shared/api'
+import { modelLabel, names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from '../../shared/api'
 import { CardSummary } from '../projects/Journal'
 import { ChatPhoto } from './ChatPhoto'
 
@@ -33,6 +34,7 @@ const EFFECT_TITLES: Record<string, string> = {
   filter: 'Фильтр',
   year: 'Год в подвале',
   typo: 'Опечатка',
+  form: 'Упрощение формы',
 }
 
 function activeModeOf(form: Edit): PickerMode | undefined {
@@ -67,7 +69,6 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const [manual,setManual]=useState<Edit | null>(null)
   const [newCheck,setNewCheck]=useState('')
   const [reason,setReason]=useState('')
-  const [declining,setDeclining]=useState(false)
   const pending=t.status==='draft'
   const editable=pending && !t.forbidden
   const canRun=['confirmed','rejected'].includes(t.status)
@@ -133,7 +134,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     review:'Черновик готов. Сравните его с рабочей версией и примите решение.',
     accepted:'Правка принята. Ниже показана текущая рабочая версия сайта.',
     rolled_back:'Правка отменена. Ниже показана текущая рабочая версия сайта.',
-    declined:t.decline_reason
+    declined:t.decline_reason ? 'Заявка отменена. ' + t.decline_reason : 'Заявка отменена.'
   }
   function field(key:'title'|'page'|'change'|'expected_result'|'before'|'after',label:string,hint='',lines=0) {
     const props={value:form[key], placeholder:hint, required:true, 'aria-label':label,disabled:locked,
@@ -145,6 +146,9 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   }
   const waitingForScope=Boolean((t as Task & {scope_extension?: ScopeExtensionState}).scope_extension?.has_pending)
   const chat=!waitingForScope && t.request_mode==='free' && !t.forbidden && (pending || t.status==='confirmed')
+  const discard=!t.forbidden && (pending || canRun || t.status==='review') && <DiscardTask
+    busy={locked} initialReason={last?.decision==='rejected' ? last.comment : undefined}
+    discard={reason=>submit('decline',{reason})}/>
   const scope=targets.length>0 && <div className="scope-list">
             <strong>Одна замена в {targets.length} местах</strong>
             {targets.map(item=><div key={item}>{item.slice(0,item.lastIndexOf('/'))} · №{Number(item.split('/').at(-1))+1}</div>)}
@@ -168,7 +172,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     }
     return <>
       <FreeChat task={t} prefix={home.preview} test={home.mode==='test'} busy={busy} ready={canConfirm}
-        scope={scope} pick={()=>setPicking(true)} open={toggleCard}
+        scope={scope} discard={discard} pick={()=>setPicking(true)} open={toggleCard}
         confirm={preview=>submit(preview?'confirm-preview':'confirm',{...card,approved_targets:targets})} submit={submit}
         answer={message=>submit('save',{...card,answers:{...form.answers,[missing[0]]:message}})}/>
       {picking && <VisualPicker task={t} prefix={home.preview} form={form} recommended={recommended}
@@ -224,6 +228,8 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     setForm({...form, acceptance_checks:[...form.acceptance_checks.filter(s=>s.trim()), text]})
     setNewCheck('')
   }
+  const isStrict = t.request_mode === 'strict'
+  const fieldsFilled = [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim())
   const showLeftQuestions = editable && t.questions.length > 0 && (!hasConcreteEdit || unresolvedQuestions.length > 0)
   const leftQuestions = hasConcreteEdit ? visibleQuestions.filter(q => !effectiveAnswers[q]?.trim()) : visibleQuestions
   return <div className="workspace workspace-active">
@@ -242,14 +248,14 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
             onClick={()=>submit('clarify',{answers:t.answers})}>Собрать карточку заново</button>}
           <ClarifyScope task={t} busy={busy} submit={submit} openTask={openTask}/>
           {editable && !visual && !form.anchor && t.questions.length>0 && <>
-            <small>{aiQuestions ? 'Вопросы уточнителя Qwen' : 'Уточнения к заявке'}
+            <small>{aiQuestions ? `Вопросы уточнителя ${modelLabel(home.mode)}` : 'Уточнения к заявке'}
               {t.page==='Каталог' && ' · Главная страница — каталог'}
               {t.before && !fixed && ' · Кнопка «'+t.before+'»'}
             </small>
             {home.mode!=='test' && missing.length>0 && <>
               <button className="header-button" disabled={locked || dirty}
-                onClick={()=>submit('questions',{})}><Bot/>{aiQuestions?'Обновить вопросы':'Уточнить с Qwen'}</button>
-              {dialogue && !allQuestions && <small>Ответьте на текущий вопрос. Кнопка «Ответить и продолжить» сохранит ответ и запросит следующий вопрос у Qwen.</small>}
+                onClick={()=>submit('questions',{})}><Bot/>{aiQuestions?'Обновить вопросы':`Уточнить с ${modelLabel(home.mode)}`}</button>
+              {dialogue && !allQuestions && <small>Ответьте на текущий вопрос. Кнопка «Ответить и продолжить» сохранит ответ и запросит следующий вопрос у {modelLabel(home.mode)}.</small>}
               <small>{dirty?'Сначала сохраните черновик или учтите ответы.':
                 'Уточнитель получит сообщение, темы вопросов и сохранённые ответы. Файлы сайта останутся в кабинете.'}</small>
             </>}
@@ -298,12 +304,34 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
       </div>
     </section>
     <section className="task-panel">
-      <div className="task-header row-between">{chat?
-        <button className="header-button" disabled={dirty || locked} onClick={toggleCard}>Вернуться в чат</button>:'Карточка задачи и уточнения'}
+      <div className="task-header row-between">
+        <div className="task-header-left">
+          {chat
+            ? <button type="button" className="header-button" disabled={dirty || locked} onClick={toggleCard}>Вернуться в чат</button>
+            : <span>{isStrict ? 'Инженерный бланк ТЗ' : 'Карточка задачи'}</span>}
+          <span className={'mode-badge ' + (isStrict ? 'is-strict' : 'is-free')}>
+            {isStrict ? 'Строгое ТЗ' : 'Свободный режим'}
+          </span>
+        </div>
         <span className={'state '+t.status}>{names[t.status]}</span>
       </div>
       <div className="task-form">
         <ScopeExtension task={t} busy={busy} submit={submit}/>
+        {editable && isStrict && <div className="strict-checklist" aria-label="Готовность строгого ТЗ">
+          <span className={'strict-check-pill ' + (hasConcreteEdit ? 'is-done' : 'is-todo')}>
+            {hasConcreteEdit ? <CheckCircle2 size={13}/> : <CircleAlert size={13}/>}Цель на сайте
+          </span>
+          <span className={'strict-check-pill ' + (fieldsFilled ? 'is-done' : 'is-todo')}>
+            {fieldsFilled ? <CheckCircle2 size={13}/> : <CircleAlert size={13}/>}Поля ТЗ
+          </span>
+          <span className={'strict-check-pill ' + (checks.length > 0 ? 'is-done' : 'is-todo')}>
+            {checks.length > 0 ? <CheckCircle2 size={13}/> : <CircleAlert size={13}/>}Критерии · {checks.length}
+          </span>
+          <span className={'strict-check-pill ' + (!unresolvedQuestions.length ? 'is-done' : 'is-todo')}>
+            {!unresolvedQuestions.length ? <CheckCircle2 size={13}/> : <CircleAlert size={13}/>}
+            {unresolvedQuestions.length ? `Вопросы · ${unresolvedQuestions.length}` : 'Вопросы закрыты'}
+          </span>
+        </div>}
         {editable ? <>
           {picking && <VisualPicker task={t} prefix={home.preview} form={form} initialMode={pickerMode}
             close={()=>{setPicking(false);setPickerMode(undefined)}} apply={applyVisual}/>}
@@ -364,7 +392,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
 
           {/* Зона 2 · Название, детали задачи и обязательные критерии проверки */}
           <section className={'card-section' + (!checks.length ? ' is-missing' : '')}>
-            <details className="card-details is-standalone" open={!checks.length || undefined}>
+            <details className="card-details is-standalone" open={isStrict || !checks.length || undefined}>
               <summary>
                 <span>Название и детали задачи</span>
                 <span className="card-details-meta">
@@ -477,15 +505,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
           </>}
           {t.status==='accepted' && <button className="header-button" disabled={locked} onClick={undo}><Undo2/>Посмотреть откат</button>}
         </>}
-        {pending && (declining || t.forbidden ? <div className="task-field">
-          <label htmlFor="decline">Причина отказа без запуска агента</label>
-          <input id="decline" value={reason} onChange={e=>setReason(e.target.value)}/>
-          <div className="buttons">
-            <button className="header-button" disabled={locked || reason.trim().length<3}
-              onClick={()=>submit('decline',{reason})}>Подтвердить отказ</button>
-            {!t.forbidden && <button className="header-button" onClick={()=>setDeclining(false)}>Отмена</button>}
-          </div>
-        </div>:<button className="quiet" disabled={locked} onClick={()=>setDeclining(true)}>Отклонить заявку без запуска</button>)}
+        {discard}
       </div>
     </section>
   </div>
