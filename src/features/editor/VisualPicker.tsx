@@ -251,7 +251,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
 
   const [page,setPage] = useState<Page>(initialPage)
   const [ctxMenu,setCtxMenu] = useState<{target:Target; left:number; top:number} | null>(null)
-  const [copies,setCopies]=useState<string[]>(saved?.effect==='content' || savedColorEffect ? saved?.copies || [] : [])
+  const [copies,setCopies]=useState<string[]>(saved?.effect==='content' || saved?.effect==='background-image' || savedColorEffect ? saved?.copies || [] : [])
   const [id,setId] = useState<string | undefined>(initialTarget?.id)
   const [blockText,setBlockText] = useState(saved?.effect==='block' ? form.after : '')
   const [pictureFile,setPictureFile] = useState(saved?.effect==='image' || saved?.effect==='background-image' ? form.after : task.photo || '')
@@ -429,7 +429,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const scope = wholePage ? selectedPages ?? [pageRef(currentPage)] : undefined
   const canPreview = !scope || scope.includes(pageRef(currentPage))
   const group = target?.count ? target : currentPage.targets.find(t=>t.selector===target?.group)
-  const supportsCopies = (content || styleMode) && !!target && !wholePage && !target.count
+  const supportsCopies = (content || styleMode || pictureBackground) && !!target && !wholePage && !target.count
   const matches = supportsCopies
     ? pages.filter((p,i)=>pages.findIndex(item=>item.name===p.name)===i).flatMap(p=>p.targets
         .filter(t=>{
@@ -538,7 +538,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
           setPosition(queuedMove?.after || '')
         }
       }
-      if((content || styleMode) && id!==item.id){
+      if((content || styleMode || pictureBackground) && id!==item.id){
         if(content){
           const queuedContent = edits.find(ed=>ed.visual.effect==='content' && (ed.visual.target===item.id || ed.visual.copies?.includes(item.id)))
           setContentText(queuedContent?.after ?? item.content ?? '')
@@ -657,7 +657,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
     }
     if(picture){
       const resolvedPlacement: ImagePlacement = imgPlacement === 'replace' && !target.canReplace ? 'after' : imgPlacement
-      const imgOpts = pictureBackground ? {} : {
+      const imgOpts = pictureBackground ? (copies.length ? { copies } : {}) : {
         ...(resolvedPlacement !== 'after' ? { placement: resolvedPlacement } : {}),
         ...(imgAlign !== 'left' ? { align: imgAlign } : {}),
         ...(imgWidth < 100 ? { width: imgWidth } : {}),
@@ -726,7 +726,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
       channel:'visual',
       ...(needsTargets ? {targets:currentPage.targets, focus, moving, insertOnly:insertMode, allowReplaceImage: picture && !pictureBackground} : {}),
       id,effect,
-      copies: content || styleMode ? copies : [],
+      copies: content || styleMode || pictureBackground ? copies : [],
       queuedIds,queuedPreview,hoverCopy:activeHover,free,position,original,wholePage,
       color:original || !canPreview || block || picture || content || moving?'':color,
       scroll:scroll.current,
@@ -931,7 +931,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
             onClick={()=>{setId(bodyTarget.id);setEffect('background');setOriginal(false)}}>Выбрать всю страницу</button>}
           {scope && pages.length>1 && <details className="editor-page-scope">
             <summary>{scope.length===pages.length ? `На всех страницах · ${pages.length}` : !selectedPages
-              ? 'На всех страницах…' : `Выбрано страниц · ${scope.length} из ${pages.length}`}</summary>
+              ? `Страницы применения · 1 из ${pages.length}` : `Выбрано страниц · ${scope.length} из ${pages.length}`}</summary>
             <div className="editor-page-scope-options">
               <label><input type="checkbox" checked={scope.length===pages.length}
                 onChange={e=>setSelectedPages(e.target.checked ? pages.map(pageRef) : [])}/>Выбрать все</label>
@@ -1002,6 +1002,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
                   <img src={base+pagePath(file)} alt="" loading="lazy"/>{file.split('/').at(-1)}
                 </button>)}
               </div>
+              {pictureBackground && copiesPanel}
               {!pictureBackground && <div className="image-placement-panel">
                 <h3>Расположение</h3>
                 <div className="pick-toggle" role="group" aria-label="Позиция картинки">

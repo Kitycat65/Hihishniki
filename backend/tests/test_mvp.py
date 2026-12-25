@@ -402,6 +402,22 @@ class Flow(unittest.TestCase):
         self.assertIn("margin-left:auto;margin-right:0", out_replace)
         self.assertIn("width:50%", out_replace)
 
+        # 3. background-image with copies across multiple pages (T-35)
+        multi_files = {
+            "index.html": '<!doctype html><html><head></head><body><main><h1>Заголовок</h1></main></body></html>',
+            "about.html": '<!doctype html><html><head></head><body><main><h1>Заголовок</h1></main></body></html>',
+            "assets/bg.png": b"bg",
+        }
+        h1_idx = next(it for it in targets(multi_files, "index.html") if it["selector"].endswith("h1:nth-of-type(1)"))
+        h1_abt = next(it for it in targets(multi_files, "about.html") if it["selector"].endswith("h1:nth-of-type(1)"))
+        bg_copies_out = visual_html({
+            "files": ["index.html", "about.html"],
+            "after": "assets/bg.png",
+            "visual": {"target": h1_idx["id"], "copies": [h1_abt["id"]], "effect": "background-image"},
+        }, multi_files, ("index.html", h1_idx))
+        self.assertIn('background-image: url("assets/bg.png")', bg_copies_out["index.html"])
+        self.assertIn('background-image: url("assets/bg.png")', bg_copies_out["about.html"])
+
     def test_move_supports_form_fields_notice_footer_and_images(self):
         from app.services.placement import add_placements, move_html
         from app.services.visual import targets

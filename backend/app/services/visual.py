@@ -581,9 +581,10 @@ def visual_html(card, files, resolved=None):
         return {name: move_html(files[name], targets(files, name), target, card["after"])}
     if effect == "content":
         return replace_literals(card, files, target)
+    copies = card["visual"].get("copies") or []
     if effect == "background-image":
         path = card["after"]
-        if card["files"] != [name] or path not in images(files):
+        if path not in images(files) or (not copies and card["files"] != [name]):
             raise Blocked("Выберите изображение этого сайта.")
         image_url = quote(posixpath.relpath(path, posixpath.dirname(name) or "."))
         declarations = (f'background-image: url("{image_url}") !important; background-size: cover !important; '
@@ -592,8 +593,7 @@ def visual_html(card, files, resolved=None):
         prop, value = {"background": ("background-color", color), "text": ("color", color),
                        "frame": ("box-shadow", f"0 0 0 3px {color}")}[effect]
         declarations = f"{prop}: {value} !important;"
-    copies = card["visual"].get("copies") or []
-    if copies and effect in ("background", "text", "frame"):
+    if copies and effect in ("background", "text", "frame", "background-image"):
         ids = [card["visual"]["target"], *copies]
         if len(ids) != len(set(ids)) or len(ids) > 16 or target.get("count"):
             raise Blocked("Проверьте выбранные элементы оформления.")
@@ -623,7 +623,12 @@ def visual_html(card, files, resolved=None):
                 if not item or item.get("count") or item["kind"] != target["kind"]:
                     raise Blocked("Дополнительный элемент должен совпадать по типу.")
                 selectors.append(item["selector"])
-            rule = f':where({", ".join(selectors)}) {{ {declarations} }}'
+            page_decl = declarations
+            if effect == "background-image":
+                page_img_url = quote(posixpath.relpath(card["after"], posixpath.dirname(page_name) or "."))
+                page_decl = (f'background-image: url("{page_img_url}") !important; background-size: cover !important; '
+                             'background-position: center !important; background-repeat: no-repeat !important;')
+            rule = f':where({", ".join(selectors)}) {{ {page_decl} }}'
             line = f'  <style data-visual>{rule}</style>\n'
             if line + "</head>" in page_source:
                 raise Blocked("Этот стиль уже применён.")
@@ -680,7 +685,7 @@ def batch_parts(edits, files):
         effect = choice["effect"]
         validate_visual_value(choice, part["after"])
         copies = choice.get("copies") or []
-        if (copies and effect not in ("content", "background", "text", "frame")) or (choice.get("layout") and effect != "block"):
+        if (copies and effect not in ("content", "background", "text", "frame", "background-image")) or (choice.get("layout") and effect != "block"):
             raise Blocked("Проверьте параметры выбранной правки.")
         name, target = resolve(part, files)
         selected_pages = edit.get("pages")

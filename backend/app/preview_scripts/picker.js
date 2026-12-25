@@ -545,7 +545,8 @@
         try {
           const url = new URL(item.after, location.href)
           if (url.origin === location.origin) {
-            cssParts.push(':where(' + entry.selector + ') { background-image: url(' + JSON.stringify(url.href)
+            const allSelectors = [entry.selector, ...copyEntries.map(it => it.selector)]
+            cssParts.push(':where(' + allSelectors.join(', ') + ') { background-image: url(' + JSON.stringify(url.href)
               + ') !important; background-size: cover !important; background-position: center !important; background-repeat: no-repeat !important; }')
           }
         } catch { /* ignore invalid preview url */ }
@@ -688,7 +689,12 @@
       if (selection.preview.operation === 'background-image') {
         const url = new URL(selection.preview.after, location.href)
         if (url.origin === location.origin) {
-          preview.textContent = ':where(' + entry.selector + ') { background-image: url(' + JSON.stringify(url.href)
+          const extraBg = Array.isArray(selection.copies)
+            ? selection.copies.map(key => nodes.get(key)).filter(Boolean)
+            : []
+          extraBg.forEach(item => item.matches.forEach(n => { n.dataset.chosen = ''; n.dataset.copyChosen = '' }))
+          const allSelectors = [entry.selector, ...extraBg.map(item => item.selector)]
+          preview.textContent = ':where(' + allSelectors.join(', ') + ') { background-image: url(' + JSON.stringify(url.href)
             + ') !important; background-size: cover !important; background-position: center !important; background-repeat: no-repeat !important; }'
         }
         return
