@@ -826,6 +826,23 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
   cursor:pointer;
 }
 .strict-chat-send:disabled { opacity:.45; cursor:not-allowed }
+.page-chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:6px }
+.page-chip {
+  padding:4px 9px;
+  border-radius:999px;
+  border:1px solid var(--theme-border, #483828);
+  background:var(--theme-surface, #221b14);
+  color:var(--theme-text-muted, #cbb497);
+  font-size:11.5px;
+  font-weight:500;
+  cursor:pointer;
+}
+.page-chip:hover:not(:disabled) { border-color:var(--theme-accent, #ffaa4c); color:var(--theme-text, #fff4e6) }
+.page-chip[aria-pressed=true] {
+  border-color:var(--theme-accent, #ffa239);
+  background:var(--theme-accent-soft, #3a2714);
+  color:var(--theme-accent, #ffd196);
+}
 .free-thread { flex:1; overflow:auto; padding:14px 4px; overflow-wrap:anywhere; line-height:1.55 }
 .free-thread .user-message,.free-thread .assistant-message,.free-summary { white-space:pre-wrap; padding:15px 19px; margin:14px 0; width:fit-content; max-width:90%; font-size:15px }
 .free-thread .user-message { margin-left:auto }

@@ -317,6 +317,24 @@ class Flow(unittest.TestCase):
         self.assertEqual(confirmed_manual["visual"]["effect"], "background")
         self.assertEqual(confirmed_manual["after"], "#FCE7F3")
 
+        # Multi-page manual strict card confirmation (arbitrary subset of pages)
+        multi = self.send("", {"text": "сделай класно", "request_mode": "strict"})
+        confirmed_multi = self.send(f"/{multi['id']}/confirm", {
+            "title": "Фон на трёх страницах",
+            "page": "Каталог, Запись, О центре",
+            "change": "Сделать задний фон #FCE7F3",
+            "expected_result": "На выбранных страницах фон #FCE7F3",
+            "acceptance_checks": ["Фон стал #FCE7F3 на всех выбранных страницах"],
+            "answers": {q: "Сделать задний фон #FCE7F3" for q in multi["questions"]},
+            "before": "",
+            "after": "",
+            "operation": "label",
+        })
+        self.assertEqual(confirmed_multi["status"], "confirmed")
+        self.assertEqual(confirmed_multi["operation"], "visual")
+        self.assertEqual(len(confirmed_multi["visual_edits"]), 1)
+        self.assertEqual(set(confirmed_multi["files"]), {"index.html", "signup.html", "about.html"})
+
     def test_image_placement_before_align_width_offset_and_replace(self):
         from app.services.visual import targets, visual_html
 

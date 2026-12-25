@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import FreeChat from './FreeChat'
 import VisualPicker, { type PickerMode } from '../editor/VisualPicker'
 import ClarifyScope from './ClarifyScope'
@@ -9,7 +9,7 @@ import {
   MousePointer2, ChevronRight, Bot, Clock, Eye, SendHorizontal, Undo2, Pencil, Save, ExternalLink,
   Palette, Move, Type, FileImage, Image, SquarePlus, CheckCircle2, CircleAlert, Plus, X, ClipboardCheck
 } from 'lucide-react'
-import { modelLabel, names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from '../../shared/api'
+import { api, modelLabel, names, pagePath, previewBase, previewUrl, time, type Edit, type Home, type Task } from '../../shared/api'
 import { CardSummary } from '../projects/Journal'
 import { ChatPhoto } from './ChatPhoto'
 
@@ -71,8 +71,23 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const [newCheck,setNewCheck]=useState('')
   const [reason,setReason]=useState('')
   const [chatDraft,setChatDraft]=useState('')
+  const [sitePages,setSitePages]=useState<string[]>(() =>
+    t.training ? ['Каталог', 'Страница занятия', 'Запись', 'О центре'] : []
+  )
   const pending=t.status==='draft'
   const editable=pending && !t.forbidden
+  useEffect(()=>{
+    if(!editable)return
+    let active=true
+    api<{pages:{name:string;title:string}[]}>('tasks/'+t.id+'/elements?unified=true')
+      .then(res=>{
+        if(!active || !Array.isArray(res?.pages))return
+        const titles=Array.from(new Set(res.pages.map(p=>(p.title || p.name).trim()).filter(Boolean)))
+        if(titles.length)setSitePages(titles)
+      })
+      .catch(()=>{/* keep default pages */})
+    return ()=>{active=false}
+  },[editable,t.id])
   const canRun=['confirmed','rejected'].includes(t.status)
   const last=t.attempts.at(-1)
   const checks=[...form.acceptance_checks, newCheck].map(s=>s.trim()).filter(Boolean)
@@ -246,6 +261,25 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     if (!message || locked) return
     setChatDraft('')
     submit('dialogue', { message })
+  }
+  const selectedPagesList = (() => {
+    const raw = form.page.trim()
+    if (!raw) return [] as string[]
+    if (raw.toLowerCase() === 'все страницы') return sitePages
+    const tokens = raw.split(/[,;]+/).map(s => s.trim().toLowerCase()).filter(Boolean)
+    return sitePages.filter(title => tokens.includes(title.toLowerCase()))
+  })()
+  const allPagesPicked = sitePages.length > 1 && selectedPagesList.length === sitePages.length
+  function togglePagePick(title: string) {
+    const has = selectedPagesList.includes(title)
+    const next = has
+      ? selectedPagesList.filter(p => p !== title)
+      : sitePages.filter(p => p === title || selectedPagesList.includes(p))
+    const value = next.length === sitePages.length && sitePages.length > 1 ? 'Все страницы' : next.join(', ')
+    setForm({ ...form, page: value })
+  }
+  function toggleAllPagesPick() {
+    setForm({ ...form, page: allPagesPicked ? '' : 'Все страницы' })
   }
   return <div className="workspace workspace-active">
     <section className="chat-panel">
@@ -460,7 +494,26 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
               <div className="card-details-body">
                 <div className="task-row">
                   {field('title','Название задачи','Сформируется автоматически')}
-                  {field('page','Страница',t.training?'Каталог':'Выберите на сайте')}
+                  <div className="task-field">
+                    <label htmlFor="page">Страница<span>*</span></label>
+                    <input id="page" value={form.page} placeholder={t.training?'Выберите одну или несколько страниц':'Выберите страницы сайта'}
+                      required aria-label="Страница" disabled={locked}
+                      onChange={e=>setForm({...form,page:e.target.value})}/>
+                    {sitePages.length > 0 && <div className="page-chips" role="group" aria-label="Выбор страниц сайта">
+                      {sitePages.length > 1 && (
+                        <button type="button" className="page-chip" disabled={locked}
+                          aria-pressed={allPagesPicked} onClick={toggleAllPagesPick}>
+                          Все страницы
+                        </button>
+                      )}
+                      {sitePages.map(title=>(
+                        <button key={title} type="button" className="page-chip" disabled={locked}
+                          aria-pressed={selectedPagesList.includes(title)} onClick={()=>togglePagePick(title)}>
+                          {title}
+                        </button>
+                      ))}
+                    </div>}
+                  </div>
                 </div>
                 {field('change','Что изменить','Краткое описание правки',2)}
                 {field('expected_result','Ожидаемый результат','Что увидит посетитель?',2)}

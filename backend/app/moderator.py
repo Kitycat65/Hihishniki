@@ -42,6 +42,7 @@ from app.services.visual import (
     compile_visual_batch,
     editor_options,
     images,
+    lesson_pages,
     options as visual_catalog_options,
     pages_for,
     preset,
@@ -263,15 +264,90 @@ def prepare(t, body, db, *, confirming=False):
     card = original.copy()
     require(not forbidden(t.source_message), "Запрос запрещён.")
     auto_resolved = None
+    auto_visual_edits = None
     if confirming and not visual_selected and not body.anchor and not structured and body.operation == "label":
-        combined_text = " ".join(
+        site_files = live(t.project.slug)
+        site_pages = pages_for(site_files)
+        raw_page = " ".join(body.page.split())
+        selected_page_files: list[str] = []
+        if raw_page.casefold() in ("все страницы", "весь сайт", "все"):
+            selected_page_files = list(site_pages.keys())
+        elif raw_page:
+            for token in re.split(r"[,;]+", raw_page):
+                tok = token.strip()
+                if not tok:
+                    continue
+                norm = normalize_page(tok)
+                matched = next(
+                    (
+                        fname
+                        for fname, title in site_pages.items()
+                        if fname.casefold() == tok.casefold()
+                        or title.casefold() == tok.casefold()
+                        or (norm == "каталог" and fname == "index.html")
+                        or (norm == "запись" and fname == "signup.html")
+                    ),
+                    None,
+                )
+                if matched and matched not in selected_page_files:
+                    selected_page_files.append(matched)
+        body_desc = " ".join(
             part.strip()
-            for part in (body.page, body.change, body.expected_result, body.before, body.after)
+            for part in (body.change, body.expected_result, body.before, body.after)
             if part and part.strip()
         )
+        combined_text = " ".join(
+            part
+            for part in (
+                selected_page_files[0] if len(selected_page_files) == 1 else body.page.strip(),
+                body_desc,
+            )
+            if part
+        )
         if combined_text:
-            site_files = live(t.project.slug)
-            if t.project.slug == "open-city":
+            if len(selected_page_files) > 1:
+                single_probe = f"{selected_page_files[0]} {body_desc}".strip()
+                tool = quick_tool(single_probe)
+                if tool != "ask":
+                    planned = plan_visual(
+                        site_files,
+                        tool,
+                        single_probe,
+                        "",
+                        {},
+                        {},
+                        existing_checks=body.acceptance_checks,
+                    )
+                    probe_card = planned.get("card") if planned else None
+                    if probe_card and probe_card.get("visual", {}).get("effect") in ("background", "text", "frame", "background-image"):
+                        lessons = lesson_pages(site_files)
+                        page_refs: list[str] = []
+                        for fname in selected_page_files:
+                            if fname == "lesson.html" and lessons:
+                                page_refs.extend(f"lesson.html?id={item['id']}" for item in lessons)
+                            else:
+                                page_refs.append(fname)
+                        first_body = next(
+                            (it for it in targets(site_files, selected_page_files[0]) if it["selector"] == "body"),
+                            None,
+                        )
+                        if first_body:
+                            edit_visual = Visual(
+                                target=first_body["id"],
+                                revision=probe_card["visual"]["revision"],
+                                effect=probe_card["visual"]["effect"],
+                            )
+                            auto_visual_edits = [
+                                VisualEdit(
+                                    visual=edit_visual,
+                                    page=site_pages[selected_page_files[0]],
+                                    before=probe_card["before"],
+                                    after=probe_card["after"],
+                                    pages=page_refs,
+                                )
+                            ]
+                            auto_resolved = probe_card
+            if not auto_resolved and t.project.slug == "open-city":
                 auto_resolved = catalog_edit(combined_text, catalog_caption(), body.before, body.after)
             if not auto_resolved:
                 tool = quick_tool(combined_text)
@@ -287,7 +363,17 @@ def prepare(t, body, db, *, confirming=False):
                     )
                     if planned and planned.get("card"):
                         auto_resolved = planned["card"]
-    if auto_resolved:
+    if auto_visual_edits and auto_resolved:
+        body = body.model_copy(update={
+            "operation": "visual",
+            "visual": None,
+            "visual_edits": auto_visual_edits,
+            "page": body.page.strip() or auto_resolved["page"],
+            "before": body.before.strip() or auto_resolved["before"],
+            "after": body.after.strip() or auto_resolved["after"],
+        })
+        visual_selected = True
+    elif auto_resolved:
         if auto_resolved.get("operation") == "visual" and auto_resolved.get("visual"):
             body = body.model_copy(update={
                 "operation": "visual",
