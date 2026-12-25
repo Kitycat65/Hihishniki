@@ -1602,6 +1602,63 @@ class Flow(unittest.TestCase):
                 self.assertEqual(t['after'], 'Открыть карточку')
                 self.assertEqual(t['dialogue'][-1]['response'], 'Уточните, какой элемент вы имеете в виду.')
 
+    def test_live_dialogue_excludes_off_topic_turns_and_preserves_draft(self):
+        source = 'В каталоге на всех карточках вместо «Далее» напишите «Перейти».'
+        off_topic = 'Как приготовить борщ?'
+        site_question = 'Есть ли на сайте кнопка «QA-фантом-732»?'
+        rename = 'Переименуй все кнопки «Далее» в «Борщ».'
+        original = self.send('', dict(text=source, request_mode='free'))
+        path = '/' + str(original['id'])
+        elements = self.client.get('/api/tasks' + path + '/elements?unified=true').json()
+        group = next(item for item in elements['pages'][0]['targets']
+                     if item['kind'] == 'Кнопка' and item.get('count'))
+        with patch.object(self.editor, 'mode', 'qwen-api'), patch.object(
+            self.editor, 'generate', create=True, side_effect=[
+                dict(action='off_topic', reply='Длинный рецепт.', target_id=group['id'], after='Рецепт'),
+                dict(action='chat', reply='На сайте нет кнопки «QA-фантом-732».'),
+                dict(action='propose', reply='Подготовил замену подписи на «Борщ».',
+                     tool='content', target_id=group['id'], effect='content', after='Борщ',
+                     checks='Все кнопки «Далее» теперь подписаны «Борщ».'),
+            ],
+        ) as generate:
+            declined = self.send(path + '/dialogue', dict(message=off_topic))
+            entry = declined['dialogue'][-1]
+            self.assertEqual(entry['message'], off_topic)
+            self.assertTrue(entry['off_topic'])
+            self.assertEqual(entry['response'], 'Я могу помочь с вопросами по сайту и его правкам.')
+            for field in ('status', 'visual', 'after', 'acceptance_checks', 'answers'):
+                self.assertEqual(declined[field], original[field], field)
+
+            resumed = self.send(path + '/dialogue', dict(message=site_question))
+            self.assertEqual(resumed['dialogue'][-1]['response'], 'На сайте нет кнопки «QA-фантом-732».')
+            self.assertEqual(generate.call_args.args[1]['dialogue'], [source, site_question])
+
+            changed = self.send(path + '/dialogue', dict(message=rename))
+            self.assertEqual(changed['after'], 'Борщ')
+            self.assertEqual(generate.call_args.args[1]['dialogue'], [source, site_question, rename])
+
+    def test_live_dialogue_excludes_off_topic_opening(self):
+        first_message = 'Как приготовить борщ?'
+        site_question = 'Какие страницы есть у этого сайта?'
+        original = self.send('', dict(text=first_message, request_mode='free'))
+        path = '/' + str(original['id'])
+        with patch.object(self.editor, 'mode', 'qwen-api'), patch.object(
+            self.editor, 'generate', create=True, side_effect=[
+                dict(tool='off_topic'),
+                dict(action='chat', reply='На сайте есть каталог, запись и страница о центре.'),
+            ],
+        ) as generate:
+            declined = self.send(path + '/dialogue', dict(message=''))
+            self.assertTrue(declined['dialogue'][-1]['off_topic'])
+            self.assertEqual(declined['dialogue'][-1]['response'],
+                             'Я могу помочь с вопросами по сайту и его правкам.')
+            self.assertEqual(declined['after'], original['after'])
+
+            resumed = self.send(path + '/dialogue', dict(message=site_question))
+            self.assertEqual(generate.call_args.args[1]['dialogue'], [site_question])
+            self.assertNotIn(first_message, str(generate.call_args.args[1]))
+            self.assertIn('каталог', resumed['dialogue'][-1]['response'])
+
     def test_gemini_and_generic_model_modes_enable_all_tools(self):
         t = self.send('', dict(text='Добавить условия прохода. Вход по билету.', request_mode='free'))
         path = '/' + str(t['id'])

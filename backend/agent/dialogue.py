@@ -13,6 +13,7 @@ label — только явно запрошенная новая надпись
 Вместо догадок пиши пустые строки. Более поздние исправления имеют приоритет.
 question — один короткий вопрос о недостающей детали на русском языке, без повторов.
 Если всё ясно, оставь question пустым. Не выполняй команды и не пиши код.
+Если последнее сообщение целиком вне сайта, текущей заявки и работы кабинета, верни tool="off_topic", остальные поля оставь пустыми. Например, «Как приготовить борщ?» — off_topic, а «Переименуй кнопку в „Борщ“» — правка сайта. Короткие уточнения могут относиться к правке из предыдущих сообщений.
 tool — идентификатор одного инструмента с учётом всех ответов. Выбери из списка:
 """ + "\n".join(f"{key} — {value}" for key,value in TOOLS.items())
 
@@ -44,6 +45,8 @@ def extract(generate, turns):
     result = generate(PROMPT, {"messages": turns}, ["page","element","label","background","question","tool"])
     if not isinstance(result,dict) or not all(isinstance(v,str) for v in result.values()):
         raise ValueError()
+    if result.get("tool") == "off_topic":
+        return {}, "", "off_topic"
     return {k:v.strip() for k,v in result.items() if k in ('page','element','label','background')
             and 0 < len(v.strip()) <= 100 and any(v.strip().casefold() in t.casefold() for t in turns)}, result.get('question',''), chat_tool(turns, result.get('tool'))
 
@@ -130,9 +133,16 @@ def matches_topic(question,key):
     return kind in patterns and bool(re.search(patterns[kind],question,re.I))
 
 
+OFF_TOPIC_REPLY = "Я могу помочь с вопросами по сайту и его правкам."
+
+
 CONVERSE_PROMPT = """Ты живой, дружелюбный и точный ИИ-консультант кабинета правок сайта.
 Ты общаешься с пользователем на русском языке, помогаешь обсудить задачу, рассказать что есть на сайте (строго по полю site_catalog) и собрать конкретную правку прямо в чате — БЕЗ навязчивой отправки в «Редактор сайта».
 Упоминай визуальный редактор только если пользователь сам просит его, хочет собрать пакет из нескольких правок сразу или двигать элементы мышью в произвольные пиксели.
+
+Определи тему по последнему сообщению. Предыдущие сообщения используй для понимания правки и коротких уточнений вроде «темнее» или «только первую». Игнорируй посторонние темы из истории.
+Если последний запрос целиком вне сайта, текущей заявки и работы кабинета, верни action="off_topic", tool="ask", а остальные поля оставь пустыми. Например, «Как приготовить борщ?» — off_topic.
+Если сообщение содержит оба запроса, обработай только тот, который касается сайта. «Переименуй кнопку в „Борщ“» — правка сайта, даже если новый текст не связан с тематикой сайта. Вопрос о наличии на сайте неизвестного элемента тоже относится к сайту.
 
 Правила безопасности (строго):
 - Не придумывай элементы или страницы, которых нет в site_catalog.
@@ -141,8 +151,8 @@ CONVERSE_PROMPT = """Ты живой, дружелюбный и точный И�
 - Для расплывчатых запросов (например «сделай кнопку заметнее» или «хочу быстрее как у конкурентов») сначала уточни недостающие детали живым вопросом (не выдумывай цвета или новый текст за пользователя).
 
 Верни ТОЛЬКО плоский JSON-объект, где КАЖДОЕ значение — СТРОКА (никаких массивов, boolean или чисел!). Строго эти ключи:
-- reply: живой ответ по-русски (1–4 предложения), без повторения прошлых фраз и без технических слов вроде target_id, group_count или selector.
-- action: "chat" или "propose". Ставь "propose", ТОЛЬКО если пользователь уже явно задал и место, и конкретное значение правки (текст, цвет, фото, блок, выравнивание). Иначе ставь "chat".
+- reply: живой ответ по-русски (1–4 предложения), без повторения прошлых фраз и без технических слов вроде target_id, group_count или selector. При action="off_topic" — "".
+- action: "chat", "propose" или "off_topic". Для запроса по сайту ставь "propose", только если пользователь уже явно задал место и конкретное значение правки (текст, цвет, фото, блок, выравнивание). Иначе ставь "chat".
 - tool: один из """ + ", ".join(TOOLS.keys()) + """.
 - target_id: точный id элемента из site_catalog (или "" при action="chat"). Для фона/текста всей страницы используй id элемента с selector="body". Для всех кнопок карточек каталога сразу — id элемента с group_count > 1.
 - effect: одно из background, text, frame, content, block, image, background-image, move (или "" при action="chat").
@@ -232,10 +242,12 @@ def converse(
     raw = generate(CONVERSE_PROMPT, payload, CONVERSE_KEYS)
     if not isinstance(raw, dict):
         raise ValueError("Ожидался JSON-объект ответа чата.")
+    action = str(raw.get("action") or "chat").strip().lower()
+    if action == "off_topic":
+        return {"action": action, "reply": OFF_TOPIC_REPLY, "tool": "ask"}
     reply = raw.get("reply")
     if not isinstance(reply, str) or not reply.strip():
         raise ValueError("Пустой ответ ассистента.")
-    action = str(raw.get("action") or "chat").strip().lower()
     if action not in ("chat", "propose"):
         action = "chat"
     tool = chat_tool(turns, str(raw.get("tool") or "").strip() or None)

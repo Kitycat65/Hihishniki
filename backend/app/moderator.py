@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent.dialogue import (
     BLOCK_QUESTIONS,
+    OFF_TOPIC_REPLY,
     build_site_catalog,
     chat_tool,
     converse,
@@ -651,14 +652,18 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                 require(False, "Напишите осмысленный ответ (текст, название элемента или цвет), а не знак препинания.")
             if state["after"] and reply.casefold().strip(" .!") in ("да","ок","окей","подтверждаю","согласен","сделай","запускай"):
                 require(False,"Используйте кнопку подтверждения под описанием правки. Черновик пока не запускался.")
-            turns=[task.source_message]+[e["message"] for e in history if e["message"]]
+            relevant_history = [entry for entry in history if not entry.get("off_topic")]
+            source_off_topic = bool(history and history[0].get("off_topic") and not history[0]["message"])
+            turns = [] if source_off_topic else [task.source_message]
+            turns.extend(entry["message"] for entry in relevant_history if entry["message"])
             if reply:
                 turns.append(reply)
+            first_turn = turns[0] if turns else ""
             last_rejection = next(
                 (a["comment"] for a in reversed(state["attempts"]) if a.get("decision") == "rejected" and a.get("comment")),
                 "",
             )
-            previous=history[-1]["key"] if history else ""
+            previous = relevant_history[-1]["key"] if relevant_history else ""
             custom=any(e.event_type=="questions_edited" for e in task.audit_logs)
             prior = {}
             if state["auto_planned"]:
@@ -745,7 +750,9 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                         event(db, t, "dialogue", "Уточнение в свободном режиме.", message=reply, key="", response=conv["reply"], mode=editor.mode, tool=conv["tool"])
                         event(db, t, "draft_saved", "Подготовка карточки по диалогу.", card=resolved_card)
                     else:
-                        event(db, t, "dialogue", "Уточнение в свободном режиме.", message=reply, key="", response=conv["reply"], mode=editor.mode, tool=conv["tool"])
+                        event(db, t, "dialogue", "Уточнение в свободном режиме.",
+                              message=reply, key="", response=conv["reply"], mode=editor.mode, tool=conv["tool"],
+                              **({"off_topic": True} if conv["action"] == "off_topic" else {}))
                     db.commit()
                     return status(t)
 
@@ -774,10 +781,18 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         tool = chat_tool(turns)
         if not photo and editor.mode!="test":
             try:
-                facts,suggestion,tool=extract(editor.generate,[turns[0],*turns[1:][-10:]])
+                facts,suggestion,tool=extract(editor.generate,[first_turn,*turns[1:][-10:]])
                 mode=editor.mode
             except Exception:
                 mode="fallback"
+        if tool == "off_topic":
+            with write, SessionLocal() as db:
+                t = tasks._get_task_or_404(db, tid)
+                require(t.status == "draft" and status(t)["journal"][-1]["id"] == version)
+                event(db, t, "dialogue", "Сообщение вне темы правки.",
+                      message=reply, key="", response=OFF_TOPIC_REPLY, mode=mode, tool="ask", off_topic=True)
+                db.commit()
+                return status(t)
         # Work from one read-only snapshot, without holding the write lock during inference.
         if prior:
             tool = prior["tool"]
@@ -785,7 +800,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
         if photo:
             files = live(slug)
             require(photo in images(files), "Фото не найдено в библиотеке этого сайта.")
-            location = " ".join(filter(None, (prior.get("photo_location") or prior.get("location") or turns[0], reply)))
+            location = " ".join(filter(None, (prior.get("photo_location") or prior.get("location") or first_turn, reply)))
             planned = plan_photo(files, photo, location, existing_checks=state["acceptance_checks"])
             tool = "image"
         elif generic and tool!="ask" and not (state["training"] and tool in ("style","content")
@@ -796,7 +811,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                 require(state["visual"]["revision"]==snapshot_hash(files),
                         "Сайт изменился. Повторно выберите элемент в редакторе.")
             try:
-                planned = plan_visual(files,tool,turns[0],reply,prior,facts,
+                planned = plan_visual(files,tool,first_turn,reply,prior,facts,
                                       editor.generate if editor.mode!="test" else None,
                                       existing_checks=state["acceptance_checks"])
             except Blocked:
@@ -867,13 +882,15 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                         event(db, t, "dialogue", "Уточнение в свободном режиме.", message="", key="", response=conv["reply"], mode=editor.mode, tool=conv["tool"])
                         event(db, t, "draft_saved", "Подготовка карточки по диалогу.", card=resolved_card)
                     else:
-                        event(db, t, "dialogue", "Уточнение в свободном режиме.", message="", key="", response=conv["reply"], mode=editor.mode, tool=conv["tool"])
+                        event(db, t, "dialogue", "Уточнение в свободном режиме.",
+                              message="", key="", response=conv["reply"], mode=editor.mode, tool=conv["tool"],
+                              **({"off_topic": True} if conv["action"] == "off_topic" else {}))
                     db.commit()
                     return status(t)
         fallback_response = None
         if planned and not planned.get("card"):
             raw_question = planned.get("question", "")
-            prev_resp = history[-1]["response"] if history else ""
+            prev_resp = relevant_history[-1]["response"] if relevant_history else ""
             if not photo and raw_question == prev_resp:
                 fallback_response = (
                     "Не удалось автоматически сопоставить элемент. "
