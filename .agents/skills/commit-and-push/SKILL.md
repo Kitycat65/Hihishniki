@@ -1,20 +1,20 @@
 ---
 name: commit-and-push
-description: Быстрый и экономный по токенам коммит и пуш правок в Git (Conventional Commits, проверка секретов, rebase, 1 команда PowerShell). Использовать при запросах «коммитим», «пушим», «залей в main».
+description: Fast, low-token Git commit and push workflow (Conventional Commits, secret check, rebase, single PowerShell command). Use when asked to commit or push to main.
 ---
 
 # Commit & Push (low-token)
 
-Выполняй за **один** вызов `run_command` без лишних шагов и перепроверок.
+Execute in a **single** `run_command` call without redundant re-checks.
 
-1. **Безопасность:** проверь `git status -s`; никогда не добавляй `.env`, `.deploy.env`, `*.db`, `*.sqlite`, `dist/`, `node_modules/`, `.venv/`, `.vs/`, `.worktrees/`.
-2. **Индексация:** добавляй только файлы текущей задачи (`git add <paths>`), не используй слепой `git add -A` при наличии посторонних untracked-файлов.
-3. **Не перезапускай тесты**, если `lint`/`build`/тесты уже пройдены на текущем diff без последующих правок.
-4. **Одна команда из корня репозитория (Windows PowerShell 5.1 — без `&&`, проверка `$LASTEXITCODE`; всегда с телом коммита через второй `-m`):**
+1. **Security:** check `git status -s`; never stage `.env`, `.deploy.env`, `*.db`, `*.sqlite`, `dist/`, `node_modules/`, `.venv/`, `.vs/`, or `.worktrees/`.
+2. **Staging:** stage only the task's files (`git add <paths>`); avoid blind `git add -A` when unrelated untracked files exist.
+3. **Do not re-run tests** if `lint`/`build`/tests already passed on the exact current diff with no subsequent edits.
+4. **Single command from repo root (Windows PowerShell 5.1 — no `&&`, check `$LASTEXITCODE`; always include a commit body via a second `-m`):**
    ```powershell
-   git add <files>; git commit -m "<type>(<scope>): <короткий заголовок> (T-XX)" -m "- <что изменено и зачем>`n- <ключевые детали/файлы>`n- Проверка: <lint/build/tests>"; $c=$LASTEXITCODE; if ($c -eq 0) { git pull --rebase origin main; $r=$LASTEXITCODE; if ($r -eq 0) { git push origin main; $p=$LASTEXITCODE } else { $p=-1 } } else { $r=-1; $p=-1 }; Write-Host "EXIT: c=$c r=$r p=$p"; git log -1 --oneline
+   git add <files>; git commit -m "<type>(<scope>): <short title> (T-XX)" -m "- <what changed and why>`n- <key details/files>`n- Verified: <lint/build/tests>"; $c=$LASTEXITCODE; if ($c -eq 0) { git pull --rebase origin main; $r=$LASTEXITCODE; if ($r -eq 0) { git push origin main; $p=$LASTEXITCODE } else { $p=-1 } } else { $r=-1; $p=-1 }; Write-Host "EXIT: c=$c r=$r p=$p"; git log -1 --oneline
    ```
-5. **Формат сообщения коммита:**
-   - **Заголовок:** Conventional Commits (`feat`, `fix`, `refactor`, `docs`, `chore`) до ~72 символов; при наличии номера задачи из Discord добавляй `(T-XX)` в конец.
-   - **Описание (обязательно, второй `-m`):** 2–4 коротких пункта на русском (`- ...`): суть изменений, причина/эффект для пользователя и результат проверки (`lint`, `build`, тесты). Без воды и без секретов.
-6. **Ответ пользователю:** максимум 2 строки — короткий SHA, заголовок коммита и ссылка на изменённые файлы. Без повторного пересказа diff.
+5. **Commit message format:**
+   - **Subject:** Conventional Commits (`feat`, `fix`, `refactor`, `docs`, `chore`), max ~72 chars; append `(T-XX)` if tied to a Discord task.
+   - **Body (mandatory, second `-m`):** 2–4 concise bullets (`- ...`) covering the change, user impact, and verification results (`lint`, `build`, tests). No fluff, no secrets.
+6. **Reply to user:** at most 2 lines — short SHA, commit subject, and links to changed files. Do not re-summarize the diff.

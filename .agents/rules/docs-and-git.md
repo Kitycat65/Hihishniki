@@ -4,9 +4,9 @@ globs: "**/AGENTS.md, CLAUDE.md, README.md, docs/**/*.md, .agents/**, .github/wo
 description: Documentation synchronization, Git hygiene, and repository structure rules
 ---
 
-При работе с документацией, правилами или CI:
+When editing documentation, rules, or CI:
 
-- Всегда держите `AGENTS.md`, локальные `*/AGENTS.md` и `docs/agents/` синхронными с фактическими путями файлов и контрактами API.
-- Не дублируйте подробные детали бэкенда в корневом `AGENTS.md` — корневой файл остаётся компактным маршрутизатором.
-- Никогда не добавляйте в документацию или коммиты реальные ключи API, пароли SSH, файлы `.env` / `.deploy.env` или личные ссылки с `#<access_token>`.
-- Не коммитьте мусор IDE (`.vs/`, `.idea/`) и временные директории (`.worktrees/`, `dist/`, `backend/.venv/`).
+- Always keep `AGENTS.md`, local `*/AGENTS.md`, and `docs/agents/` synchronized with actual file paths and API contracts.
+- Keep root `AGENTS.md` as a concise context router — do not duplicate detailed backend/frontend rules there.
+- Never commit real API keys, SSH passwords, `.env` / `.deploy.env` files, or private `#<access_token>` URLs into docs or Git.
+- Never commit IDE clutter (`.vs/`, `.idea/`) or build/runtime directories (`.worktrees/`, `dist/`, `backend/.venv/`).

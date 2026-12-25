@@ -1,21 +1,21 @@
 ---
 name: add-endpoint
-description: Пошаговая процедура безопасного добавления нового API-эндпоинта в кабинет «Открытый город».
+description: Step-by-step procedure for safely adding a new API endpoint to the Open City cabinet.
 ---
 
-# Добавление API-эндпоинта
+# Add API Endpoint
 
-1. **Определите место:**
-   - Эндпоинты уровня проекта (`/api/projects/{project_key}/*`) добавляйте в `backend/app/routers/projects.py` и регистрируйте в `backend/app/moderator.py::create_app` (только выбранные маршруты пробрасываются в авторизованный кабинет).
-   - Эндпоинты жизненного цикла задачи (`/api/tasks/{tid}/*`) добавляйте в `backend/app/moderator.py::create_app`.
-2. **Валидация и безопасность:**
-   - Опишите входную Pydantic-модель с `model_config = ConfigDict(extra="forbid")` и явными `max_length` / `Literal`.
-   - Любую мутацию БД или GitSandbox оборачивайте в `with write, SessionLocal() as db:`.
-   - Проверьте, что middleware `guard` автоматически защищает маршрут (`x-mvp` + `Host`/`Origin`).
-   - Не передавайте в LLM содержимое файлов сайта до подтверждения карточки (`handover_rule`).
-3. **Фронтенд и документация:**
-   - Добавьте типизированный вызов в `src/shared/api.ts` (только относительный путь `/api/...`, без `127.0.0.1`).
-   - Опишите новый эндпоинт в `docs/agents/api-contracts.md`.
-4. **Тесты:**
-   - Добавьте интеграционный тест в `backend/tests/test_mvp.py` (или отдельный `test_*.py` с изоляцией `detach_app` + `engine.dispose`).
-   - Прогоните `cd backend && python -m unittest discover -s tests -p "test_*.py"` и `npm run lint && npm run build`.
+1. **Choose the right file:**
+   - Project-level endpoints (`/api/projects/{project_key}/*`) belong in `backend/app/routers/projects.py` and must be registered in `backend/app/moderator.py::create_app` (only selected routes are exposed in the authenticated cabinet).
+   - Task-lifecycle endpoints (`/api/tasks/{tid}/*`) belong in `backend/app/moderator.py::create_app`.
+2. **Validation & security:**
+   - Define an input Pydantic model with `model_config = ConfigDict(extra="forbid")` and explicit `max_length` / `Literal` constraints.
+   - Wrap any DB or GitSandbox mutation in `with write, SessionLocal() as db:`.
+   - Verify the `guard` middleware automatically protects the route (`x-mvp` + `Host`/`Origin`).
+   - Never send raw site files to an LLM before card confirmation (`handover_rule`).
+3. **Frontend & docs:**
+   - Add a typed API call in `src/shared/api.ts` (relative `/api/...` path only — never hardcode `127.0.0.1`).
+   - Document the new endpoint in `docs/agents/api-contracts.md`.
+4. **Tests:**
+   - Add an integration test in `backend/tests/test_mvp.py` (or a dedicated `test_*.py` using `detach_app` + `engine.dispose` isolation).
+   - Run `cd backend && python -m unittest discover -s tests -p "test_*.py"` and `npm run lint && npm run build`.

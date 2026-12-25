@@ -1,32 +1,32 @@
-# Тестирование и проверка проекта
+# Testing & Verification Guide
 
-Перед любым PR или деплоем на Orange Pi проверяйте все контуры, затронутые вашими изменениями.
+Before any PR or Orange Pi deployment, verify every layer touched by your changes.
 
-## 1. Фронтенд (ESLint + TypeScript + Vite)
+## 1. Frontend (ESLint + TypeScript + Vite)
 
-Из корня репозитория:
+From the repository root:
 ```sh
 npm run lint
 npm run build
 ```
-Оба шага должны завершиться с кодом `0` (0 ошибок и 0 предупреждений ESLint).
+Both commands must exit with code `0` (0 ESLint errors and warnings).
 
-## 2. Юнит- и интеграционные тесты бэкенда (`unittest`)
+## 2. Backend Unit & Integration Tests (`unittest`)
 
-Из каталога `backend/`:
+From `backend/`:
 ```sh
-# Основной набор (139 тестов: API, GitSandbox, визуальный редактор, T3 форма, T7/off_topic, переключение живых моделей, откаты, безопасность)
+# Main suite (API, GitSandbox, visual editor, strict mode & dynamic questions, T3 form, T7/off_topic, live-model switching, rollbacks, security)
 python -m unittest discover -s tests -p "test_*.py" -v
 
-# Тесты ИИ-агента (19 тестов: валидация карточек, JSON-транспорт, демо)
+# AI agent suite (card validation, JSON transport, demo scenarios)
 python -m unittest discover -s agent/tests -p "test_*.py" -v
 ```
 
-> На Windows без режима разработчика (Developer Mode) тест `agent/tests/test_agent.py::test_symlink` автоматически пропускается (`skipTest` при `WinError 1314`). В GitHub Actions CI (Ubuntu) проходят 100% тестов обоих наборов.
+> On Windows without Developer Mode, `agent/tests/test_agent.py::test_symlink` auto-skips (`skipTest` on `WinError 1314`). In GitHub Actions CI (Ubuntu), 100% of tests pass.
 
-## 3. Быстрые QA юнит-тесты и синтаксис превью-скриптов (Node.js)
+## 3. Fast QA Unit Tests & Preview Script Syntax (Node.js)
 
-Из корня репозитория:
+From the repository root:
 ```sh
 node --test qa/attempt-comparison/compare.test.mjs
 node --test qa/customer-report/logic.mjs
@@ -35,13 +35,13 @@ node --check backend/app/preview_scripts/compare.js
 node --check backend/app/preview_scripts/measure.js
 ```
 
-## 4. Проверка лаунчера и окружения
+## 4. Launcher & Environment Check
 
 ```sh
 python run.py --check
 ```
 
-## 5. E2E smoke-тест (Playwright, при необходимости)
+## 5. E2E Smoke Test (Playwright, optional)
 
 ```sh
 node qa/smoke.cjs --edge
@@ -49,6 +49,6 @@ node qa/smoke.cjs --edge
 
 ## 6. GitHub Actions CI (`.github/workflows/ci.yml`)
 
-Запускается автоматически на каждый `push` и `pull_request` в `main`:
-1. `frontend`: `npm ci` → `npm run lint` → `npm run build` → `node --test qa/attempt-comparison/compare.test.mjs` → `node --test qa/customer-report/logic.mjs` → `node --check backend/app/preview_scripts/{picker,compare,measure}.js`
-2. `backend`: сборка `dist/` → `pip install -r backend/requirements.txt` → `python run.py --check` → `unittest discover -s tests` → `unittest discover -s agent/tests`
+Runs automatically on every `push` and `pull_request` to `main`:
+1. `frontend`: `npm ci` -> `npm run lint` -> `npm run build` -> `node --test qa/attempt-comparison/compare.test.mjs` -> `node --test qa/customer-report/logic.mjs` -> `node --check backend/app/preview_scripts/{picker,compare,measure}.js`
+2. `backend`: build `dist/` -> `pip install -r backend/requirements.txt` -> `python run.py --check` -> `unittest discover -s tests` -> `unittest discover -s agent/tests`

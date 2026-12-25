@@ -4,12 +4,12 @@ globs: src/**/*.ts, src/**/*.tsx, src/**/*.css
 description: Frontend Feature-First layout, dual theme tokens, unified preview viewport, animations, and ESLint rules
 ---
 
-При работе с файлами в `src/` обязательно соблюдайте правила из `src/AGENTS.md`:
+When editing files under `src/`, strictly follow `src/AGENTS.md`:
 
-- Все цвета в CSS/TSX пишите через `var(--theme-..., #dark-fallback)` из `src/styles/theme.css`. Светлая тема проекта — бирюзовая (`--theme-accent: #006a5f`), поэтому никаких захардкоженных тёмных или оранжевых hex-цветов!
-- Окна предпросмотра (`VisualPicker`, `PreviewPair`, `TaskBoard`) обязаны использовать общий `src/shared/previewViewport.ts` (`1280px` по умолчанию).
-- В `VisualPicker.tsx` держите `iframe` смонтированным между вкладками (`key={pageRef(currentPage)}`, не по `mode`), разделяйте черновики по режимам и не возвращайте дублирующие legacy-вкладки в тулбар (только 6 универсальных инструментов).
-- Новые фичи кладите в `src/features/<domain>/`, общие утилиты/хуки — в `src/shared/`, глобальные стили — в `src/styles/`.
-- Все CSS-анимации оборачивайте в `@media (prefers-reduced-motion: no-preference)`. У `dialog.tasks-drawer` внутри `@supports (transition-behavior: allow-discrete)` сохраняйте `z-index: 1100`.
-- Не вызывайте `setState` синхронно в теле `useEffect` (требование `react-hooks/set-state-in-effect`).
-- При переносе модулей проверяйте импорты в `qa/` и прогоняйте `npm run lint && npm run build && node --test qa/attempt-comparison/compare.test.mjs && node --test qa/customer-report/logic.mjs`.
+- Express all CSS/TSX colors via `var(--theme-..., #dark-fallback)` from `src/styles/theme.css`. The light theme is teal (`--theme-accent: #006a5f`) — never hardcode dark or orange hex colors.
+- All preview panes (`VisualPicker`, `PreviewPair`, `TaskBoard`) must share `src/shared/previewViewport.ts` (`1280px` default).
+- In `VisualPicker.tsx`, keep the `iframe` mounted across tab switches (`key={pageRef(currentPage)}`, never key by `mode`), keep drafts separated per mode, reset page scope on page switch, and keep exactly 6 universal toolbar tools (no legacy duplicate tabs).
+- Place new features under `src/features/<domain>/`, shared utilities/hooks under `src/shared/`, and global styles under `src/styles/`.
+- Wrap all CSS animations in `@media (prefers-reduced-motion: no-preference)`. Keep `z-index: 1100` on `dialog.tasks-drawer` inside `@supports (transition-behavior: allow-discrete)`.
+- Never call `setState` synchronously inside a `useEffect` body (`react-hooks/set-state-in-effect`).
+- When moving modules, check `qa/` imports and run `npm run lint && npm run build && node --test qa/attempt-comparison/compare.test.mjs && node --test qa/customer-report/logic.mjs`.

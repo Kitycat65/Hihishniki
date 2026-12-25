@@ -1,6 +1,6 @@
-# Архитектура системы «Открытый город»
+# System Architecture ("Open City")
 
-## 1. Высокоуровневая схема
+## 1. High-Level Diagram
 
 ```text
 [Browser / React 19 SPA (dist/)]
@@ -12,38 +12,38 @@
    ├── SQLite (SQLAlchemy): Project, Task, Attempt, AuditLog, ArchivedChat
    ├── Visual Compiler (app/services/visual.py + placement.py)
    ├── Agent Bridge & Checked Runner (app/services/checked.py)
-   │      └── Editors (backend/agent/editors.py): Test / Ollama / Qwen ТУСУР / Gemini API
+   │      └── Editors (backend/agent/editors.py): Test / Ollama / Qwen TUSUR / Gemini API
    └── GitSandbox (app/services/git_sandbox.py)
           ├── storage/projects/<slug>   (live Git repo)
-          ├── storage/staging/<id>      (изолированные staging-клоны)
-          └── storage/originals/<slug>  (исходный снимок)
+          ├── storage/staging/<id>      (isolated staging clones)
+          └── storage/originals/<slug>  (original snapshot)
 ```
 
-## 2. Жизненный цикл правки (Human-in-the-loop)
+## 2. Edit Lifecycle (Human-in-the-loop)
 
-1. **Draft (`POST /api/tasks`)**: создаётся задача из свободного чата (живой диалог `converse()` по код-фри каталогу `build_site_catalog()` с фильтрацией `off_topic`) или строгой формы (инженерный бланк с обязательными критериями); при необходимости запускается диалог уточнения (`/dialogue`, `/clarify`, `/questions`) или открывается интерактивный редактор (`VisualPicker`).
-2. **Confirm (`POST /api/tasks/{id}/confirm`)**: модератор явно подтверждает границы правки (файлы, ожидаемый результат, критерии приёмки). Без `human_confirmed == True` и при наличии `forbidden()` или открытых вопросов запуск агента невозможен (`handover_rule`).
-3. **Run → Staging (`POST /api/tasks/{id}/run`)**:
-   - Для одиночных, текстовых, стилевых и формовых (`operation="form"`, `signup.html`) правок вызывается выбранный `Editor` (возвращает только плоский JSON, без доступа к ФС и Git). Переключение между живыми моделями (`Qwen ТУСУРа`, `Gemini API`, `Ollama`) работает на едином хранилище (`unified-live` / `defense-live`) через `modes_compatible()`, а `test` остаётся изолированным.
-   - Для пакетного списка `visual_edits` сервер детерминированно компилирует подтверждённый пакет (`compile_visual_batch`).
-   - Результат материализуется в изолированный staging-клон, сверяется с `check_card` и сохраняется как `Attempt` в статусе `review`.
-4. **Review (`POST /api/tasks/{id}/{attempt_id}/review`)**: генерируются автоматические проверки, diff кода и URL для синхронного сравнения «Было / Стало» (`PreviewPair` + `compare.js`).
+1. **Draft (`POST /api/tasks`)**: a task is created in Free mode (live `converse()` chat over code-free `build_site_catalog()` with `off_topic` filtering) or Strict mode (engineering spec card with mandatory acceptance criteria, strict-mode AI chat, dynamic clarifying questions via `agent/questions.py`, direct card filling, and full visual-editor support); moderators can refine via `/dialogue`, `/clarify`, `/questions`, or `VisualPicker`.
+2. **Confirm (`POST /api/tasks/{id}/confirm`)**: the moderator explicitly confirms edit boundaries (files, expected result, acceptance criteria). Execution is blocked without `human_confirmed == True` or whenever `forbidden()` or unresolved critical questions exist (`handover_rule`).
+3. **Run -> Staging (`POST /api/tasks/{id}/run`)**:
+   - For text, style, single-target, and form (`operation="form"`, `signup.html`) edits, the selected `Editor` returns flat JSON only (no filesystem or Git access). Live models (`Qwen TUSUR`, `Gemini API`, `Ollama`) share unified storage (`unified-live` / `defense-live`) via `modes_compatible()`, while `test` stays isolated.
+   - For batched `visual_edits`, the server deterministically compiles the confirmed batch (`compile_visual_batch`).
+   - Output is materialized into an isolated staging clone, checked by `check_card`, and stored as an `Attempt` in `review` state.
+4. **Review (`POST /api/tasks/{id}/{attempt_id}/review`)**: generates automated checks, code diff, and URLs for synchronized Before / After comparison (`PreviewPair` + `compare.js`).
 5. **Accept / Reject / Rollback**:
-   - `accept` атомарно применяет staging-патч в `live`-репозиторий одним Git-коммитом (для мультифайловых правок требует `reviewed_files`).
-   - `reject` возвращает задачу в `draft` с замечанием модератора.
-   - `rollback/preview` + `rollback/confirm` выполняют двухшаговый выборочный откат (`git revert`) с предварительным просмотром.
+   - `accept` atomically applies the staging patch to the `live` repository in one Git commit (requires `reviewed_files` for multi-file edits).
+   - `reject` returns the task to `draft` with moderator feedback.
+   - `rollback/preview` + `rollback/confirm` perform a two-step selective revert (`git revert`) with preview.
 
-## 3. Безопасность предпросмотра
+## 3. Preview Security
 
-- `live` и `staging` отдаются через `/view/{random_preview_key}/preview/...` со строгим `Content-Security-Policy` (`sandbox allow-scripts; connect-src 'none'; form-action 'none'`).
-- Инжекты из `backend/app/preview_scripts/` (`picker.js`, `compare.js`, `measure.js`) подклеиваются только в HTTP-ответ превью и никогда не попадают в файлы сайта.
+- `live` and `staging` previews are served via `/view/{random_preview_key}/preview/...` under strict `Content-Security-Policy` (`sandbox allow-scripts; connect-src 'none'; form-action 'none'`).
+- Preview scripts from `backend/app/preview_scripts/` (`picker.js`, `compare.js`, `measure.js`) are injected only into HTTP preview responses and never written to site files.
 
-## 4. Деплой на Orange Pi 3 LTS
+## 4. Orange Pi 3 LTS Deployment
 
-- Рабочий каталог на плате: `/opt/hihishniki` (собранный `dist/` доставляется с ПК через `deploy_opi.py`, Node.js на плате не требуется).
-- Основные `systemd`-сервисы на плате:
-  - `open-city-gemini.service` (порт `8786`, Gemini API через локальный `xray` `127.0.0.1:10809`),
-  - `open-city-test.service` (порт `8787`, оффлайн-резерв без ИИ),
-  - `open-city-tunnel.service` (`cloudflared` HTTPS-туннель на `127.0.0.1:8786`),
-  - `open-city-discord-bot.service` (командный бот маршрутизации задач `#общие-задачи` → `#к-фронту` / `#к-бэку`).
-- Постоянный токен доступа хранится только в `/opt/hihishniki/backend/.env` (`OPEN_CITY_ACCESS_TOKEN`, `chmod 600`).
+- Target directory on board: `/opt/hihishniki` (pre-built `dist/` is uploaded from the dev PC via `deploy_opi.py`; Node.js is not required on the board).
+- Board `systemd` services:
+  - `open-city-gemini.service` (port `8786`, live LLM via local `xray` proxy `127.0.0.1:10809`),
+  - `open-city-test.service` (port `8787`, offline fallback without AI),
+  - `open-city-tunnel.service` (`cloudflared` HTTPS tunnel to `127.0.0.1:8786`),
+  - `open-city-discord-bot.service` (team task-routing bot `#общие-задачи` -> `#к-фронту` / `#к-бэку`).
+- The persistent access token lives only in `/opt/hihishniki/backend/.env` (`OPEN_CITY_ACCESS_TOKEN`, `chmod 600`).

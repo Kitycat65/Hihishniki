@@ -1,18 +1,18 @@
 ---
 name: merge-team-branch
-description: Безопасный разбор и вливание веток коллег (например frontend_2 или backend/*) в main с проверкой тем, дублей UI, тестов и уборкой влитых веток.
+description: Safe review and merge of teammate branches (e.g. frontend_2 or backend/*) into main with theme, UI-duplication, test, and branch-hygiene checks.
 ---
 
 # Merge Team Branch
 
-1. **Синхронизация:** `git fetch --all --prune` и просмотр `git log --oneline origin/main..origin/<branch>` + `git diff --stat origin/main...origin/<branch>`.
-2. **Быстрый ревью-чек перед мержем:**
-   - Нет ли затёртых недавних правок в `src/App.tsx`, `TaskBoard.tsx`, `VisualPicker.tsx`, `moderator.py`?
-   - Нет ли жёстких оранжевых hex в CSS, ломающих бирюзовую светлую тему?
-   - Нет ли дублирующихся кнопок в шапке и `SiteActionsMenu`?
-   - Нет ли случайно попавших `.env`, `*.db`, `.vs/`, `dist/`?
-3. **Мерж и верификация:**
-   - Вливай на актуальный `main`, прогоняй `verify-suite` (`npm run lint`, `npm run build`, QA-тесты, `backend/tests`).
-   - Если влились изменения кнопок/навигации — проверь `qa/smoke.cjs` и `src/AGENTS.md` (скилл `sync-docs-and-smoke`).
-4. **Гигиена веток после мержа:**
-   - Удали локальную влитую ветку (`git branch -d <branch>`) и одноразовую удалённую ветку фичи (`git push origin --delete <branch>`). Постоянные рабочие ветки коллег (например `frontend_2`) удаляй только по явному согласию.
+1. **Sync & inspect:** run `git fetch --all --prune`, then review `git log --oneline origin/main..origin/<branch>` and `git diff --stat origin/main...origin/<branch>`.
+2. **Pre-merge checklist:**
+   - Did the branch accidentally overwrite recent fixes in `src/App.tsx`, `TaskBoard.tsx`, `VisualPicker.tsx`, or `moderator.py`?
+   - Are there any hardcoded orange/dark hex colors in CSS that break the light teal theme?
+   - Are there any duplicate buttons between the top bar and `SiteActionsMenu`?
+   - Are `.env`, `*.db`, `.vs/`, or `dist/` accidentally tracked?
+3. **Merge & verify:**
+   - Merge onto up-to-date `main` and run `verify-suite` (`npm run lint`, `npm run build`, QA tests, `backend/tests`).
+   - If UI buttons or navigation changed, check `qa/smoke.cjs` and `src/AGENTS.md` (via `sync-docs-and-smoke`).
+4. **Post-merge cleanup:**
+   - Delete the local merged branch (`git branch -d <branch>`) and one-off remote feature branches (`git push origin --delete <branch>`). Only delete persistent teammate branches (such as `frontend_2`) with explicit approval.

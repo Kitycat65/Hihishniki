@@ -1,17 +1,17 @@
 ---
 name: sync-docs-and-smoke
-description: Синхронизация деклараций ИИ (AGENTS.md, docs/agents/*) и E2E-селекторов qa/smoke.cjs после добавления фич или изменения UI/API.
+description: Synchronize AI declarations (AGENTS.md, docs/agents/*) and qa/smoke.cjs E2E selectors after adding features or changing UI/API.
 ---
 
 # Sync Docs & Smoke
 
-Выполняй в том же PR, когда меняются UI-кнопки, маршруты API, инварианты или структура папок:
+Run in the same PR whenever UI buttons, API routes, invariants, or folder structure change:
 
-1. **Посмотри `git diff --name-only origin/main...HEAD`** и сопоставь по таблице:
-   - Изменены маршруты/схемы в `backend/app/moderator.py` или `preview_scripts/*.js` → обнови `docs/agents/api-contracts.md` и `backend/AGENTS.md`.
-   - Изменены инварианты `forbidden()`, `visual_edits`, `GitSandbox`, ретраи LLM → обнови `backend/AGENTS.md`, `.agents/rules/backend-invariants.md`, `docs/agents/decisions.md`.
-   - Добавлен/перенесён компонент UI, поменяны тексты кнопок или навигация в `src/App.tsx` / `TaskBoard.tsx` / `VisualPicker.tsx` → обнови `src/AGENTS.md` и проверь селекторы в `qa/smoke.cjs`!
-   - Добавлен новый тестовый файл или скрипт проверки → обнови `AGENTS.md` (раздел 4), `docs/agents/testing.md` и `.github/workflows/ci.yml`.
-   - Добавлены новые env-переменные → обнови `backend/.env.example`.
-2. **Не раздувай `AGENTS.md`:** записывай только факты и инварианты (1–2 строки на правило), подробности — в `docs/agents/`.
-3. **Проверка:** убедись, что в обновлённых документах нет битых относительных ссылок и старых путей (`src/VisualPicker.tsx`, `backend/app/picker.js`, `smoke.cjs`).
+1. **Inspect `git diff --name-only origin/main...HEAD`** and apply the matching updates:
+   - Routes or schemas changed in `backend/app/moderator.py` or `preview_scripts/*.js` -> update `docs/agents/api-contracts.md` and `backend/AGENTS.md`.
+   - Invariants changed in `forbidden()`, `visual_edits`, `GitSandbox`, or LLM retries -> update `backend/AGENTS.md`, `.agents/rules/backend-invariants.md`, and `docs/agents/decisions.md`.
+   - UI component added/moved or button labels/navigation changed in `src/App.tsx` / `TaskBoard.tsx` / `VisualPicker.tsx` -> update `src/AGENTS.md` and check selectors in `qa/smoke.cjs`.
+   - New test file or verification script added -> update `AGENTS.md` (Section 4), `docs/agents/testing.md`, and `.github/workflows/ci.yml`.
+   - New environment variables added -> update `backend/.env.example`.
+2. **Keep `AGENTS.md` concise:** record only facts and invariants (1–2 lines per rule); put details in `docs/agents/`.
+3. **Verify:** confirm updated docs have zero broken relative links and no stale legacy paths (`src/VisualPicker.tsx`, `backend/app/picker.js`, `smoke.cjs`).

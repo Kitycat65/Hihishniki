@@ -4,17 +4,17 @@ globs: backend/**/*.py, backend/app/preview_scripts/*.js
 description: Core backend invariants for FastAPI, SQLite, GitSandbox, visual editor, preview scripts, and LLM retries
 ---
 
-При работе с файлами в `backend/` обязательно соблюдайте правила из `backend/AGENTS.md` и `backend/agent/AGENTS.md`:
+When editing files under `backend/`, strictly follow the rules in `backend/AGENTS.md` and `backend/agent/AGENTS.md`:
 
-- Не удаляйте и не ослабляйте `forbidden()` и общие паттерны `DELETE_PATTERN`/`PUBLISH_PATTERN`/`COMMAND_PATTERN` в `backend/agent/cards.py` (обязательный кейс `T7`, синхронизированы с `clarify_scope.py`). Не используйте слова `удал*` в автогенерируемых `acceptance_checks`.
-- Не переносите архивацию из таблицы `ArchivedChat` в колонки `tasks` (обратная совместимость SQLite; сохраняйте `timeout=15` в `database.py`).
-- Все живые модели (`tusur`, `gemini`, `local`) разделяют общее хранилище `unified-live` / `defense-live` (`resolve_storage_dir`) и совместимы через `modes_compatible()`; режим `test` всегда остаётся изолированным.
-- `Qwen.propose()` делегирует `Ollama.propose()` (без сырого HTML `files` для `visual`, с `BLOCK_LINES`). Все JSON-ответы `Editor.generate()` (включая `CONVERSE_KEYS`) должны содержать только строковые значения (`dict[str, str]`).
-- Правки полей каталога (`Название`, `Дата и место`, `Стоимость`) вносите в `catalog.js`, а подсветку `review_locations` привязывайте к `lesson.html?id=<N>` (и `#signup` для `operation="form"`).
-- В `/questions` и `/clarify` блокируйте черновик с `visual_edits` (`409`), а в `/dialogue` сохраняйте `visual_edits` / `visual` / `anchor` и исключайте `off_topic`-реплики из контекста модели.
-- В `visual.py` и `moderator.py` поддерживайте `copies` для `content` и `style` (`background`/`text`/`frame`) с обязательной сверкой `approved_targets`.
-- В `GitSandbox.delete_asset` / `DELETE /api/projects/{project_key}/assets` разрешайте удаление только tracked-изображений (`.png/.jpg/.jpeg/.gif/.webp/.svg`) с валидацией пути и Git-коммитом.
-- В `backend/app/preview_scripts/compare.js` не добавляйте `!important` на анимируемые свойства `[data-review-current]` (`outline-color`, `box-shadow`).
-- В `backend/app/preview_scripts/picker.js` обновляйте `data-page-frame` через `toggleAttribute` по `nextQueued`, корректно откатывайте `restoreQueued()` перед `querySelectorAll` и сохраняйте `stayingInline` при inline-вводе.
-- Ретраи LLM делайте только в `checked.py::propose_with_retry` (не в `Editor.generate()`), уважая `Retry-After` и транслируя таймауты в `TimeoutError`.
-- Перед завершением прогоняйте `node --check backend/app/preview_scripts/*.js`, `cd backend && python -m unittest discover -s tests -p "test_*.py"` и `python -m unittest discover -s agent/tests -p "test_*.py"`.
+- Never remove or weaken `forbidden()` or the shared `DELETE_PATTERN` / `PUBLISH_PATTERN` / `COMMAND_PATTERN` constants in `backend/agent/cards.py` (mandatory `T7` case, synchronized with `clarify_scope.py`). Never emit Russian `удал*` words in auto-generated `acceptance_checks`.
+- Never move chat archiving out of `ArchivedChat` into `tasks` columns (SQLite backward compatibility; keep `timeout=15` in `database.py`).
+- All live models (`tusur`, `gemini`, `local`) share `unified-live` / `defense-live` storage (`resolve_storage_dir`) and are interchangeable via `modes_compatible()`; `test` mode always remains isolated.
+- `Qwen.propose()` delegates to `Ollama.propose()` (no raw HTML `files` for `visual`, with `BLOCK_LINES`). Every JSON response from `Editor.generate()` (including `CONVERSE_KEYS`) must contain string-only values (`dict[str, str]`).
+- Edit catalog card fields (title, date/place, price) directly in `catalog.js`, and bind `review_locations` to `lesson.html?id=<N>` (and `#signup` for `operation="form"`).
+- Block `/questions` and `/clarify` (`409`) when a draft has `visual_edits`; preserve `visual_edits` / `visual` / `anchor` in `/dialogue` and exclude `off_topic` turns from model context.
+- Support `copies` for both `content` and `style` (`background`/`text`/`frame`) in `visual.py` and `moderator.py` with mandatory `approved_targets` verification; keep image placement (`before`/`after`/`replace`), `align`, `width`, and drag offsets intact.
+- Restrict `GitSandbox.delete_asset` / `DELETE /api/projects/{project_key}/assets` to tracked images only (`.png/.jpg/.jpeg/.gif/.webp/.svg`) with path validation and a Git commit.
+- In `backend/app/preview_scripts/compare.js`, never put `!important` on animated `[data-review-current]` properties (`outline-color`, `box-shadow`).
+- In `backend/app/preview_scripts/picker.js`, update `data-page-frame` via `toggleAttribute` on `nextQueued`, call `restoreQueued()` before `querySelectorAll`, preserve `stayingInline` during inline typing, and keep vertical drag bounds intact.
+- Run LLM retries only in `checked.py::propose_with_retry` (never in `Editor.generate()`), honoring `Retry-After` and translating timeouts into `TimeoutError`.
+- Before finishing, run `node --check backend/app/preview_scripts/*.js`, `cd backend && python -m unittest discover -s tests -p "test_*.py"`, and `python -m unittest discover -s agent/tests -p "test_*.py"`.

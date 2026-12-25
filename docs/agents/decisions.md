@@ -1,55 +1,55 @@
-# Архитектурные решения (ADR) — почему сделано именно так
+# Architectural Decision Records (ADR)
 
-Короткий справочник для разработчиков, ИИ-агентов и защиты перед техкомиссией. Фиксирует причины ключевых технических решений, чтобы новые сессии с моделями не откатывали их случайно.
+Concise reference for developers, AI agents, and technical defense. Captures why key design decisions were made so future sessions do not accidentally regress them.
 
-## ADR-01 · ИИ-агент без доступа к ФС (`Staging → Review → Live`)
-- **Решение:** LLM никогда не получает доступ к файлам, shell или Git. Агент принимает подтверждённую карточку и возвращает только строго валидированный JSON (`backend/agent/editors.py`). Материализация происходит в изолированный staging-клон (`backend/app/services/checked.py`), и только отдельное нажатие «Принять» коммитит изменения в `live`.
-- **Почему:** гарантирует Human-in-the-loop, защищает от prompt injection в HTML сайта и исключает несанкционированные правки соседних файлов.
+## ADR-01 · No Filesystem Access for the AI Agent (`Staging -> Review -> Live`)
+- **Decision:** the LLM never gets direct filesystem, shell, or Git access. It accepts a confirmed card and returns strictly validated flat JSON (`backend/agent/editors.py`). Materialization runs inside an isolated staging clone (`backend/app/services/checked.py`), and only an explicit "Accept" click commits to `live`.
+- **Rationale:** enforces Human-in-the-loop, mitigates prompt injection in site HTML, and prevents unauthorized edits to unrelated files.
 
-## ADR-02 · Схема SQLite и отдельная таблица `ArchivedChat`
-- **Решение:** `AuditLog` связан с `Task` (`task_id`, nullable) и `Project` (`project_id`), а не с `Attempt`. Архивация чатов вынесена в отдельную таблицу `archived_chats (task_id PK FK)` вместо новой колонки в `tasks`.
-- **Почему:** `AuditLog` фиксирует и проектные события без задач (загрузка ZIP/ассетов), и жизненный цикл задачи. Отдельная таблица `archived_chats` позволяет `Base.metadata.create_all()` работать на уже существующих SQLite-базах без ручных миграций `ALTER TABLE`.
+## ADR-02 · SQLite Schema & Separate `ArchivedChat` Table
+- **Decision:** `AuditLog` links to `Task` (`task_id`, nullable) and `Project` (`project_id`), not `Attempt`. Chat archiving is stored in a dedicated `archived_chats (task_id PK FK)` table instead of adding a column to `tasks`.
+- **Rationale:** `AuditLog` captures both project-level events (ZIP/asset uploads) and task lifecycle events. A separate `archived_chats` table lets `Base.metadata.create_all()` upgrade existing SQLite databases safely without manual `ALTER TABLE` migrations.
 
-## ADR-03 · Правка карточек каталога напрямую в `catalog.js`
-- **Решение:** редактирование `Название`, `Дата и место`, `Стоимость` карточек каталога на `index.html` изменяет соответствующий объект в `LESSONS` файла `catalog.js`, а не добавляет статичный HTML в `index.html`.
-- **Почему:** `index.html` и `lesson.html` рендерят карточки из `catalog.js`, а фильтр «Бесплатно» проверяет `lesson.price === 0`. Правка первоисточника сохраняет целостность всех страниц и фильтра; подсветка в «Было / Стало» привязывается к конкретному `lesson.html?id=<N>`.
+## ADR-03 · Edit Catalog Cards Directly in `catalog.js`
+- **Decision:** editing card fields (title, date/place, price) on `index.html` mutates the corresponding `LESSONS` entry in `catalog.js` rather than injecting static HTML into `index.html`.
+- **Rationale:** both `index.html` and `lesson.html` render cards from `catalog.js`, and the Free filter checks `lesson.price === 0`. Editing the single source of truth keeps all pages and filters consistent; Before/After highlights bind to `lesson.html?id=<N>`.
 
-## ADR-04 · Пиксельное перемещение относительно контейнера + единое окно `1280px`
-- **Решение:** свободное перемещение сохраняется в целых пикселях (`Слева Xpx, сверху Ypx`) относительно стабильного контейнера (`main`/`header`/`footer`, иначе `body`) без `transform: translate(-x%,-y%)`. Все 3 окна предпросмотра (`VisualPicker`, `PreviewPair`, `TaskBoard`) используют общий `src/shared/previewViewport.ts` с шириной по умолчанию `1280px`.
-- **Почему:** на учебном сайте `main` центрирован с `max-width: 960px`, а сетка `.catalog` перестраивается с 3 колонок в 2 на узких окнах. Проценты от `body` приводили к уезжанию кнопок в окне сравнения и на широких мониторах.
+## ADR-04 · Container-Relative Pixel Positioning + Unified `1280px` Viewport
+- **Decision:** free drag positions are stored in integer pixels relative to a stable container (`main`/`header`/`footer`, fallback `body`) without `transform: translate(-x%,-y%)`. All 3 preview panes (`VisualPicker`, `PreviewPair`, `TaskBoard`) share `src/shared/previewViewport.ts` with a `1280px` default width.
+- **Rationale:** `main` is centered with `max-width: 960px` and `.catalog` reflows from 3 columns to 2 on narrower viewports. Body-relative percentages caused elements to drift in side-by-side comparison and on wide monitors.
 
-## ADR-05 · Сохранение `forbidden()` для сценария `T7`
-- **Решение:** фильтр запрещённых операций (`удал*`, `очист*`, `публику*`, `выполн* команд`) в `backend/agent/cards.py` остаётся обязательным и переводит заявку в сценарий возврата на уточнение (`clarify_scope.py`).
-- **Почему:** ключевое требование безопасности кейса «Открытый город» (тест `T7` и автотесты `test_clarify_scope.py`).
+## ADR-05 · Preserve `forbidden()` for Case `T7`
+- **Decision:** the forbidden-operation filter (`удал*`, `очист*`, `публику*`, `выполн* команд`) in `backend/agent/cards.py` remains mandatory and routes matched requests to scope clarification (`clarify_scope.py`).
+- **Rationale:** core security requirement of the "Open City" case (`T7` and `test_clarify_scope.py`).
 
-## ADR-06 · CSS-переменные для двойной темы (тёмная + бирюзовая светлая)
-- **Решение:** все стили интерфейса обязаны использовать `var(--theme-..., #dark-fallback)` из `src/styles/theme.css`. Никаких хардкод-цветов (ни тёмных, ни оранжевых в светлой бирюзовой теме).
-- **Почему:** хардкод-цвета ломают контрастность и визуальную целостность при переключении тем (особенно в мобильном меню, папках и переключателе режимов).
+## ADR-06 · CSS Variables for Dual Themes (Dark Orange + Light Teal)
+- **Decision:** all UI styles must use `var(--theme-..., #dark-fallback)` from `src/styles/theme.css`. No hardcoded dark or orange hex colors in light teal mode.
+- **Rationale:** hardcoded colors break contrast and visual consistency when switching themes (especially in mobile drawers, folder popovers, and mode switchers).
 
-## ADR-07 · Проектный журнал и древо версий в отдельной вкладке
-- **Решение:** журнал вынесен из модального окна в полноэкранную вкладку уровня проекта (`src/features/projects/Journal.tsx`) с двумя видами: «Древо версий» (`/journal` + `/diff/{hash}`) и «Журнал проекта» (`/events`, зелёный Админ / синий ИИ-агент).
-- **Почему:** при серии правок и откатов в модалке одной задачи невозможно увидеть общую историю сайта и переходы между коммитами.
+## ADR-07 · Dedicated Full-Screen Project Journal & Version Tree Tab
+- **Decision:** moved the journal out of a task modal into a full-screen project-level tab (`src/features/projects/Journal.tsx`) with two views: Version Tree (`/journal` + `/diff/{hash}`) and Project Journal (`/events`, green Admin / blue AI agent).
+- **Rationale:** a single-task modal cannot show overall site history or commit transitions across multiple edits and rollbacks.
 
-## ADR-08 · Пакетные правки редактора (`visual_edits`), единые вкладки и живое превью без перезагрузки
-- **Решение:** тулбар `VisualPicker` содержит 6 универсальных вкладок (`Оформление`, `Перемещение`, `Текст страницы`, `Картинка`, `Фото на фон`, `Новый блок`; дублирующие legacy-вкладки удалены, а подсказки маппятся на `content`/`style`). В одном окне можно собрать до 16 правок одной ревизии сайта с единым выбором «Одна карточка / Все N» + «Ещё совпадений» для `content` и `style` и таргетингом отдельных занятий (`body:has(#lesson > a[href$="?lesson=<id>"])`). При смене вкладок `iframe` остаётся смонтированным, черновики разделены по режимам, а все отложенные правки рисуются поверх страницы в `picker.js` (`queuedStyle` + `queuedPreview` + `[data-queued]`). Кнопка «Перенести в карточку» (`transferQueued`) автоматически объединяет текущий черновик со списком по `editKey()` и сохраняет пользовательские `acceptance_checks` в `strict`-режиме. Компиляция идёт детерминированно на сервере (`compile_visual_batch`: `content` → `block`/`image` с конца → ребейз смещений → `style`/`move`). `/questions` и `/clarify` блокируются (`409`) при наличии `visual_edits`, а `/dialogue` сохраняет их при продолжении чата.
-- **Почему:** избавляет оператора от создания отдельного чата на каждое свойство элемента, убирает перезагрузку и потерю превью при смене вкладок, исключает сдвиг CSS-селекторов после вставок и не тратит квоту LLM на строго заданные визуальные правки.
+## ADR-08 · Batched Visual Edits (`visual_edits`), Unified 6 Tabs & Reload-Free Live Preview
+- **Decision:** the `VisualPicker` toolbar exposes 6 universal tabs (`style`, `move`, `content`, `image`, `background-image`, `block`; legacy duplicate tabs removed and hints mapped to `content`/`style`). Up to 16 edits per site revision can be queued with unified `Single card / All N` + `More matches` selection for `content` and `style`, full image placement options (`before`/`after`/`replace`, `align`, `width`, drag offset), all-element dragging with vertical bounds, and lesson targeting (`body:has(#lesson > a[href$="?lesson=<id>"])`). The `iframe` stays mounted across tab switches, drafts are isolated per mode, page scope resets on page switch, and queued edits render live in `picker.js` (`queuedStyle` + `queuedPreview` + `[data-queued]`). `transferQueued` merges the active draft by `editKey()` and preserves user `acceptance_checks` in `strict` mode. Server compilation (`compile_visual_batch`) is deterministic (`content` -> `block`/`image` bottom-up -> offset rebase -> `style`/`move`). `/questions` and `/clarify` return `409` when `visual_edits` exist, while `/dialogue` preserves them.
+- **Rationale:** eliminates creating a separate chat per property change, prevents iframe reloads/preview loss when switching tabs, prevents CSS selector drift after insertions, and saves LLM quota on explicit visual edits.
 
-## ADR-09 · Единый слой ретраев LLM и уважение `Retry-After`
-- **Решение:** все повторные попытки при временных `429`/`503`/таймаутах сосредоточены исключительно в `backend/app/services/checked.py::propose_with_retry`. `GeminiEditor.generate()` делает ровно 1 HTTP-вызов, парсит заголовок `Retry-After` в `EditorHTTPError` (fail-fast, если `retry_after > 10s`) и переводит `httpx.TimeoutException` в `TimeoutError`.
-- **Почему:** двойные ретраи (`3×3 = 9` вызовов) сжигали квоту Google API и держали глобальный `Lock` по 14+ секунд при rate limit.
+## ADR-09 · Single LLM Retry Layer Honoring `Retry-After`
+- **Decision:** all retries for transient `429`/`503`/timeout errors live exclusively in `backend/app/services/checked.py::propose_with_retry`. `Editor.generate()` makes exactly 1 HTTP request, parses `Retry-After` into `EditorHTTPError` (fail-fast when `retry_after > 10s`), and maps `httpx.TimeoutException` to `TimeoutError`.
+- **Rationale:** nested retries (`3x3 = 9` calls) burned API quota and held the global `Lock` for 14+ seconds under rate limiting.
 
-## ADR-10 · Опциональный `--public-host`, постоянный токен и деплой на Orange Pi
-- **Решение:** по умолчанию сервер остаётся строго `127.0.0.1`. Для развёртывания на Orange Pi добавлены `--bind`, `--public-host` (точные хосты + одноуровневый wildcard `*.trycloudflare.com` с проверкой same-origin `Origin`) и чтение `OPEN_CITY_ACCESS_TOKEN` из `.env`. Фронт собирается на ПК и доставляется на плату через `deploy_opi.py`.
-- **Почему:** сохраняет строгую локальную безопасность на разработке/в тестах, но позволяет показать живой сервис с Orange Pi (2 ГБ RAM) без установки Node.js на плату и без смены ссылки после перезагрузки.
+## ADR-10 · Optional `--public-host`, Persistent Token & Orange Pi Deployment
+- **Decision:** by default the server binds strictly to `127.0.0.1`. For Orange Pi deployment, `--bind`, `--public-host` (exact hosts + single-level wildcard `*.trycloudflare.com` with same-origin `Origin` checks), and `OPEN_CITY_ACCESS_TOKEN` from `.env` are supported. The frontend is built on the dev PC and uploaded via `deploy_opi.py`.
+- **Rationale:** keeps local development/tests locked down while enabling live demos from a 2 GB RAM Orange Pi without Node.js on the board or URL churn across reboots.
 
-## ADR-11 · Контролируемое удаление ассетов библиотеки (`DELETE /assets`)
-- **Решение:** человек может удалить загруженное изображение крестиком на превью в «Обзоре сайта» (`DELETE /api/projects/{project_key}/assets?path=...`). Эндпоинт защищён `guard`, разрешает удаление **только** tracked-изображений (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`) внутри песочницы с проверкой path traversal, фиксирует удаление отдельным Git-коммитом (`GitSandbox.delete_asset`) и записью `asset_deleted` в `AuditLog`.
-- **Почему:** позволяет безопасно чистить библиотеку картинок с полной историей и возможностью отката, не выдавая ИИ-агенту права на удаление файлов сайта.
+## ADR-11 · Controlled Asset Library Deletion (`DELETE /assets`)
+- **Decision:** moderators can delete uploaded images from the Site Overview gallery (`DELETE /api/projects/{project_key}/assets?path=...`). Protected by `guard`, restricted strictly to tracked image files (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`) inside the sandbox with path-traversal validation, recorded as a Git commit (`GitSandbox.delete_asset`) and an `asset_deleted` `AuditLog` entry.
+- **Rationale:** enables safe asset cleanup with full auditability and rollback without granting the AI agent file-deletion permissions.
 
-## ADR-12 · Единое хранилище и переключение живых моделей (`unified-live` / `defense-live`) + единый `Qwen.propose`
-- **Решение:** все живые модели (`Qwen ТУСУРа`, `Gemini API`, локальная `Ollama`) используют общую директорию данных `unified-live` (с разовой автомиграцией самой свежей старой папки `unified-*`) и `defense-live` для `--defense`, а тестовый режим остаётся изолированным (`unified-test` / `defense-test`). Совместимость при `/run` и `/examine` проверяется через `modes_compatible()` (живые модели взаимозаменяемы, смешивание с `test` запрещено). `Qwen.propose()` делегирует `Ollama.propose()` (не передаёт сырой HTML для `visual`, использует `BLOCK_LINES`), а `materialize()` сверяет `#RRGGBB` без учёта регистра.
-- **Почему:** по фидбеку держателя кейса отказ одной LLM не должен разделять или терять историю задач и проектов; единый `propose` и регистронезависимая сверка hex-цвета устранили ложные ошибки песочницы на `Qwen ТУСУРа` при `visual`-правках и `scope_change`.
+## ADR-12 · Unified Live-Model Storage (`unified-live` / `defense-live`) & Shared `Qwen.propose`
+- **Decision:** all live models (`Qwen TUSUR`, `Gemini API`, local `Ollama`) share `unified-live` (with one-time auto-migration from the newest legacy `unified-*` folder) and `defense-live` under `--defense`, while `test` stays isolated (`unified-test` / `defense-test`). Compatibility on `/run` and `/examine` uses `modes_compatible()`. `Qwen.propose()` delegates to `Ollama.propose()` (no raw HTML `files` for `visual`, uses `BLOCK_LINES`), and `materialize()` compares `#RRGGBB` case-insensitively.
+- **Rationale:** switching away from an unavailable LLM must not split or lose task/project history; shared `propose` and case-insensitive hex matching eliminated false sandbox mismatches on `Qwen TUSUR`.
 
-## ADR-13 · Живой чат по каталогу (`off_topic`) и детерминированное исполнение формы T3 (`operation="form"`)
-- **Решение:** в свободном режиме `/dialogue` вызывает `converse()` на основе код-фри каталога `build_site_catalog()` со строго строковой JSON-схемой (`CONVERSE_KEYS`) и серверной фильтрацией `off_topic` (`OFF_TOPIC_REPLY` не попадает в контекст модели и не портит черновик); групповые замены текста кнопок на загруженных ZIP-сайтах компилируются через `visual` + `copies`. Для кейса **T3** (`signup.html`) добавлена операция `operation="form"` (`cards.py::expected_signup_html`, `checked.py`, `review.py`, `visual.py`), которая по 3 ответам модератора детерминированно убирает лишние поля, обновляет `*` в `<label>`, `const required`, проверку `#rules`, защиту `#lessonSelect` и текст ошибки валидации.
-- **Почему:** обеспечивает живой диалог без принудительного сброса в редактор и закрывает все 8 эталонных сценариев кейса T1–T8 end-to-end с сохранением побайтового контроля песочницы.
+## ADR-13 · Live Catalog Chat (`off_topic`), Strict-Mode Chat/Questions & Deterministic Form T3 (`operation="form"`)
+- **Decision:** `/dialogue` runs `converse()` over the code-free `build_site_catalog()` using a string-only JSON schema (`CONVERSE_KEYS`) and server-side `off_topic` filtering (`OFF_TOPIC_REPLY` is excluded from model context and never mutates drafts); strict mode additionally supports strict AI chat, dynamic clarifying questions (`backend/agent/questions.py`), direct strict-card editing, and all visual edits. Case **T3** (`signup.html`) uses deterministic `operation="form"` (`cards.py::expected_signup_html`, `checked.py`, `review.py`, `visual.py`) to remove selected fields, update `*` in `<label>`, `const required`, `#rules` validation, `#lessonSelect` guard, and error text.
+- **Rationale:** delivers natural conversation without forcing the visual editor and covers all 8 benchmark cases (T1–T8) end-to-end with byte-level sandbox safety.

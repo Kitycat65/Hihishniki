@@ -1,28 +1,28 @@
-# backend/agent/AGENTS.md — ИИ-агент, безопасность и контракты моделей
+# backend/agent/AGENTS.md — AI Agent, Safety & Model Contracts
 
-## 1. Принцип Human-in-the-loop (обязательные инварианты)
+## 1. Human-in-the-loop Principles (Mandatory Invariants)
 
-1. **Никаких прямых правок боевого сайта:** модель никогда не получает доступ к ФС, shell или Git. Она возвращает **только плоский JSON со строковыми значениями** в строго заданной схеме (`editors.py::parse_proposal` + `unique_keys`; `CONVERSE_KEYS` в `dialogue.py` также строго `dict[str, str]`).
-2. **`handover_rule`:** запуск агента невозможен, пока `human_confirmed != True`, есть открытые критические вопросы (`unresolved_critical_questions`) или заявка помечена как запрещённая.
-3. **`Staging → Review → Live`:** каждое предложение материализуется в изолированный staging-клон (`app/services/checked.py::materialize`), сверяется с `check_card` и попадает в `live` только после отдельного подтверждения модератора.
-4. **Живой чат и оффтоп (`dialogue.py`):** `converse()` получает только код-фри каталог `build_site_catalog()`. Реплики `off_topic` получают фиксированный ответ сервера `OFF_TOPIC_REPLY`, сохраняются в истории, но исключаются из контекста модели и не изменяют черновик.
+1. **No direct edits to the live site:** the model never gets filesystem, shell, or Git access. It returns **only flat JSON with string values** matching a strict schema (`editors.py::parse_proposal` + `unique_keys`; `CONVERSE_KEYS` in `dialogue.py` is also strictly `dict[str, str]`).
+2. **`handover_rule`:** agent execution is blocked while `human_confirmed != True`, any `unresolved_critical_questions` remain open, or the request is flagged as forbidden.
+3. **`Staging -> Review -> Live`:** every proposal is materialized into an isolated staging clone (`app/services/checked.py::materialize`), verified with `check_card`, and merged to `live` only after an explicit moderator confirmation.
+4. **Live chat, dynamic questions & off-topic filtering (`dialogue.py`, `questions.py`):** `converse()` receives only the code-free catalog `build_site_catalog()`, and `questions.py` generates dynamic clarifying questions in strict mode. Turns flagged `off_topic` get the fixed server reply `OFF_TOPIC_REPLY`, remain in history, are excluded from model context, and never mutate the draft.
 
-## 2. Запрещённые операции (`cards.py::forbidden`) и форма T3 (`operation="form"`)
+## 2. Forbidden Operations (`cards.py::forbidden`) & Form T3 (`operation="form"`)
 
-- В `cards.py` определены единые константы `DELETE_PATTERN`, `PUBLISH_PATTERN` (`публику*`, `опубликов*`, `публикац*`, `депло*`), `COMMAND_PATTERN` (`выполн*/запуст* команд`), которые напрямую импортируются в `app/services/clarify_scope.py` (синхронный regex). Для `T7` дополнительно выдаётся пояснение об отсутствии базы пользователей у учебного сайта.
-- **Не удаляйте и не ослабляйте `forbidden()`** и не используйте слова `удал*` в автогенерируемых `acceptance_checks`.
-- Для сценария **T3** (`signup.html`) в `cards.py` реализованы `SIGNUP_FIELDS`, `parse_form_answers()`, `parse_form_spec()`, `form_fields()` и детерминированный эталон `expected_signup_html()` (убирает выбранные поля, обновляет `*` в `<label>`, `const required = [...]`, условие `#rules`, защиту `#lessonSelect` и текст ошибки валидации).
+- `cards.py` defines shared patterns `DELETE_PATTERN`, `PUBLISH_PATTERN` (`публику*`, `опубликов*`, `публикац*`, `депло*`), and `COMMAND_PATTERN` (`выполн*/запуст* команд`), imported directly by `app/services/clarify_scope.py` (synchronized regex). For `T7`, the rejection also explains that the training site has no user database.
+- **Never remove or weaken `forbidden()`** and never emit `удал*` in auto-generated `acceptance_checks`.
+- For case **T3** (`signup.html`), `cards.py` implements `SIGNUP_FIELDS`, `parse_form_answers()`, `parse_form_spec()`, `form_fields()`, and deterministic `expected_signup_html()` (removes selected fields, updates `*` in `<label>`, `const required = [...]`, `#rules` check, `#lessonSelect` guard, and validation error text).
 
-## 3. Режимы редактора, общее хранилище и обработка ошибок (`editors.py`, `examples.py`, `start_*.py`)
+## 3. Editor Modes, Shared Storage & Error Contract (`editors.py`, `examples.py`, `start_*.py`)
 
-- `TestEditor` (`test`) — детерминированный режим без ИИ и сети (изолированное хранилище `unified-test` / `defense-test`).
-- `Qwen` (`qwen-api`, основной движок ТУСУРа `qwen4-35b-a3b` по TLS-сертификату, конфиг из `backend/.env`) — делегирует `Ollama.propose()` (без лишнего `files` для `visual`, с `BLOCK_LINES`).
-- `Ollama` (`local-qwen3:8b`) — локальная `qwen3:8b` на `127.0.0.1:11434`.
-- `GeminiEditor` (`gemini-api`, `start_gemini.py`) — наследует `Ollama.propose`, читает `LLM_API_KEY` / `GEMINI_API_KEY` из локального `backend/.env` (не в Git).
-- **Общее хранилище и переключение живых моделей:** `examples.py::resolve_storage_dir()` объединяет историю живых моделей в `unified-live` / `defense-live`; `seed_case_messages(..., defense=True)` загружает дословные T1–T8 из `backend/storage/case_data/messages.json`; `checked.py::modes_compatible()` разрешает переключение между живыми моделями на подтверждённых карточках, изолируя `test`.
-- **Единый контракт ошибок:** `generate()` не делает собственных ретраев. При HTTP-ошибке бросает `EditorHTTPError(status, retry_after=...)`, при таймауте — стандартный `TimeoutError`, чтобы `checked.py::propose_with_retry` централизованно управлял повторами и не сжигал квоту.
+- `TestEditor` (`test`) — deterministic offline mode without AI/network (isolated storage `unified-test` / `defense-test`).
+- `Qwen` (`qwen-api`, primary TUSUR engine `qwen4-35b-a3b` over TLS CA cert, configured in `backend/.env`) — delegates to `Ollama.propose()` (no raw `files` for `visual`, supports `BLOCK_LINES`).
+- `Ollama` (`local-qwen3:8b`) — local `qwen3:8b` on `127.0.0.1:11434`.
+- `GeminiEditor` (`gemini-api`, `start_gemini.py`) — inherits `Ollama.propose`, reads `LLM_API_KEY` / `GEMINI_API_KEY` from local `backend/.env` (git-ignored).
+- **Shared storage & live-model switching:** `examples.py::resolve_storage_dir()` unifies live-model history under `unified-live` / `defense-live`; `seed_case_messages(..., defense=True)` loads verbatim T1–T8 cases from `backend/storage/case_data/messages.json`; `checked.py::modes_compatible()` allows switching between live models on confirmed cards while isolating `test`.
+- **Unified error contract:** `generate()` must not run its own retry loops. Raise `EditorHTTPError(status, retry_after=...)` on HTTP failures and standard `TimeoutError` on timeouts so `checked.py::propose_with_retry` controls retries centrally without burning quota.
 
-## 4. Тестирование
+## 4. Testing
 
 ```sh
 cd backend

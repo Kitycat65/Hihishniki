@@ -1,5 +1,5 @@
 # CLAUDE.md
 
-Все инструкции, карта репозитория, маршрутизация контекста и правила проверки для ИИ-агентов находятся в корневом [`AGENTS.md`](AGENTS.md).
+All AI agent instructions, the repository map, context routing, and verification rules live in the root [`AGENTS.md`](AGENTS.md).
 
-Прочитайте [`AGENTS.md`](AGENTS.md) перед началом работы и далее откройте только локальный `AGENTS.md` нужной подсистемы (`src/AGENTS.md`, `backend/AGENTS.md` или `backend/agent/AGENTS.md`).
+Read [`AGENTS.md`](AGENTS.md) before starting work, then open only the local `AGENTS.md` for your target subsystem (`src/AGENTS.md`, `backend/AGENTS.md`, or `backend/agent/AGENTS.md`).
