@@ -140,16 +140,16 @@ CONVERSE_PROMPT = """Ты живой, дружелюбный и точный И�
 - Не подтверждай правки самостоятельно: ты только готовишь черновик, а подтверждает человек.
 - Для расплывчатых запросов (например «сделай кнопку заметнее» или «хочу быстрее как у конкурентов») сначала уточни недостающие детали живым вопросом (не выдумывай цвета или новый текст за пользователя).
 
-Верни ТОЛЬКО JSON со строго этими ключами:
-- reply (строка): живой ответ по-русски (1–4 предложения), без повторения прошлых фраз.
-- action ("chat" или "propose"): ставь "propose", ТОЛЬКО если пользователь уже явно задал и место, и конкретное значение правки (текст, цвет, фото, блок, выравнивание). Иначе ставь "chat".
-- tool (строка): один из """ + ", ".join(TOOLS.keys()) + """.
-- target_id (строка): точный id элемента из site_catalog (или пустая строка при action="chat"). Для фона/текста всей страницы используй id элемента с selector="body". Для всех кнопок карточек каталога сразу — id элемента с group_count > 1.
-- effect (строка): одно из background, text, frame, content, block, image, background-image, move (или пустая строка при action="chat").
-- after (строка): новое значение. Для background/text/frame — hex-цвет #RRGGBB (подбери точный #RRGGBB для любого запрошенного оттенка!). Для content — точный новый текст (без HTML). Для block — первая строка заголовок, далее строки контента (для table/cards/faq пары через « | »). Для image/background-image — точный путь из site_catalog.images. Для move — «Слева», «По центру» или «Справа».
-- layout (строка): для effect="block" одно из note, list, table, cards, faq; иначе пустая строка.
-- whole_page (bool): true, только если меняется вся страница (body).
-- acceptance_checks (список строк): 1–2 коротких критерия проверки результата при action="propose", иначе [].
+Верни ТОЛЬКО плоский JSON-объект, где КАЖДОЕ значение — СТРОКА (никаких массивов, boolean или чисел!). Строго эти ключи:
+- reply: живой ответ по-русски (1–4 предложения), без повторения прошлых фраз.
+- action: "chat" или "propose". Ставь "propose", ТОЛЬКО если пользователь уже явно задал и место, и конкретное значение правки (текст, цвет, фото, блок, выравнивание). Иначе ставь "chat".
+- tool: один из """ + ", ".join(TOOLS.keys()) + """.
+- target_id: точный id элемента из site_catalog (или "" при action="chat"). Для фона/текста всей страницы используй id элемента с selector="body". Для всех кнопок карточек каталога сразу — id элемента с group_count > 1.
+- effect: одно из background, text, frame, content, block, image, background-image, move (или "" при action="chat").
+- after: новое значение. Для background/text/frame — hex-цвет #RRGGBB (подбери точный #RRGGBB для любого оттенка!). Для content — точный новый текст без HTML. Для block — первая строка заголовок, далее строки через \\n (для table/cards/faq пары через « | »). Для image/background-image — точный путь из site_catalog.images. Для move — «Слева», «По центру» или «Справа». При action="chat" — "".
+- layout: для effect="block" одно из note, list, table, cards, faq; иначе "".
+- whole_page: "yes", только если меняется вся страница (body); иначе "".
+- checks: при action="propose" — 1–2 коротких критерия проверки через точку с запятой (например: "На всех карточках кнопка «Открыть карточку».; Ссылки сохранены."); при action="chat" — "".
 """
 
 CONVERSE_KEYS = [
@@ -161,19 +161,22 @@ CONVERSE_KEYS = [
     "after",
     "layout",
     "whole_page",
-    "acceptance_checks",
+    "checks",
 ]
 
 
-def build_site_catalog(options_data, *, max_targets=65):
+def build_site_catalog(options_data, *, max_targets=100):
     """Build a compact, code-free catalog of pages, elements, and images for live chat."""
     pages_out = []
     remaining = max_targets
     for page in options_data.get("pages", []):
         if remaining <= 0:
             break
+        raw_targets = page.get("targets", [])
+        # Prioritize page-level and group elements before individual repeated cards
+        ordered = sorted(raw_targets, key=lambda t: (1 if t.get("group") else 0))
         items = []
-        for t in page.get("targets", []):
+        for t in ordered:
             if remaining <= 0:
                 break
             entry = {
@@ -183,8 +186,9 @@ def build_site_catalog(options_data, *, max_targets=65):
             }
             if t.get("selector") == "body":
                 entry["selector"] = "body"
-            if t.get("content"):
-                entry["text"] = t["content"][:90]
+            text_val = t.get("content") or t.get("caption")
+            if text_val:
+                entry["text"] = str(text_val)[:90]
             if t.get("count"):
                 entry["group_count"] = t["count"]
             if t.get("canInsert"):
@@ -214,7 +218,9 @@ def converse(
     last_rejection="",
     has_visual_edits=False,
 ):
-    """Run one live conversational turn grounded in the safe site catalog."""
+    """Run one live conversational turn grounded in the safe site catalog.
+    All JSON values in CONVERSE_KEYS are strictly strings to match Ollama/Qwen/Gemini contracts.
+    """
     payload = {
         "dialogue": [turns[0], *turns[1:][-11:]] if turns else [],
         "current_draft": current_draft or {},
@@ -233,12 +239,13 @@ def converse(
     if action not in ("chat", "propose"):
         action = "chat"
     tool = chat_tool(turns, str(raw.get("tool") or "").strip() or None)
-    checks = raw.get("acceptance_checks")
-    clean_checks = (
-        [c.strip() for c in checks if isinstance(c, str) and c.strip()][:5]
-        if isinstance(checks, list)
-        else []
-    )
+    raw_checks = raw.get("checks") or ""
+    if isinstance(raw_checks, list):
+        clean_checks = [c.strip() for c in raw_checks if isinstance(c, str) and c.strip()][:5]
+    else:
+        clean_checks = [s.strip() for s in re.split(r"[;\n]+", str(raw_checks)) if s.strip()][:5]
+    raw_whole = str(raw.get("whole_page") or "").strip().lower()
+    whole_page = raw_whole in ("yes", "true", "1", "да")
     return {
         "reply": reply.strip()[:600],
         "action": action,
@@ -247,6 +254,6 @@ def converse(
         "effect": str(raw.get("effect") or "").strip().lower(),
         "after": str(raw.get("after") or "").strip(),
         "layout": str(raw.get("layout") or "").strip().lower(),
-        "whole_page": bool(raw.get("whole_page")),
+        "whole_page": whole_page,
         "acceptance_checks": clean_checks,
     }

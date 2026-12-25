@@ -1,5 +1,6 @@
 """Loopback-only MVP. Reuses the team's Task, Attempt, audit, Git and preview code."""
 import json
+import logging
 import re
 import secrets
 from contextlib import asynccontextmanager
@@ -689,7 +690,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                     last_rejection=last_rejection,
                     has_visual_edits=bool(state["visual_edits"]),
                 )
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).warning("converse() failed on reply turn: %s", exc)
                 conv = None
             if conv is not None:
                 with write, SessionLocal() as db:
@@ -813,7 +815,8 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                     current_draft={"page": state["page"], "title": state["title"]},
                     unresolved_questions=pending_qs,
                 )
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).warning("converse() failed on initial turn: %s", exc)
                 conv = None
             if conv is not None:
                 with write, SessionLocal() as db:
