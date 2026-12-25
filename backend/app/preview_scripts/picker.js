@@ -508,6 +508,12 @@
   let selection = {}
   window.addEventListener('message', e => {
     if (e.source !== parent || e.origin !== location.origin || e.data?.channel !== 'visual') return
+    if (
+    drag &&
+    !e.data.targets &&
+    !e.data.original &&
+    e.data.free === selection.free
+  ) return
     finish(false)
     selection = e.data
     renderSelection(selection.scroll)
