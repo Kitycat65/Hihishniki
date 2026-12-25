@@ -76,6 +76,8 @@ class Elements(HTMLParser):
             if tag == "label":
                 item["field_id"] = attrs.get("for")
             start = offset + len(self.get_starttag_text())
+            if tag == "img":
+                item["img_span"] = (offset, start)
             # Replace only a single literal text node, never markup or a child element.
             match = re.match(r"([^<>]+)</" + tag + r">", self.source[start:])
             if match and len(match[1]) <= 400 and tag not in VOID:
@@ -222,6 +224,8 @@ def targets(files, name):
 
     for item in parser.items:
         opts = dict(content=item.get("content"), canInsert="insert" in item)
+        if "img_span" in item:
+            opts["canReplace"] = True
         ctx = container_headings.get(item.get("container") or "")
         if ctx and ctx != " ".join(item["text"].split()):
             opts["context"] = ctx
@@ -452,16 +456,72 @@ def replace_literals(card, files, primary):
     return result
 
 
+def _image_style(visual):
+    parts = ["display:block", "max-width:100%", "height:auto"]
+    width = visual.get("width")
+    if isinstance(width, int) and 10 <= width < 100:
+        parts.append(f"width:{width}%")
+    align = visual.get("align")
+    if align == "center":
+        parts.extend(["margin-left:auto", "margin-right:auto"])
+    elif align == "right":
+        parts.extend(["margin-left:auto", "margin-right:0"])
+    ox = visual.get("offset_x") or 0
+    oy = visual.get("offset_y") or 0
+    if ox or oy:
+        parts.extend(["position:relative", f"left:{int(ox)}px", f"top:{int(oy)}px"])
+    return ";".join(parts)
+
+
+def replace_image_tag(card, files, name, target):
+    source = files[name]
+    path = card["after"]
+    if card["files"] != [name] or not target.get("canReplace"):
+        raise Blocked("Выберите существующее изображение на странице.")
+    if path not in images(files):
+        raise Blocked("Выберите изображение этого сайта.")
+    parser = Elements(source)
+    parser.feed(source)
+    item = next((x for x in parser.items if x["selector"] == target["selector"] and "img_span" in x), None)
+    if not item:
+        raise Blocked("Выбранное изображение не найдено в коде страницы.")
+    start, end = item["img_span"]
+    tag_html = source[start:end]
+    image_url = quote(posixpath.relpath(path, posixpath.dirname(name) or "."))
+    if re.search(r'\bsrc\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', tag_html, re.I):
+        updated = re.sub(r'\bsrc\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', f'src="{image_url}"', tag_html, count=1, flags=re.I)
+    else:
+        updated = tag_html[:-1] + f' src="{image_url}">'
+    visual = card["visual"]
+    if any(visual.get(k) not in (None, 0, "left", 100) for k in ("align", "width", "offset_x", "offset_y")):
+        style_val = _image_style(visual)
+        if re.search(r'\bstyle\s*=\s*(?:"[^"]*"|\'[^\']*\')', updated, re.I):
+            updated = re.sub(r'\bstyle\s*=\s*(?:"[^"]*"|\'[^\']*\')', f'style="{style_val}"', updated, count=1, flags=re.I)
+        else:
+            updated = updated[:-1] + f' style="{style_val}">'
+    return {name: source[:start] + updated + source[end:]}
+
+
 def visual_insertion(card, files, name, target):
     source = files[name]
-    effect = card["visual"]["effect"]
-    if card["files"] != [name] or not target.get("canInsert"):
+    visual = card["visual"]
+    effect = visual["effect"]
+    placement = visual.get("placement") or "after"
+    if card["files"] != [name] or not (target.get("canInsert") or (effect == "image" and target.get("canReplace"))):
         raise Blocked("Выберите простой заголовок или абзац на одной странице.")
     parser = Elements(source)
     parser.feed(source)
-    index = next(x["insert"] for x in parser.items if x["selector"] == target["selector"])
+    item = next(x for x in parser.items if x["selector"] == target["selector"])
+    if effect == "image" and placement == "before":
+        index = item["offset"]
+    elif "insert" in item:
+        index = item["insert"]
+    elif "img_span" in item:
+        index = item["img_span"][1]
+    else:
+        raise Blocked("Не удалось определить место вставки.")
     if effect == "block":
-        html = block_html(card["after"], card["visual"].get("layout","note"))
+        html = block_html(card["after"], visual.get("layout", "note"))
         if source[index:].lstrip().startswith(html):
             raise Blocked("Такой блок уже стоит под выбранным элементом.")
     else:
@@ -469,7 +529,8 @@ def visual_insertion(card, files, name, target):
         if path not in images(files):
             raise Blocked("Выберите изображение этого сайта.")
         image_url = quote(posixpath.relpath(path, posixpath.dirname(name) or "."))
-        html = f'<img src="{image_url}" alt="" style="display:block;max-width:100%;height:auto">'
+        style_val = _image_style(visual)
+        html = f'<img src="{image_url}" alt="" style="{style_val}">'
     return index, html
 
 
@@ -477,6 +538,8 @@ def visual_html(card, files, resolved=None):
     name, target = resolved or resolve(card, files)
     color = card["after"]
     effect = card["visual"]["effect"]
+    if effect == "image" and card["visual"].get("placement") == "replace":
+        return replace_image_tag(card, files, name, target)
     if effect in ("block", "image"):
         index, markup = visual_insertion(card, files, name, target)
         return {name: files[name][:index] + markup + files[name][index:]}
@@ -632,10 +695,12 @@ def compile_visual_batch(edits, files):
     inserts = {}
     rebased = {}
     for part, name, target in parts:
-        if part["visual"]["effect"] == "content":
+        eff = part["visual"]["effect"]
+        if eff == "content" or (eff == "image" and part["visual"].get("placement") == "replace"):
             work.update(visual_html(part, work, (name, target)))
     for part, name, target in parts:
-        if part["visual"]["effect"] in ("image", "block"):
+        eff = part["visual"]["effect"]
+        if eff == "block" or (eff == "image" and part["visual"].get("placement") != "replace"):
             inserts.setdefault(name, []).append(visual_insertion(part, work, name, target))
     for name, operations in inserts.items():
         source = work[name]

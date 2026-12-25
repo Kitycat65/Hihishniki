@@ -1,6 +1,11 @@
 export type Effect = 'text'|'background'|'frame'|'content'|'move'|'image'|'background-image'|'block'
 export type Layout = 'note'|'list'|'table'|'cards'|'faq'
-export type Visual = {copies?:string[];layout?:Layout; target:string; revision:string; effect:Effect}
+export type ImagePlacement = 'after'|'before'|'replace'
+export type ImageAlign = 'left'|'center'|'right'
+export type Visual = {
+  copies?:string[]; layout?:Layout; target:string; revision:string; effect:Effect
+  placement?:ImagePlacement; align?:ImageAlign; width?:number; offset_x?:number; offset_y?:number
+}
 export type VisualEdit = {visual:Visual; page:string; before:string; after:string; all_pages?:boolean; pages?:string[]}
 export type Edit = {
   scope_change?: boolean

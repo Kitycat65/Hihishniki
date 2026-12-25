@@ -298,6 +298,57 @@ class Flow(unittest.TestCase):
         self.assertEqual(after_chat["visual"]["effect"], "background")
         self.assertEqual(after_chat["after"], "#FCE7F3")
 
+    def test_image_placement_before_align_width_offset_and_replace(self):
+        from app.services.visual import targets, visual_html
+
+        files = {
+            "index.html": '<!doctype html><html><head></head><body><main><h1>Каталог</h1><img src="assets/old.png" alt="Старое фото"><p>Текст</p></main></body></html>',
+            "assets/old.png": b"old",
+            "assets/new.png": b"new",
+        }
+        items = targets(files, "index.html")
+        h1 = next(it for it in items if it["selector"].endswith("h1:nth-of-type(1)"))
+        img = next(it for it in items if it["kind"] == "Изображение")
+        self.assertTrue(img.get("canReplace"))
+
+        # 1. Insert BEFORE h1 with center align, 60% width, and free offset
+        card_before = {
+            "files": ["index.html"],
+            "after": "assets/new.png",
+            "visual": {
+                "target": h1["id"],
+                "effect": "image",
+                "placement": "before",
+                "align": "center",
+                "width": 60,
+                "offset_x": 12,
+                "offset_y": -8,
+            },
+        }
+        out_before = visual_html(card_before, files, ("index.html", h1))["index.html"]
+        self.assertLess(out_before.index('src="assets/new.png"'), out_before.index("<h1>Каталог</h1>"))
+        self.assertIn("width:60%", out_before)
+        self.assertIn("margin-left:auto;margin-right:auto", out_before)
+        self.assertIn("position:relative;left:12px;top:-8px", out_before)
+
+        # 2. Replace existing <img> src and apply right align
+        card_replace = {
+            "files": ["index.html"],
+            "after": "assets/new.png",
+            "visual": {
+                "target": img["id"],
+                "effect": "image",
+                "placement": "replace",
+                "align": "right",
+                "width": 50,
+            },
+        }
+        out_replace = visual_html(card_replace, files, ("index.html", img))["index.html"]
+        self.assertNotIn("assets/old.png", out_replace)
+        self.assertIn('src="assets/new.png"', out_replace)
+        self.assertIn("margin-left:auto;margin-right:0", out_replace)
+        self.assertIn("width:50%", out_replace)
+
     def test_p0_security_guards_forbidden_and_catalog_braces(self):
         from agent.cards import Blocked, forbidden
         from app.services.visual import _update_catalog_js

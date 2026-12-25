@@ -176,6 +176,12 @@
 .pick-bar select { min-width:0; max-width:100% }
 .picture-upload { margin-bottom:16px }
 .picture-upload .upload-site-button { margin:12px 0 }
+.image-placement-panel { display:flex; flex-direction:column; gap:8px; margin-top:14px; padding-top:12px; border-top:1px solid var(--theme-border, #382e23) }
+.image-placement-panel .pick-toggle button { display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:7px 6px; font-size:12px }
+.image-width-control { display:flex; flex-direction:column; gap:5px; font-size:12.5px; color:var(--theme-text-muted, #d5c6b5); margin-top:4px }
+.image-width-control strong { color:var(--theme-accent, #ffbd75) }
+.image-width-control input { width:100%; accent-color:var(--theme-accent, #ffa638); cursor:pointer }
+.image-offset-info { display:flex; flex-direction:column; gap:4px; align-items:flex-start }
 
 .copies summary { color:var(--theme-accent, #ffbd75); cursor:pointer; font-weight:600 }
 .copies-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:8px 0 6px }

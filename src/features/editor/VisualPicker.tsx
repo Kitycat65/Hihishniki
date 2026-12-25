@@ -4,7 +4,7 @@ import { ToolChoice } from './ToolChoice'
 import {locate,type Choice} from '../../shared/toolHints'
 import { blockError,layouts } from '../../shared/blockText'
 import { SquarePlus, FileImage, Move, ArrowDown, ArrowLeft, ArrowUp, RotateCcw, AlignLeft, AlignCenter, AlignRight, ArrowRight, CalendarDays, CaseSensitive, Check, Eye, ListFilter, Palette, SpellCheck, MousePointer2, PaintBucket, Pipette, Square, Type, Plus, X } from 'lucide-react'
-import { api, pagePath, previewBase, uploadAsset, type Layout, type Edit, type Effect, type Task, type VisualEdit } from '../../shared/api'
+import { api, pagePath, previewBase, uploadAsset, type Layout, type Edit, type Effect, type ImageAlign, type ImagePlacement, type Task, type VisualEdit } from '../../shared/api'
 import { PREVIEW_SIZES, readPreviewSize, savePreviewSize, scaleFrame } from '../../shared/previewViewport'
 import { Window } from '../review/Result'
 import { createPortal } from 'react-dom'
@@ -15,7 +15,7 @@ const coordinates = { test: (v: string) => pixelCoords.test(v) || percentCoords.
 type Bounds = {minX:number; maxX:number; minY:number; maxY:number}
 type Position = {slot:number; align:number; value:string}
 type Movement = Position & {menu:boolean; peers:string[]; choices:Position[]}
-type Target = {canInsert?:boolean; move?:Movement; id:string; selector:string; label:string; kind:string; group?:string; count?:number; text?:string; content?:string; context?:string}
+type Target = {canInsert?:boolean; canReplace?:boolean; move?:Movement; id:string; selector:string; label:string; kind:string; group?:string; count?:number; text?:string; content?:string; context?:string}
 type Page = {name:string; title:string; targets:Target[]; lessonId?:number; lessonTitle?:string}
 type Focus = 'label'|'filter'|'year'|'typo'
 export type PickerMode = Focus|'block'|'image'|'background-image'|'style'|'content'|'move'
@@ -106,6 +106,11 @@ type QueuedPreview = {
   effect:Effect
   after:string
   layout?:Layout
+  placement?:ImagePlacement
+  align?:ImageAlign
+  width?:number
+  offset_x?:number
+  offset_y?:number
   copies?:string[]
   wholePage?:boolean
 }
@@ -180,6 +185,11 @@ function buildQueuedPreview(edits:VisualEdit[], page:Page, base:string, skipKey:
       effect:eff,
       after:eff==='image' || eff==='background-image' ? base+pagePath(edit.after) : edit.after,
       layout:edit.visual.layout,
+      placement:edit.visual.placement,
+      align:edit.visual.align,
+      width:edit.visual.width,
+      offset_x:edit.visual.offset_x,
+      offset_y:edit.visual.offset_y,
       copies:restCopies.length ? restCopies : undefined,
       wholePage:primaryTarget?.selector==='body' && (eff==='background' || eff==='text' || eff==='frame' || eff==='background-image'),
     })
@@ -243,6 +253,11 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const [id,setId] = useState<string | undefined>(initialTarget?.id)
   const [blockText,setBlockText] = useState(saved?.effect==='block' ? form.after : '')
   const [pictureFile,setPictureFile] = useState(saved?.effect==='image' || saved?.effect==='background-image' ? form.after : task.photo || '')
+  const [imgPlacement,setImgPlacement] = useState<ImagePlacement>(saved?.effect==='image' && saved.placement ? saved.placement : 'after')
+  const [imgAlign,setImgAlign] = useState<ImageAlign>(saved?.effect==='image' && saved.align ? saved.align : 'left')
+  const [imgWidth,setImgWidth] = useState<number>(saved?.effect==='image' && typeof saved.width==='number' ? saved.width : 100)
+  const [imgOffsetX,setImgOffsetX] = useState<number>(saved?.effect==='image' && typeof saved.offset_x==='number' ? saved.offset_x : 0)
+  const [imgOffsetY,setImgOffsetY] = useState<number>(saved?.effect==='image' && typeof saved.offset_y==='number' ? saved.offset_y : 0)
   const [contentText,setContentText] = useState(
     saved?.effect==='content' && saved.target===initialTarget?.id ? form.after : initialTarget?.content || ''
   )
@@ -451,7 +466,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
   const destination = free && moving && coordinates.test(position) && position!==target?.move?.value ?
     {slot:0,align:0,value:position} : target?.move?.choices.find(c=>c.value===position)
   const valid = scope?.length===0 ? false : block ? !!target?.canInsert && !blockError(caption,layout) : picture ?
-    !!target && (pictureBackground ? target.kind!=='Изображение' : !!target.canInsert) && data.images.includes(caption) : moving ? !!destination : content ? !!target?.content && !!caption.trim() && !/[<>]/.test(caption) && caption.trim()!==target.content.trim() :
+    !!target && (pictureBackground ? target.kind!=='Изображение' : Boolean(target.canInsert || target.canReplace)) && data.images.includes(caption) : moving ? !!destination : content ? !!target?.content && !!caption.trim() && !/[<>]/.test(caption) && caption.trim()!==target.content.trim() :
     focus==='year' ? /^[0-9]{4}$/.test(caption) && caption!==target?.text :
     focus==='label' ? caption.trim()!==target?.text && !!caption.trim() :
     focus ? !!caption : !!color
@@ -492,6 +507,12 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
         }
         return
       }
+      if(e.data.imageOffset && typeof e.data.imageOffset.x==='number' && typeof e.data.imageOffset.y==='number'){
+        setImgOffsetX(Math.round(e.data.imageOffset.x))
+        setImgOffsetY(Math.round(e.data.imageOffset.y))
+        setOriginal(false)
+        return
+      }
       if(typeof e.data.caption==='string'){
         setContentText(e.data.caption)
         setOriginal(false)
@@ -528,12 +549,17 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
       scroll.current=false
       setId(item.id)
       setOriginal(false)
+      if(picture && !pictureBackground && id!==item.id){
+        setImgPlacement(item.canReplace ? 'replace' : 'after')
+        setImgOffsetX(0)
+        setImgOffsetY(0)
+      }
       if(item.kind==='Изображение')setEffect('frame')
       else if(!id)setEffect(item.kind==='Кнопка'?'background':'text')
     }
     window.addEventListener('message',receive)
     return ()=>window.removeEventListener('message',receive)
-  },[currentPage,targetsKey,close,id,focus,content,styleMode,moving,free,insertMode,pictureBackground,edits])
+  },[currentPage,targetsKey,close,id,focus,content,styleMode,moving,free,insertMode,picture,pictureBackground,edits])
 
   useEffect(()=>{
     if(!ctxMenu) return
@@ -627,10 +653,30 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
         acceptance_checks:keepChecks(['Проверьте текст и порядок строк блока.','Строки с пометкой * выделены жирным. Остальной текст сохранён.'])}
     }
     if(picture){
+      const resolvedPlacement: ImagePlacement = imgPlacement === 'replace' && !target.canReplace ? 'after' : imgPlacement
+      const imgOpts = pictureBackground ? {} : {
+        ...(resolvedPlacement !== 'after' ? { placement: resolvedPlacement } : {}),
+        ...(imgAlign !== 'left' ? { align: imgAlign } : {}),
+        ...(imgWidth < 100 ? { width: imgWidth } : {}),
+        ...(imgOffsetX ? { offset_x: imgOffsetX } : {}),
+        ...(imgOffsetY ? { offset_y: imgOffsetY } : {}),
+      }
+      const changeText = pictureBackground
+        ? 'Установить '+caption+' фоном для «'+target.label+'».'
+        : resolvedPlacement === 'replace'
+          ? 'Заменить изображение «'+target.label+'» на '+caption+'.'
+          : (resolvedPlacement === 'before' ? 'Разместить '+caption+' над «' : 'Разместить '+caption+' после «') + target.label + '».'
+      const expectedText = pictureBackground
+        ? 'На выбранном фоне видна фотография.'
+        : resolvedPlacement === 'replace'
+          ? 'На месте прежнего изображения отображается новая картинка.'
+          : resolvedPlacement === 'before'
+            ? 'Картинка видна над выбранным элементом.'
+            : 'Картинка видна сразу под выбранным элементом.'
       return {...form,answers,anchor:null,scope_change:changedScope,operation:'visual',page:currentPage.title,before,after:caption,
-        visual:{revision,target:target.id,effect:pictureEffect},title:labels[pictureEffect]+' · '+target.label,
-        change:pictureBackground?'Установить '+caption+' фоном для «'+target.label+'».':'Разместить '+caption+' после «'+target.label+'».',
-        expected_result:pictureBackground?'На выбранном фоне видна фотография.':'Картинка видна сразу под выбранным элементом.',
+        visual:{revision,target:target.id,effect:pictureEffect,...imgOpts},title:labels[pictureEffect]+' · '+target.label,
+        change:changeText,
+        expected_result:expectedText,
         acceptance_checks:keepChecks([pictureBackground?'Фото заполняет фон, текст остаётся читаемым.':'Изображение видно целиком.','Текст и ссылки сохранены.'])}
     }
     if(content){
@@ -672,21 +718,32 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
         .filter(key => key.startsWith(currentPage.name + '/'))
     ))
     const queuedPreview = original ? [] : buildQueuedPreview(edits, currentPage, base, activeSkipKey)
+    const resolvedImgPlacement: ImagePlacement = imgPlacement === 'replace' && !target?.canReplace ? 'after' : imgPlacement
     frame.current?.contentWindow?.postMessage({
       channel:'visual',
-      ...(needsTargets ? {targets:currentPage.targets, focus, moving, insertOnly:insertMode} : {}),
+      ...(needsTargets ? {targets:currentPage.targets, focus, moving, insertOnly:insertMode, allowReplaceImage: picture && !pictureBackground} : {}),
       id,effect,
       copies: content || styleMode ? copies : [],
       queuedIds,queuedPreview,hoverCopy:activeHover,free,position,original,wholePage,
       color:original || !canPreview || block || picture || content || moving?'':color,
       scroll:scroll.current,
       preview:original || !canPreview ? null : block && valid ? {operation:'block',after:caption,layout} : picture && valid ?
-        {operation:pictureEffect,after:base+pagePath(caption)} : content && target?.content ?
+        {
+          operation:pictureEffect,
+          after:base+pagePath(caption),
+          ...(pictureBackground ? {} : {
+            placement: resolvedImgPlacement,
+            align: imgAlign,
+            width: imgWidth,
+            offset_x: imgOffsetX,
+            offset_y: imgOffsetY,
+          }),
+        } : content && target?.content ?
         {operation:'content',before:target.content,after:caption} :
         focus ? {operation:focus,before:target?.text,after:caption.trim()} : null,
     },'*')
     scroll.current=false
-  },[iframeLoadedPage,targetsKey,currentPage,id,color,effect,original,focus,caption,target,content,styleMode,moving,free,position,base,block,picture,pictureEffect,valid,layout,copies,activeHover,edits,wholePage,canPreview,insertMode,activeSkipKey])
+  },[iframeLoadedPage,targetsKey,currentPage,id,color,effect,original,focus,caption,target,content,styleMode,moving,free,position,base,block,picture,pictureBackground,pictureEffect,valid,layout,copies,activeHover,edits,wholePage,canPreview,insertMode,activeSkipKey,imgPlacement,imgAlign,imgWidth,imgOffsetX,imgOffsetY])
 
   function commit(addToList = false){
     const next = buildDraftEdit()
@@ -887,7 +944,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
           {focus && ready?.length===1 && !target && <button className="pick-locate"
             onClick={()=>{scroll.current=true;setId(ready[0])}}>Выделить на странице</button>}
           {picture && <div className="picture-upload">
-            <p>{pictureBackground?'Выберите изображение для фона страницы или нажмите на нужный элемент.':'Картинка появится под заголовком или абзацем. Нажмите на текст на странице и выберите изображение.'}</p>
+            <p>{pictureBackground?'Выберите изображение для фона страницы или нажмите на нужный элемент.':'Нажмите на блок или существующую картинку на странице — можно вставить над/под блоком, заменить фото и перетащить мышкой.'}</p>
             <label className="upload-site-button">
               <FileImage size={16}/>{uploading?'Загружаем…':'Добавить изображение'}
               <input type="file" hidden accept=".jpg,.jpeg,.png,.gif,.webp,.svg" disabled={uploading} onChange={event=>{
@@ -925,7 +982,7 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
             {block ? target.canInsert ? <BlockEditor layout={layout} select={next=>{setLayout(next);setOriginal(false)}} taskId={task.id} local={!!data.blockDraft} value={caption}
               change={value=>{setCaption(value);setOriginal(false)}}/> :
               <p className="pick-warning">Для вставки выберите простой заголовок или абзац без вложенных элементов.</p> :
-            picture ? (pictureBackground || target.canInsert) ? data.images.length ? <>
+            picture ? (pictureBackground || target.canInsert || target.canReplace) ? data.images.length ? <>
               <h3>Выберите картинку</h3>
               <div className="photos">
                 {data.images.map(file=><button key={file} aria-pressed={file===caption}
@@ -933,7 +990,30 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
                   <img src={base+pagePath(file)} alt="" loading="lazy"/>{file.split('/').at(-1)}
                 </button>)}
               </div>
-            </> : <p className="pick-warning">Добавьте первую картинку в библиотеку.</p> : <p className="pick-warning">Здесь нельзя вставить картинку. Выберите заголовок или абзац без вложенных элементов.</p> :
+              {!pictureBackground && <div className="image-placement-panel">
+                <h3>Расположение</h3>
+                <div className="pick-toggle" role="group" aria-label="Позиция картинки">
+                  <button type="button" aria-pressed={imgPlacement==='before'} onClick={()=>{setImgPlacement('before');setOriginal(false)}}>Над блоком</button>
+                  <button type="button" aria-pressed={imgPlacement==='after' || (imgPlacement==='replace' && !target.canReplace)} onClick={()=>{setImgPlacement('after');setOriginal(false)}}>Под блоком</button>
+                  {target.canReplace && <button type="button" aria-pressed={imgPlacement==='replace'} onClick={()=>{setImgPlacement('replace');setOriginal(false)}}>Заменить</button>}
+                </div>
+                <div className="pick-toggle" role="group" aria-label="Выравнивание картинки">
+                  <button type="button" aria-pressed={imgAlign==='left'} onClick={()=>{setImgAlign('left');setOriginal(false)}}><AlignLeft size={14}/>Слева</button>
+                  <button type="button" aria-pressed={imgAlign==='center'} onClick={()=>{setImgAlign('center');setOriginal(false)}}><AlignCenter size={14}/>Центр</button>
+                  <button type="button" aria-pressed={imgAlign==='right'} onClick={()=>{setImgAlign('right');setOriginal(false)}}><AlignRight size={14}/>Справа</button>
+                </div>
+                <label className="image-width-control">
+                  <span>Ширина · <strong>{imgWidth}%</strong></span>
+                  <input type="range" min={20} max={100} step={5} value={imgWidth}
+                    onChange={e=>{setImgWidth(Number(e.target.value));setOriginal(false)}}/>
+                </label>
+                <div className="image-offset-info">
+                  <small>Сдвиг: X {imgOffsetX}px, Y {imgOffsetY}px · можно перетащить картинку мышкой на превью</small>
+                  {(imgOffsetX!==0 || imgOffsetY!==0) && <button type="button" className="move-reset"
+                    onClick={()=>{setImgOffsetX(0);setImgOffsetY(0);setOriginal(false)}}><RotateCcw size={13}/>Сбросить сдвиг</button>}
+                </div>
+              </div>}
+            </> : <p className="pick-warning">Добавьте первую картинку в библиотеку.</p> : <p className="pick-warning">Здесь нельзя вставить картинку. Выберите заголовок, абзац или существующую картинку.</p> :
             moving && target.move ? <MovePanel free={free} move={target.move} bounds={bounds} destination={destination} place={value=>{
               setPosition(value)
               setOriginal(false)

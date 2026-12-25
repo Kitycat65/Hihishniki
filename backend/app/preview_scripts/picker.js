@@ -48,7 +48,56 @@
   let restore = () => {}
   let restoreQueued = () => {}
   let lastQueuedKey = ''
-  function illustrate(matches, {operation,before,after,layout}) {
+  function buildImageStyle({align, width, offset_x, offset_y} = {}) {
+    const parts = ['display:block', 'max-width:100%', 'height:auto']
+    if (typeof width === 'number' && width >= 10 && width < 100) parts.push('width:' + width + '%')
+    if (align === 'center') parts.push('margin-left:auto', 'margin-right:auto')
+    else if (align === 'right') parts.push('margin-left:auto', 'margin-right:0')
+    const ox = Number(offset_x) || 0, oy = Number(offset_y) || 0
+    if (ox || oy) parts.push('position:relative', 'left:' + Math.round(ox) + 'px', 'top:' + Math.round(oy) + 'px')
+    return parts.join(';')
+  }
+  function attachImageDrag(img, initX, initY) {
+    img.style.cursor = 'grab'
+    img.style.touchAction = 'none'
+    img.draggable = false
+    let dragging = null
+    const onDown = e => {
+      if (!e.isPrimary || e.button !== 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      dragging = { startX: e.clientX, startY: e.clientY, ox: Number(initX) || 0, oy: Number(initY) || 0, x: Number(initX) || 0, y: Number(initY) || 0 }
+      img.style.cursor = 'grabbing'
+      img.setPointerCapture(e.pointerId)
+    }
+    const onMove = e => {
+      if (!dragging) return
+      dragging.x = Math.max(-2000, Math.min(2000, Math.round(dragging.ox + (e.clientX - dragging.startX))))
+      dragging.y = Math.max(-2000, Math.min(2000, Math.round(dragging.oy + (e.clientY - dragging.startY))))
+      img.style.position = 'relative'
+      img.style.left = dragging.x + 'px'
+      img.style.top = dragging.y + 'px'
+    }
+    const onUp = e => {
+      if (!dragging) return
+      const { x, y } = dragging
+      dragging = null
+      img.style.cursor = 'grab'
+      if (img.hasPointerCapture(e.pointerId)) img.releasePointerCapture(e.pointerId)
+      send({ imageOffset: { x, y } })
+    }
+    img.addEventListener('pointerdown', onDown)
+    img.addEventListener('pointermove', onMove)
+    img.addEventListener('pointerup', onUp)
+    img.addEventListener('pointercancel', onUp)
+    return () => {
+      img.removeEventListener('pointerdown', onDown)
+      img.removeEventListener('pointermove', onMove)
+      img.removeEventListener('pointerup', onUp)
+      img.removeEventListener('pointercancel', onUp)
+    }
+  }
+  function illustrate(matches, {operation,before,after,layout,placement,align,width,offset_x,offset_y,interactive}) {
     if (operation === 'block') {
       const section = document.createElement('section')
       section.style.overflowWrap = 'anywhere'
@@ -95,12 +144,33 @@
       return () => section.remove()
     }
     if (operation === 'image') {
-      const photo=document.createElement('img')
-      photo.src=after
-      photo.alt=''
-      photo.style.cssText='display:block;max-width:100%;height:auto'
-      matches[0].after(photo)
-      return () => photo.remove()
+      const styleText = buildImageStyle({align, width, offset_x, offset_y})
+      if (placement === 'replace' && matches[0]?.tagName === 'IMG') {
+        const targetImg = matches[0]
+        const prevSrc = targetImg.getAttribute('src')
+        const prevStyle = targetImg.getAttribute('style')
+        targetImg.src = after
+        if ((align && align !== 'left') || (typeof width === 'number' && width < 100) || offset_x || offset_y) {
+          targetImg.style.cssText = styleText
+        }
+        const detach = interactive ? attachImageDrag(targetImg, offset_x, offset_y) : null
+        return () => {
+          if (detach) detach()
+          if (prevSrc === null) targetImg.removeAttribute('src'); else targetImg.setAttribute('src', prevSrc)
+          if (prevStyle === null) targetImg.removeAttribute('style'); else targetImg.setAttribute('style', prevStyle)
+        }
+      }
+      const photo = document.createElement('img')
+      photo.src = after
+      photo.alt = ''
+      photo.style.cssText = styleText
+      if (placement === 'before') matches[0].before(photo)
+      else matches[0].after(photo)
+      const detach = interactive ? attachImageDrag(photo, offset_x, offset_y) : null
+      return () => {
+        if (detach) detach()
+        photo.remove()
+      }
     }
     if (operation === 'filter') {
       const catalog = matches[0]
@@ -498,7 +568,16 @@
         continue
       }
       if ((item.effect === 'block' || item.effect === 'image') && entry.matches[0]) {
-        const undo = illustrate(entry.matches, {operation: item.effect, after: item.after, layout: item.layout})
+        const undo = illustrate(entry.matches, {
+          operation: item.effect,
+          after: item.after,
+          layout: item.layout,
+          placement: item.placement,
+          align: item.align,
+          width: item.width,
+          offset_x: item.offset_x,
+          offset_y: item.offset_y,
+        })
         if (typeof undo === 'function') cleanups.push(undo)
       }
     }
@@ -550,7 +629,7 @@
         allById.set(t.id, record)
         if (!t.count) allTargets.set(t.id, record)
         if (moving && !t.move) continue
-        if (insertOnly && !t.canInsert) continue
+        if (insertOnly && !t.canInsert && !(selection.allowReplaceImage && t.canReplace)) continue
         nodes.set(t.id, record)
         if (focus || !t.count) for (const match of matches) {
           match.dataset.pick = t.id
@@ -615,7 +694,7 @@
         syncInline(entry.matches[0], extra, id, selection.preview.after)
         return
       }
-      restore = illustrate([...entry.matches,...extra], selection.preview)
+      restore = illustrate([...entry.matches,...extra], {...selection.preview, interactive: !original})
       return
     }
     const extraEntries = Array.isArray(selection.copies)

@@ -119,6 +119,11 @@ class Visual(Selection):
     copies: list[str] | None = Field(default=None, max_length=15)
     layout: Literal["note", "list", "table", "cards", "faq"] | None = None
     effect: Literal["text", "background", "frame", "content", "move", "image", "background-image", "block"]
+    placement: Literal["after", "before", "replace"] | None = None
+    align: Literal["left", "center", "right"] | None = None
+    width: int | None = Field(default=None, ge=10, le=100)
+    offset_x: int | None = Field(default=None, ge=-2000, le=2000)
+    offset_y: int | None = Field(default=None, ge=-2000, le=2000)
 
 
 class Anchor(Selection):
