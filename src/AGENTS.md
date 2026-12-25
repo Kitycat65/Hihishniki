@@ -29,6 +29,7 @@
 
 - **`shared/previewViewport.ts`** — единая ширина превью (`1280px` по умолчанию, `sessionStorage`). Используется во всех 3 окнах: `VisualPicker`, `PreviewPair` и `TaskBoard` (`LivePreviewFrame`).
 - **`features/editor/VisualPicker.tsx`** + `backend/app/preview_scripts/picker.js`:
+  - В панели «Инструменты редактора» шесть вкладок в порядке «Оформление», «Перемещение», «Текст страницы», «Картинка», «Фото на фон», «Новый блок». При изменении панели обновите `editorTabs` в `qa/smoke.cjs`. Счётчик правок в название не входит.
   - Общение с sandboxed `iframe` (`origin === 'null'`) идёт через `postMessage` (`channel: 'visual'`).
   - В тулбаре ровно **6 универсальных вкладок** (`style`, `move`, `content`, `image`, `background-image`, `block`); дублирующие legacy-вкладки удалены, а подсказки (`label`/`filter`/`year`/`typo`) маппятся на `content`/`style`.
   - `iframe` остаётся смонтированным при переключении вкладок (`key={pageRef(currentPage)}`, без `mode` в `key`), черновики разделены по режимам (`blockText`, `pictureFile`, `contentText`, `focusText`, `color`/`effect`, `position`), а все отложенные правки из `edits` отображаются в живом превью через `queuedPreview` / `queuedIds` (`[data-queued]`) и бейджи на вкладках/карточке элемента.

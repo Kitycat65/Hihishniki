@@ -26,12 +26,15 @@ function ChatRow({chat, current, locked, archived = false, open, changeArchive}:
   open: (id: number) => void
   changeArchive: (id: number, archived: boolean) => void
 }) {
-  const action = archived ? 'Вернуть из архива' : 'Убрать в архив'
+    const action = archived ? 'Вернуть из архива' : 'Убрать в архив'
   return <div className="chat-row">
-    <button type="button" className={'chat-item '+(current?'active':'')} title={chat.title}
+    <button type="button" className={'chat-item '+(current?'active':'')} data-status={chat.status} title={chat.title}
       disabled={locked} aria-current={current?'page':undefined} onClick={()=>open(chat.id)}>
-      <MessageSquare size={15}/>
-      <span className="chat-title">{chat.title}<small>№{chat.id} · {names[chat.status]}</small></span>
+      <MessageSquare size={15} aria-hidden="true"/>
+      <span className="chat-title">
+        {chat.title}
+        <small>№{chat.id} <span className="chat-status">{names[chat.status] || chat.status}</span></small>
+      </span>
     </button>
     <button type="button" className="chat-archive-action" disabled={locked}
       title={action} aria-label={action+' чат №'+chat.id+': '+chat.title} onClick={()=>changeArchive(chat.id,!archived)}>
