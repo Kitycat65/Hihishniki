@@ -110,23 +110,28 @@ def main() -> None:
     args = parser.parse_args()
 
     mode = args.mode
+    menu_defense = False
     if args.menu and not args.check:
         print("=====================================================")
         print("  Открытый город — быстрый запуск сервера")
         print("=====================================================")
-        print("  [1] Тест без ИИ и ключей (порт 8787) [Enter]")
-        print("  [2] Локальный Qwen через Ollama (порт 8784)")
-        print("  [3] Qwen ТУСУРа (порт 8785)")
-        print("  [4] Режим защиты — чистый учебный сайт (порт 8797)")
-        print("  [5] Gemini API из backend/.env (порт 8786)")
+        print("  [1] Qwen ТУСУРа (qwen4-35b-a3b, порт 8785) [Enter]")
+        print("  [2] Qwen ТУСУРа — режим защиты (--defense, порт 8795)")
+        print("  [3] Локальный Qwen через Ollama (порт 8784)")
+        print("  [4] Тест без ИИ и ключей (порт 8787)")
+        print("  [5] Gemini API — локальные тесты (порт 8786)")
         print("=====================================================")
         try:
             choice = input("Выберите режим [1-5, Enter = 1]: ").strip() or "1"
         except EOFError:
             choice = "1"
-        mode = {"1": "test", "2": "local", "3": "tusur", "4": "defense", "5": "gemini"}.get(choice, "test")
+        if choice == "2":
+            mode = "tusur"
+            menu_defense = True
+        else:
+            mode = {"1": "tusur", "3": "local", "4": "test", "5": "gemini"}.get(choice, "tusur")
 
-    defense = args.defense or mode == "defense"
+    defense = args.defense or menu_defense or mode == "defense"
     mvp_mode = "test" if mode == "defense" else mode
 
     ensure_frontend(args.rebuild)

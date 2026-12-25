@@ -158,13 +158,38 @@ def manage_key():
         print("Изменений нет.")
 
 
+def _load_local_env() -> dict[str, str]:
+    env_path = Path(__file__).resolve().parent / ".env"
+    values: dict[str, str] = {}
+    if not env_path.is_file():
+        return values
+    for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        values[k.strip()] = v.strip().strip('"').strip("'")
+    return values
+
+
 def university():
-    if not sys.stdin.isatty():
-        raise SystemExit("Для ввода ключа нужен Терминал.")
-    base = os.getenv("QWEN_BASE_URL") or input("HTTPS-адрес API из инструкции ТУСУРа > ").strip()
-    ca = os.getenv("QWEN_CA_FILE") or input("Путь к файлу сертификата ТУСУРа > ").strip()
+    file_env = _load_local_env()
+    base = (os.getenv("QWEN_BASE_URL") or file_env.get("QWEN_BASE_URL") or "").strip()
+    ca = (os.getenv("QWEN_CA_FILE") or file_env.get("QWEN_CA_FILE") or "").strip()
+    key = (os.getenv("QWEN_API_KEY") or file_env.get("QWEN_API_KEY") or "").strip()
+    if not base:
+        if not sys.stdin.isatty():
+            raise SystemExit("Задайте QWEN_BASE_URL в backend/.env или запустите в Терминале.")
+        base = input("HTTPS-адрес API из инструкции ТУСУРа > ").strip()
+    if not ca:
+        if not sys.stdin.isatty():
+            raise SystemExit("Задайте QWEN_CA_FILE в backend/.env или запустите в Терминале.")
+        ca = input("Путь к файлу сертификата ТУСУРа > ").strip()
+    ca_path = Path(ca).expanduser()
+    if not ca_path.is_absolute():
+        ca_path = (Path(__file__).resolve().parent / ca_path).resolve()
     # Check the operator-supplied server and CA without sending any credential.
-    probe = Qwen(base, Path(ca).expanduser(), "probe")
+    probe = Qwen(base, ca_path, "probe")
     conn = http.client.HTTPSConnection(probe.host, probe.port, context=probe.context, timeout=8)
     try:
         conn.request("GET", "/v1/models")
@@ -172,7 +197,11 @@ def university():
             raise SystemExit("Проверьте адрес сервера ТУСУРа. Задание не отправлено.")
     finally:
         conn.close()
-    return Qwen(base, Path(ca).expanduser(), read_key())
+    if not key:
+        if not sys.stdin.isatty():
+            raise SystemExit("Для ввода ключа нужен Терминал или QWEN_API_KEY в backend/.env.")
+        key = read_key()
+    return Qwen(base, ca_path, key)
 
 
 def main():
