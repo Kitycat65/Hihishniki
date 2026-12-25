@@ -276,6 +276,28 @@ class Flow(unittest.TestCase):
         confirmed_bg = self.send(f"/{bg_task['id']}/confirm", {k: bg_task[k] for k in confirm_keys})
         self.assertEqual(confirmed_bg["status"], "confirmed")
 
+    def test_strict_mode_dialogue_and_contextual_questions(self):
+        # Short / vague input produces tailored questions
+        vague = self.send("", {"text": "по", "request_mode": "strict"})
+        self.assertEqual(vague["request_mode"], "strict")
+        self.assertTrue(vague["questions"])
+        vague_labels = list(vague["question_labels"].values())
+        self.assertTrue(any("странице" in q.casefold() for q in vague_labels), vague_labels)
+
+        # Color/style request produces color-specific questions
+        color_req = self.send("", {"text": "Хочу поменять цвет", "request_mode": "strict"})
+        color_labels = list(color_req["question_labels"].values())
+        self.assertTrue(any("цвет" in q.casefold() or "фон" in q.casefold() for q in color_labels), color_labels)
+
+        # Strict mode supports /dialogue to chat and update the draft
+        after_chat = self.send(f"/{vague['id']}/dialogue", {
+            "message": "На главной странице сделать задний фон #FCE7F3",
+        })
+        self.assertTrue(after_chat["dialogue"])
+        self.assertEqual(after_chat["operation"], "visual")
+        self.assertEqual(after_chat["visual"]["effect"], "background")
+        self.assertEqual(after_chat["after"], "#FCE7F3")
+
     def test_p0_security_guards_forbidden_and_catalog_braces(self):
         from agent.cards import Blocked, forbidden
         from app.services.visual import _update_catalog_js

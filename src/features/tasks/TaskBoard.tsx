@@ -70,6 +70,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const [manual,setManual]=useState<Edit | null>(null)
   const [newCheck,setNewCheck]=useState('')
   const [reason,setReason]=useState('')
+  const [chatDraft,setChatDraft]=useState('')
   const pending=t.status==='draft'
   const editable=pending && !t.forbidden
   const canRun=['confirmed','rejected'].includes(t.status)
@@ -235,6 +236,12 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
   const fieldsFilled = [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim())
   const showLeftQuestions = editable && t.questions.length > 0 && (!hasConcreteEdit || unresolvedQuestions.length > 0)
   const leftQuestions = hasConcreteEdit ? visibleQuestions.filter(q => !effectiveAnswers[q]?.trim()) : visibleQuestions
+  function sendStrictChat() {
+    const message = chatDraft.trim()
+    if (!message || locked) return
+    setChatDraft('')
+    submit('dialogue', { message })
+  }
   return <div className="workspace workspace-active">
     <section className="chat-panel">
       <div className="discussion">
@@ -275,12 +282,22 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
                 Подставить · {suggestion(q)}</button>}
             </div>
           )}</div>}
-          {editable && (t.request_mode==='free' || aiQuestions) && !form.anchor && !visual && t.questions.length>0 &&
-            <button className="header-button" disabled={locked || editingQuestions || !dirty || !Object.values(form.answers).some(a=>a.trim()) ||
+          {editable && !form.anchor && !visual && t.questions.length>0 &&
+            <button type="button" className="header-button" disabled={locked || editingQuestions || !dirty || !Object.values(form.answers).some(a=>a.trim()) ||
               JSON.stringify({...form,answers:t.answers})!==JSON.stringify(fields(t))}
               onClick={()=>submit(dialogue && !allQuestions && missing.length?'continue':'clarify',{answers:form.answers})}>
               {dialogue && !allQuestions && missing.length?'Ответить и продолжить':'Учесть ответы в карточке'}</button>}
         </div>
+        {isStrict && t.dialogue.map((turn,idx)=><div key={idx} className="strict-dialogue-turn">
+          {turn.message && <div className="user-message">
+            <div className="message-author">Модератор</div>
+            <p>{turn.message}</p>
+          </div>}
+          {turn.response && <div className="assistant-message">
+            <div className="message-author"><Bot size={16}/>{modelLabel(turn.mode || home.mode)}</div>
+            <p>{turn.response}</p>
+          </div>}
+        </div>)}
         {last && <div className="assistant-message">
           <div className="message-author">Попытка №{last.number} · {names[last.mode]} · {time(last.created_at)}</div>
           <p>{names[last.decision]} · {last.summary}</p>
@@ -305,6 +322,33 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
           <LivePreviewFrame src={previewUrl(home.preview,t.live_preview_url,t)}/>
         </>}
       </div>
+      {editable && isStrict && <div className="strict-chat-composer">
+        <textarea
+          className="strict-chat-input"
+          rows={2}
+          maxLength={4000}
+          disabled={locked}
+          value={chatDraft}
+          aria-label="Сообщение для ИИ-ассистента"
+          placeholder={`Напишите ${modelLabel(home.mode)} для уточнения ТЗ (Enter — отправить)`}
+          onChange={e=>setChatDraft(e.target.value)}
+          onKeyDown={e=>{
+            if (e.key === 'Enter' && !e.shiftKey && !e.repeat && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              sendStrictChat()
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="strict-chat-send"
+          disabled={locked || !chatDraft.trim()}
+          onClick={sendStrictChat}
+        >
+          <SendHorizontal size={15}/>
+          <span>Отправить</span>
+        </button>
+      </div>}
     </section>
     <section className="task-panel">
       <div className="task-header row-between">

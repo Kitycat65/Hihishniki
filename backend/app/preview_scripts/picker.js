@@ -75,7 +75,9 @@
       for (const line of lines) {
         const bold=line.startsWith('* ')
         const text=bold?line.slice(2):line
-        const [a,b]=text.split('|').map(s=>s.trim())
+        const parts=text.split('|')
+        const a=(parts[0] || '').trim()
+        const b=(parts[1] || '').trim()
         if(layout==='table'){
           const row=add(container,'tr')
           add(row,'th',a,bold).scope='row'
@@ -84,6 +86,7 @@
           const faq=layout==='faq'
           const item=add(container,faq?'details':'article')
           if(!faq)item.style.cssText='border:1px solid currentColor;border-radius:.75rem;padding:1rem'
+          else item.open = true
           add(item,faq?'summary':'h3',a,bold)
           add(item,'p',b,bold)
         }else add(container,layout==='list'?'li':'p',text,bold)

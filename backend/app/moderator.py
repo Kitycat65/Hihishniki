@@ -26,7 +26,13 @@ from agent.dialogue import (
     placement,
     topic,
 )
-from agent.questions import known_details, suggest_questions, distinct_labels, catalog_edit
+from agent.questions import (
+    catalog_edit,
+    contextual_question_labels,
+    distinct_labels,
+    known_details,
+    suggest_questions,
+)
 from agent.routing import classify, quick_tool
 from agent.blocks import suggest_block
 from agent.cards import Blocked, draft, forbidden, form_fields, is_signup_form_task, normalize_page
@@ -657,6 +663,24 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                 else "Подписи определены по заявке и каталогу."
             )
             event(db, task, "draft_saved", summary, card=c)
+        elif request_mode == "strict" and not photo and not forbidden(text) and not c["title"] and c["questions"]:
+            initial_labels = {}
+            if editor.mode != "test":
+                try:
+                    initial_labels = suggest_questions(editor.generate, text, {}, c["questions"])
+                except Exception:
+                    initial_labels = {}
+            if not initial_labels:
+                initial_labels = contextual_question_labels(text, c["questions"])
+            if initial_labels and any(initial_labels.get(q, q) != q for q in c["questions"]):
+                event(
+                    db,
+                    task,
+                    "questions_suggested",
+                    "Вопросы адаптированы под заявку. " + " ".join(initial_labels.values()),
+                    mode=editor.mode,
+                    labels=distinct_labels(c["questions"], initial_labels),
+                )
         return task
 
     @app.post("/api/tasks")
@@ -684,7 +708,7 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                 or state["anchor"]
                 or (state["visual"] and not state["auto_planned"] and not body.photo)
             )
-            require(state["request_mode"]=="free" and task.status=="draft" and not state["forbidden"]
+            require(state["request_mode"] in ("free", "strict") and task.status=="draft" and not state["forbidden"]
                     and (preserve_selection or photo or task.questions or bool(reply)))
             version=state["journal"][-1]["id"]
             history=state["dialogue"]
@@ -1143,6 +1167,23 @@ def create_app(editor, access, port=8765, *, defense=False, allowed_hosts=None):
                         automatic = form_fields(answers)
                     except Blocked:
                         automatic = None
+                if not automatic and not pending:
+                    combined = " ".join(part for part in (t.source_message, reply) if part).strip()
+                    clarify_tool = quick_tool(combined)
+                    if clarify_tool != "ask":
+                        site_files = live(t.project.slug)
+                        planned = plan_visual(
+                            site_files,
+                            clarify_tool,
+                            combined,
+                            "",
+                            {},
+                            {},
+                            existing_checks=current.get("acceptance_checks"),
+                        )
+                        if planned and planned.get("card"):
+                            automatic = planned["card"]
+                            card.update(automatic)
                 if automatic:
                     current.update(automatic)
                     for key in ("title","page","files","change","expected_result","acceptance_checks"):

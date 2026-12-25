@@ -788,6 +788,44 @@ blockquote { border-left:2px solid var(--theme-accent, #ffa239); color:var(--the
 .strict-check-pill { display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:999px; font-size:12px; font-weight:500; border:1px solid var(--theme-border, #3c2f22) }
 .strict-check-pill.is-done { border-color:var(--theme-success-border, #256447); background:var(--theme-success-soft, rgba(22, 163, 74, 0.14)); color:var(--theme-success, #86efac) }
 .strict-check-pill.is-todo { border-color:color-mix(in srgb, var(--theme-warning, #fcd34d) 45%, transparent); background:var(--theme-warning-soft, rgba(245, 158, 11, 0.12)); color:var(--theme-warning, #fcd34d) }
+.strict-dialogue-turn { display:contents }
+.strict-chat-composer {
+  display:flex;
+  align-items:flex-end;
+  gap:8px;
+  padding:10px 14px;
+  border-top:1px solid var(--theme-border, #3c2f22);
+  background:var(--theme-surface, #19140f);
+  flex:none;
+}
+.strict-chat-input {
+  flex:1;
+  min-width:0;
+  resize:none;
+  padding:9px 11px;
+  border-radius:10px;
+  border:1px solid var(--theme-border-strong, #6b4926);
+  background:var(--theme-page, #130f0b);
+  color:var(--theme-text, #f5e8d8);
+  font-size:13.5px;
+  line-height:1.4;
+}
+.strict-chat-input::placeholder { color:var(--theme-text-muted, #a89683) }
+.strict-chat-send {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  flex:none;
+  padding:9px 14px;
+  border-radius:10px;
+  border:1px solid var(--theme-accent-border, #855220);
+  background:var(--theme-accent, #ff9d24);
+  color:var(--theme-on-accent, #1a120a);
+  font-size:13px;
+  font-weight:650;
+  cursor:pointer;
+}
+.strict-chat-send:disabled { opacity:.45; cursor:not-allowed }
 .free-thread { flex:1; overflow:auto; padding:14px 4px; overflow-wrap:anywhere; line-height:1.55 }
 .free-thread .user-message,.free-thread .assistant-message,.free-summary { white-space:pre-wrap; padding:15px 19px; margin:14px 0; width:fit-content; max-width:90%; font-size:15px }
 .free-thread .user-message { margin-left:auto }
