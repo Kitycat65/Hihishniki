@@ -434,16 +434,20 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
     ? pages.filter((p,i)=>pages.findIndex(item=>item.name===p.name)===i).flatMap(p=>p.targets
         .filter(t=>{
           if(t.id===id || t.count || t.kind!==target.kind) return false
+          if(styleMode && target.group) return t.group===target.group
           if(target.content) return t.content===target.content
           if(target.group) return t.group===target.group
           return t.label===target.label
         })
         .map(t=>{
-          const detail = t.label && t.label.trim() !== (t.content || '').trim()
-            ? t.label
-            : t.context
-              ? `${t.content || t.label} · ${t.context}`
-              : `${t.kind} №${Number(t.id.split('/').at(-1))+1}`
+          const baseLabel = (t.content || t.label || '').trim()
+          const detail = t.context && !t.label.includes(t.context)
+            ? `${baseLabel} · ${t.context}`
+            : t.label && t.label.trim() !== (t.content || '').trim()
+              ? t.label
+              : t.context
+                ? `${baseLabel} · ${t.context}`
+                : `${t.kind} №${Number(t.id.split('/').at(-1))+1}`
           return {id:t.id,page:p.name,pageTitle:p.title,selector:t.selector,display:`${p.title} · ${detail}`}
         }))
     : []
@@ -810,8 +814,22 @@ function Workbench({data,...props}:Props & Library & {data:Catalog}){
     </div>
     {matches.map(item=>{
       const checked = copies.includes(item.id)
+      const hovered = hoverCopy===item.id
       return <label key={item.id} title={item.selector}
         className={checked ? 'copy-item is-checked' : 'copy-item'}
+        style={{
+          borderColor: hovered
+            ? 'var(--theme-accent, #f58210)'
+            : checked
+              ? 'var(--theme-accent-border, #f58210)'
+              : 'var(--theme-border, rgba(255,157,36,.28))',
+          background: hovered
+            ? 'var(--theme-surface-hover, rgba(245,130,16,.16))'
+            : checked
+              ? 'var(--theme-accent-soft, rgba(245,130,16,.12))'
+              : 'var(--theme-surface-soft, transparent)',
+          color: 'var(--theme-text, inherit)',
+        }}
         onMouseEnter={()=>{if(item.page===currentPage.name)setHoverCopy(item.id)}}
         onMouseLeave={()=>setHoverCopy(cur=>cur===item.id?'':cur)}
         onFocus={()=>{if(item.page===currentPage.name)setHoverCopy(item.id)}}
