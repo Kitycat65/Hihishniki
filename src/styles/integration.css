@@ -1514,11 +1514,20 @@ button.welcome-logo {
   }
 }
 
-/* Размер логотипа без названия */
+/* Убираем кликабельность пустой области */
+.welcome button.welcome-logo {
+  pointer-events: none;
+}
+
+/* Область нажатия по размеру логотипа */
 .welcome .welcome-logo img {
-  width: 37.6%;
-  height: 34.2%;
-  object-fit: contain;
+  pointer-events: auto;
+  cursor: pointer;
+  width: auto;
+  height: auto;
+  max-width: 37.6%;
+  max-height: 34.2%;
+  clip-path: inset(9% 1.5% 11% 2%);
 }
 
 /* Мобильная версия */
@@ -1526,7 +1535,7 @@ button.welcome-logo {
   .welcome .welcome-logo img {
     position: static;
     transform: none;
-    height: auto;
+    max-height: none;
   }
 }
 

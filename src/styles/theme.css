@@ -69,3 +69,14 @@
     pointer-events: none;
   }
 }
+
+/* Мятная подсветка поля ввода в светлой теме */
+:root[data-theme='light'] .welcome .chat-input:focus-within {
+  --input-glow: #00c6a5;
+
+  border-color: var(--theme-accent-fill);
+
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--input-glow) 20%, transparent),
+    0 0 24px color-mix(in srgb, var(--input-glow) 36%, transparent);
+}
