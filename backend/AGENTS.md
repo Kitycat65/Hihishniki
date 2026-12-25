@@ -12,7 +12,7 @@
 - `app/services/checked.py` — оркестратор генерации, единый слой ретраев `propose_with_retry` (учитывает `Retry-After` и `TimeoutError`), материализация и сверка с `check_card`.
 - `app/services/placement.py` — позиционирование элементов (`Слева Xpx, сверху Ypx` относительно стабильного контейнера и слоты внутри блока).
 - `app/services/git_sandbox.py`, `app/services/site_archive.py` — песочница, импорт ZIP (контроль реальных распакованных байт `MAX_EXPANDED_BYTES`), staging, коммиты, двухшаговый откат (`git revert`) и отмена отката.
-- `app/services/chat_plan.py`, `clarify_scope.py`, `scope_extension.py` — планировщик чата, валидация/слияние `acceptance_checks` (`normalize_acceptance_checks`, `merge_acceptance_checks`), возврат запрещённых заявок и расширение области файлов.
+- `app/services/chat_plan.py`, `clarify_scope.py`, `scope_extension.py` — планировщик чата (`plan`, `plan_photo`, серверная валидация живого чата `resolve_chat_proposal`, `normalize_acceptance_checks`, `merge_acceptance_checks`), возврат запрещённых заявок и расширение области файлов. В живых режимах `/dialogue` вызывает `agent/dialogue.py::converse` с безопасным каталогом элементов `build_site_catalog` (без сырого HTML/кода), позволяя вести естественный диалог и собирать/уточнять правку прямо в чате без сброса в редактор.
 - Автономные сервисные пакеты (покрыты юнит-тестами, пока не подключены в `moderator.py`): `app/services/conversations/`, `app/services/criterion_review/`, `app/services/site_map/`.
 - `app/preview_scripts/` — `picker.js`, `compare.js`, `measure.js`: скрипты, инжектируемые **только** в sandbox-превью (`?pick=1`, `?compare=1`, `?measure=1`), никогда не записываются в сайт.
 

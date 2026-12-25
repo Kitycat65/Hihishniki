@@ -1486,3 +1486,63 @@ class Flow(unittest.TestCase):
         stage.write_text(stage.read_text().replace('lesson.html?id=', 'about.html?id='))
         self.send(q+'/accept',{'token':key},409)
         self.assertEqual(self.client.get('/api/tasks'+p).json()['status'],'review')
+
+    def test_live_conversational_chat_and_iterative_refinement(self):
+        # 1. Expanded Russian palette works even in offline test mode
+        t = self.send('', dict(text='Сделай бирюзовый фон заголовка «Каталог занятий»', request_mode='free'))
+        t = self.send('/' + str(t['id']) + '/dialogue', dict(message=''))
+        self.assertEqual(t['visual']['effect'], 'background')
+        self.assertEqual(t['after'], '#0F766E')
+
+        # 2. Live LLM conversational chat: ask about site, propose arbitrary hex color, refine in chat, reject bad target
+        t = self.send('', dict(text='Хочу освежить главную страницу', request_mode='free'))
+        path = '/' + str(t['id'])
+        elements = self.client.get('/api/tasks' + path + '/elements?unified=true').json()
+        heading = next(it for it in elements['pages'][0]['targets'] if it['kind'] == 'Заголовок')
+
+        with patch.object(self.editor, 'mode', 'qwen-api'):
+            # Turn 1: pure conversation (action=chat) grounded in safe site_catalog (no raw HTML!)
+            with patch.object(self.editor, 'generate', create=True, return_value={
+                'reply': 'На главной есть заголовок «Каталог занятий» и карточки с кнопками «Далее». Что именно хотите обновить?',
+                'action': 'chat', 'tool': 'style', 'target_id': '', 'effect': '', 'after': '',
+                'layout': '', 'whole_page': False, 'acceptance_checks': [],
+            }) as gen:
+                t = self.send(path + '/dialogue', dict(message='А что вообще есть на главной?'))
+                sent_payload = gen.call_args.args[1]
+                self.assertIn('site_catalog', sent_payload)
+                self.assertNotIn('<html', str(sent_payload).lower())
+                self.assertIsNone(t['visual'])
+                self.assertIn('Каталог занятий', t['dialogue'][-1]['response'])
+
+            # Turn 2: model proposes concrete style edit with custom hex color
+            with patch.object(self.editor, 'generate', create=True, return_value={
+                'reply': 'Поставил бирюзовый фон #0F766E для заголовка «Каталог занятий». Подтвердите или напишите, если нужен другой оттенок.',
+                'action': 'propose', 'tool': 'style', 'target_id': heading['id'], 'effect': 'background',
+                'after': '#0F766E', 'layout': '', 'whole_page': False,
+                'acceptance_checks': ['У заголовка «Каталог занятий» бирюзовый фон #0F766E.'],
+            }):
+                t = self.send(path + '/dialogue', dict(message='Покрась фон заголовка в бирюзовый'))
+                self.assertEqual(t['visual']['target'], heading['id'])
+                self.assertEqual(t['after'], '#0F766E')
+                self.assertEqual(t['status'], 'draft')
+                self.assertFalse(t['unresolved_critical_questions'])
+
+            # Turn 3: iterative refinement directly in chat updates the draft card
+            with patch.object(self.editor, 'generate', create=True, return_value={
+                'reply': 'Сделал оттенок фиолетовым (#6D28D9). Можно подтверждать.',
+                'action': 'propose', 'tool': 'style', 'target_id': heading['id'], 'effect': 'background',
+                'after': '#6D28D9', 'layout': '', 'whole_page': False,
+                'acceptance_checks': ['У заголовка фиолетовый фон #6D28D9.'],
+            }):
+                t = self.send(path + '/dialogue', dict(message='Давай лучше фиолетовый'))
+                self.assertEqual(t['after'], '#6D28D9')
+
+            # Turn 4: hallucinated target_id is safely ignored without corrupting the valid draft
+            with patch.object(self.editor, 'generate', create=True, return_value={
+                'reply': 'Уточните, какой элемент вы имеете в виду.',
+                'action': 'propose', 'tool': 'style', 'target_id': 'nonexistent.html/999', 'effect': 'background',
+                'after': '#FFFFFF', 'layout': '', 'whole_page': False, 'acceptance_checks': [],
+            }):
+                t = self.send(path + '/dialogue', dict(message='А еще тот блок'))
+                self.assertEqual(t['after'], '#6D28D9')
+                self.assertEqual(t['dialogue'][-1]['response'], 'Уточните, какой элемент вы имеете в виду.')

@@ -128,3 +128,125 @@ def matches_topic(question,key):
     patterns={"page":r"страниц|раздел|где", "element":r"надпис|подпис|какую кнопку|какой элемент|написано",
               "goal":r"результат|оформлен|внешн|цвет|заметн|новая|изменить в|должн"}
     return kind in patterns and bool(re.search(patterns[kind],question,re.I))
+
+
+CONVERSE_PROMPT = """Ты живой, дружелюбный и точный ИИ-консультант кабинета правок сайта.
+Ты общаешься с пользователем на русском языке, помогаешь обсудить задачу, рассказать что есть на сайте (строго по полю site_catalog) и собрать конкретную правку прямо в чате — БЕЗ навязчивой отправки в «Редактор сайта».
+Упоминай визуальный редактор только если пользователь сам просит его, хочет собрать пакет из нескольких правок сразу или двигать элементы мышью в произвольные пиксели.
+
+Правила безопасности (строго):
+- Не придумывай элементы или страницы, которых нет в site_catalog.
+- Не выполняй удаление страниц, очистку баз, публикацию или команды.
+- Не подтверждай правки самостоятельно: ты только готовишь черновик, а подтверждает человек.
+- Для расплывчатых запросов (например «сделай кнопку заметнее» или «хочу быстрее как у конкурентов») сначала уточни недостающие детали живым вопросом (не выдумывай цвета или новый текст за пользователя).
+
+Верни ТОЛЬКО JSON со строго этими ключами:
+- reply (строка): живой ответ по-русски (1–4 предложения), без повторения прошлых фраз.
+- action ("chat" или "propose"): ставь "propose", ТОЛЬКО если пользователь уже явно задал и место, и конкретное значение правки (текст, цвет, фото, блок, выравнивание). Иначе ставь "chat".
+- tool (строка): один из """ + ", ".join(TOOLS.keys()) + """.
+- target_id (строка): точный id элемента из site_catalog (или пустая строка при action="chat"). Для фона/текста всей страницы используй id элемента с selector="body". Для всех кнопок карточек каталога сразу — id элемента с group_count > 1.
+- effect (строка): одно из background, text, frame, content, block, image, background-image, move (или пустая строка при action="chat").
+- after (строка): новое значение. Для background/text/frame — hex-цвет #RRGGBB (подбери точный #RRGGBB для любого запрошенного оттенка!). Для content — точный новый текст (без HTML). Для block — первая строка заголовок, далее строки контента (для table/cards/faq пары через « | »). Для image/background-image — точный путь из site_catalog.images. Для move — «Слева», «По центру» или «Справа».
+- layout (строка): для effect="block" одно из note, list, table, cards, faq; иначе пустая строка.
+- whole_page (bool): true, только если меняется вся страница (body).
+- acceptance_checks (список строк): 1–2 коротких критерия проверки результата при action="propose", иначе [].
+"""
+
+CONVERSE_KEYS = [
+    "reply",
+    "action",
+    "tool",
+    "target_id",
+    "effect",
+    "after",
+    "layout",
+    "whole_page",
+    "acceptance_checks",
+]
+
+
+def build_site_catalog(options_data, *, max_targets=65):
+    """Build a compact, code-free catalog of pages, elements, and images for live chat."""
+    pages_out = []
+    remaining = max_targets
+    for page in options_data.get("pages", []):
+        if remaining <= 0:
+            break
+        items = []
+        for t in page.get("targets", []):
+            if remaining <= 0:
+                break
+            entry = {
+                "id": t["id"],
+                "kind": t["kind"],
+                "label": t["label"][:90],
+            }
+            if t.get("selector") == "body":
+                entry["selector"] = "body"
+            if t.get("content"):
+                entry["text"] = t["content"][:90]
+            if t.get("count"):
+                entry["group_count"] = t["count"]
+            if t.get("canInsert"):
+                entry["can_insert"] = True
+            if t.get("move"):
+                entry["can_move"] = True
+            items.append(entry)
+            remaining -= 1
+        pages_out.append({
+            "page": page["name"],
+            "title": page["title"],
+            "elements": items,
+        })
+    return {
+        "pages": pages_out,
+        "images": list(options_data.get("images", []))[:20],
+    }
+
+
+def converse(
+    generate,
+    turns,
+    site_catalog,
+    *,
+    current_draft=None,
+    unresolved_questions=None,
+    last_rejection="",
+    has_visual_edits=False,
+):
+    """Run one live conversational turn grounded in the safe site catalog."""
+    payload = {
+        "dialogue": [turns[0], *turns[1:][-11:]] if turns else [],
+        "current_draft": current_draft or {},
+        "unresolved_questions": list(unresolved_questions or []),
+        "last_rejection_comment": last_rejection or "",
+        "has_multi_edit_batch": bool(has_visual_edits),
+        "site_catalog": site_catalog,
+    }
+    raw = generate(CONVERSE_PROMPT, payload, CONVERSE_KEYS)
+    if not isinstance(raw, dict):
+        raise ValueError("Ожидался JSON-объект ответа чата.")
+    reply = raw.get("reply")
+    if not isinstance(reply, str) or not reply.strip():
+        raise ValueError("Пустой ответ ассистента.")
+    action = str(raw.get("action") or "chat").strip().lower()
+    if action not in ("chat", "propose"):
+        action = "chat"
+    tool = chat_tool(turns, str(raw.get("tool") or "").strip() or None)
+    checks = raw.get("acceptance_checks")
+    clean_checks = (
+        [c.strip() for c in checks if isinstance(c, str) and c.strip()][:5]
+        if isinstance(checks, list)
+        else []
+    )
+    return {
+        "reply": reply.strip()[:600],
+        "action": action,
+        "tool": tool,
+        "target_id": str(raw.get("target_id") or "").strip(),
+        "effect": str(raw.get("effect") or "").strip().lower(),
+        "after": str(raw.get("after") or "").strip(),
+        "layout": str(raw.get("layout") or "").strip().lower(),
+        "whole_page": bool(raw.get("whole_page")),
+        "acceptance_checks": clean_checks,
+    }

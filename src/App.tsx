@@ -219,17 +219,21 @@ function Landing({home,busy,create}:{
           <p className="request-mode-description" aria-live="polite">
             <span aria-hidden={requestMode !== 'free'}>
               {home.mode === 'test'
-                ? 'Диалог без ИИ. Используем правила сервиса.'
-                : 'Уточнитель Qwen получит текст разговора без файлов сайта. Карточку заполним по ходу диалога.'}
+                ? 'Диалог по правилам сервиса без ИИ — соберём правку шаг за шагом.'
+                : 'Живой диалог с ИИ: обсудим идею, подскажем варианты и соберём правку прямо в чате.'}
             </span>
 
             <span aria-hidden={requestMode !== 'strict'}>
-              Сформулируйте конкретную задачу или выберите готовый пример.
+              Инженерный бланк ТЗ: сразу поля задачи, цель на сайте и обязательные критерии приёмки.
             </span>
           </p>
         </div>
         <div className="chat-input">
-          <GrowingTextarea className="chat-textarea" placeholder="Напишите пожелание заказчика или надиктуйте голосом" aria-label="Исходное сообщение"
+          <GrowingTextarea className="chat-textarea"
+            placeholder={requestMode === 'free'
+              ? 'Опишите задачу своими словами — можно обсудить детали с ассистентом или надиктовать голосом'
+              : 'Сформулируйте точное ТЗ: страница, элемент, что изменить и как проверить'}
+            aria-label="Исходное сообщение"
             rows={3} maxLength={4000} value={voice.preview || input} disabled={busy} readOnly={voice.active}
             onChange={e=>{setInput(e.target.value);setChosen('')}}
             onPaste={blocked ? undefined : photo.paste}
@@ -263,7 +267,9 @@ function Landing({home,busy,create}:{
                 : <Mic size={16}/>
               }
             </button>
-            <button className="send-button" aria-label="Создать карточку" title="Создать карточку"
+            <button className="send-button"
+              aria-label={requestMode === 'free' ? 'Начать диалог' : 'Создать бланк ТЗ'}
+              title={requestMode === 'free' ? 'Начать диалог' : 'Создать бланк ТЗ'}
               disabled={!canSend} onClick={send}><SendHorizontal size={18}/></button>
           </div>
           {voiceOpen && <div className="voice-panel">

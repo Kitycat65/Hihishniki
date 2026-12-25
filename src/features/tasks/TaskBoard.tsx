@@ -225,6 +225,8 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
     setForm({...form, acceptance_checks:[...form.acceptance_checks.filter(s=>s.trim()), text]})
     setNewCheck('')
   }
+  const isStrict = t.request_mode === 'strict'
+  const fieldsFilled = [form.title,form.page,form.change,form.expected_result,form.before,form.after].every(s=>s.trim())
   const showLeftQuestions = editable && t.questions.length > 0 && (!hasConcreteEdit || unresolvedQuestions.length > 0)
   const leftQuestions = hasConcreteEdit ? visibleQuestions.filter(q => !effectiveAnswers[q]?.trim()) : visibleQuestions
   return <div className="workspace workspace-active">
@@ -299,12 +301,34 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
       </div>
     </section>
     <section className="task-panel">
-      <div className="task-header row-between">{chat?
-        <button className="header-button" disabled={dirty || locked} onClick={toggleCard}>Вернуться в чат</button>:'Карточка задачи и уточнения'}
+      <div className="task-header row-between">
+        <div className="task-header-left">
+          {chat
+            ? <button type="button" className="header-button" disabled={dirty || locked} onClick={toggleCard}>Вернуться в чат</button>
+            : <span>{isStrict ? 'Инженерный бланк ТЗ' : 'Карточка задачи'}</span>}
+          <span className={'mode-badge ' + (isStrict ? 'is-strict' : 'is-free')}>
+            {isStrict ? 'Строгое ТЗ' : 'Свободный режим'}
+          </span>
+        </div>
         <span className={'state '+t.status}>{names[t.status]}</span>
       </div>
       <div className="task-form">
         <ScopeExtension task={t} busy={busy} submit={submit}/>
+        {editable && isStrict && <div className="strict-checklist" aria-label="Готовность строгого ТЗ">
+          <span className={'strict-check-pill ' + (hasConcreteEdit ? 'is-done' : 'is-todo')}>
+            {hasConcreteEdit ? <CheckCircle2 size={13}/> : <CircleAlert size={13}/>}Цель на сайте
+          </span>
+          <span className={'strict-check-pill ' + (fieldsFilled ? 'is-done' : 'is-todo')}>
+            {fieldsFilled ? <CheckCircle2 size={13}/> : <CircleAlert size={13}/>}Поля ТЗ
+          </span>
+          <span className={'strict-check-pill ' + (checks.length > 0 ? 'is-done' : 'is-todo')}>
+            {checks.length > 0 ? <CheckCircle2 size={13}/> : <CircleAlert size={13}/>}Критерии · {checks.length}
+          </span>
+          <span className={'strict-check-pill ' + (!unresolvedQuestions.length ? 'is-done' : 'is-todo')}>
+            {!unresolvedQuestions.length ? <CheckCircle2 size={13}/> : <CircleAlert size={13}/>}
+            {unresolvedQuestions.length ? `Вопросы · ${unresolvedQuestions.length}` : 'Вопросы закрыты'}
+          </span>
+        </div>}
         {editable ? <>
           {picking && <VisualPicker task={t} prefix={home.preview} form={form} initialMode={pickerMode}
             close={()=>{setPicking(false);setPickerMode(undefined)}} apply={applyVisual}/>}
@@ -365,7 +389,7 @@ export default function TaskBoard({task:t,expanded,toggleCard,home,busy,submit,r
 
           {/* Зона 2 · Название, детали задачи и обязательные критерии проверки */}
           <section className={'card-section' + (!checks.length ? ' is-missing' : '')}>
-            <details className="card-details is-standalone" open={!checks.length || undefined}>
+            <details className="card-details is-standalone" open={isStrict || !checks.length || undefined}>
               <summary>
                 <span>Название и детали задачи</span>
                 <span className="card-details-meta">
