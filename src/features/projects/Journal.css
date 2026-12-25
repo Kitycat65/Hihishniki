@@ -1,6 +1,8 @@
 .journal-page {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   background: var(--theme-page, #120e0a);
@@ -52,6 +54,8 @@
   box-shadow: inset 0 0 0 1px var(--theme-accent-border, #754e26);
 }
 .journal-badge {
+  flex: none;
+  white-space: nowrap;
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 999px;
@@ -99,6 +103,7 @@
 .tree-stat strong { color: var(--theme-accent, #ffe7c9) }
 .tree-filters {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 5px;
 }
 .tree-filters button {
@@ -144,9 +149,13 @@
   background: var(--theme-accent-border, #8a7765);
   box-shadow: 0 0 0 2px var(--theme-accent-border, #473728);
 }
-.tree-dot.is-accepted { background: var(--theme-success, #22c55e); box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.35) }
-.tree-dot.is-rolled_back { background: var(--theme-danger, #ef4444); box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.35) }
-.tree-dot.is-rollback_undone { background: var(--theme-info, #38bdf8); box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35) }
+.tree-dot.is-accepted { color: var(--theme-success, #22c55e) }
+.tree-dot.is-rolled_back { color: var(--theme-danger, #ef4444) }
+.tree-dot.is-rollback_undone { color: var(--theme-info, #38bdf8) }
+.tree-dot:is(.is-accepted, .is-rolled_back, .is-rollback_undone) {
+  background: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 35%, transparent);
+}
 .tree-dot.is-head {
   width: 16px;
   height: 16px;
@@ -165,7 +174,11 @@
   flex-direction: column;
   gap: 7px;
   color: inherit;
-  transition: border-color .15s, background-color .15s, box-shadow .15s;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tree-card {
+    transition: border-color .15s, background-color .15s, box-shadow .15s;
+  }
 }
 .tree-card:hover {
   border-color: var(--theme-border-strong, #775534);
@@ -177,7 +190,7 @@
   box-shadow: 0 0 0 2px var(--theme-accent-shadow, rgba(255, 162, 57, 0.22));
 }
 .tree-card.flash {
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.75);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--theme-info, #38bdf8) 75%, transparent);
   border-color: var(--theme-info, #38bdf8);
 }
 .tree-card.is-root {
@@ -289,6 +302,7 @@
   font-size: 15px;
   color: var(--theme-text, #fff3e5);
 }
+.inspector-head h3 svg { display: inline }
 .inspector-files {
   display: flex;
   align-items: center;
@@ -393,7 +407,8 @@
 }
 @media (max-width: 960px) {
   .journal-body {
-    grid-template-columns: 1fr;
+    /* Let the full version tree determine where the comparison starts. */
+    display: block;
     overflow: auto;
   }
   .tree-pane {
@@ -404,6 +419,58 @@
   .inspector-pane {
     overflow: visible;
   }
+}
+@media (max-width: 600px) {
+  .journal-topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .journal-topbar-left { display: contents }
+  .journal-topbar-left > .header-button {
+    justify-self: start;
+    min-height: 40px;
+  }
+  .journal-topbar-right {
+    grid-area: 1 / 2;
+    gap: 6px;
+  }
+  .journal-topbar-right .header-button {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    justify-content: center;
+  }
+  .journal-action-label { display: none }
+  .journal-tabs {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .journal-tabs button {
+    justify-content: center;
+    gap: 4px;
+    padding: 7px 4px;
+    font-size: 12px;
+  }
+  .journal-page :is(.tree-pane, .inspector-pane, .journal-events-wrap, .inspector-card) {
+    padding: 12px;
+  }
+  .journal-page .feed-card {
+    gap: 8px;
+    padding: 10px;
+  }
+}
+@media (max-width: 360px) {
+  .journal-tabs svg { display: none }
+}
+@media (max-width: 960px) and (max-height: 540px) {
+  .journal-page {
+    display: block;
+    overflow: auto;
+  }
+  .journal-page :is(.journal-body, .journal-events-wrap) { overflow: visible }
 }
 
 .header-button.selected {
@@ -424,6 +491,7 @@
   margin: 0 auto;
 }
 .events-controls {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -436,6 +504,7 @@
   border-radius: 8px;
   padding: 5px 10px;
   font-size: 12px;
+  min-width: 0;
   max-width: 260px;
 }
 .tree-filters button.filter-admin,

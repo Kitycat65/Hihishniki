@@ -166,7 +166,10 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
     setSelectedHash(hash)
     setFlashHash(hash)
     setTimeout(() => {
-      document.getElementById('commit-node-' + hash.slice(0, 7))?.scrollIntoView({behavior: 'smooth', block: 'center'})
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      document.getElementById('commit-node-' + hash.slice(0, 7))?.scrollIntoView({
+        behavior: reduceMotion ? 'instant' : 'smooth', block: 'center'
+      })
     }, 30)
     setTimeout(() => setFlashHash(''), 1600)
   }
@@ -191,11 +194,13 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
         </div>
       </div>
       <div className="journal-topbar-right">
-        <button type="button" className="header-button" onClick={loadAll} disabled={loading}>
-          <RefreshCw size={14}/>Обновить
+        <button type="button" className="header-button" onClick={loadAll} disabled={loading}
+          aria-label="Обновить" title="Обновить">
+          <RefreshCw size={14}/><span className="journal-action-label">Обновить</span>
         </button>
-        <a className="header-button" style={{textDecoration: 'none'}} href={liveUrl} target="_blank" rel="noopener noreferrer">
-          <ExternalLink size={14}/>Открыть живой сайт
+        <a className="header-button" style={{textDecoration: 'none'}} href={liveUrl} target="_blank" rel="noopener noreferrer"
+          aria-label="Открыть живой сайт" title="Открыть живой сайт">
+          <ExternalLink size={14}/><span className="journal-action-label">Открыть живой сайт</span>
         </a>
       </div>
     </div>
@@ -231,7 +236,11 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
               <div role="button" tabIndex={0}
                 className={`tree-card ${isSelected ? 'selected' : ''} ${isFlash ? 'flash' : ''}`}
                 onClick={() => setSelectedHash(entry.commit_hash)}
-                onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setSelectedHash(entry.commit_hash) } }}>
+                onKeyDown={e => {
+                  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+                  e.preventDefault()
+                  if (!e.repeat) setSelectedHash(entry.commit_hash)
+                }}>
                 <div className="tree-card-top">
                   <span className="version-pill">v{ver}</span>
                   <span className="commit-hash">#{entry.short_commit}</span>
@@ -307,7 +316,7 @@ export default function Journal({site, prefix, task, initialTab = 'tree', close,
               <div>
                 <strong>Это текущая рабочая версия сайта (HEAD #{diffData.short_head}).</strong>
                 <div style={{fontSize: 12, opacity: 0.9, marginTop: 2}}>
-                  Выберите более раннюю версию слева, чтобы увидеть точный diff отличий от текущего сайта.
+                  Выберите более раннюю версию в древе, чтобы увидеть отличия от текущего сайта.
                 </div>
               </div>
             </div>
