@@ -4,13 +4,13 @@
 
 ## 1. Структура `backend/`
 
-- `start_mvp.py`, `start_gemini.py` — точки входа кабинета (`test`, `local`, `tusur`, `gemini`, `--defense`, `--bind`, `--port`, `--public-host`, `OPEN_CITY_ACCESS_TOKEN`). Не переносите их: на них завязаны `run.py`, `qa/` и `systemd` на Orange Pi.
-- `app/moderator.py` — главный роутер кабинета, middleware `guard` (проверка `Host`, `Origin`, `x-mvp`, CSP), жизненный цикл задачи и маршруты `/view/{key}/preview/*`.
+- `start_mvp.py`, `start_gemini.py` — точки входа кабинета (`test`, `local`, `tusur`, `gemini`, `--defense`, `--bind`, `--port`, `--public-host`, `OPEN_CITY_ACCESS_TOKEN`). Не переносите их: на них завязаны `run.py`, `qa/` и `systemd` на Orange Pi. Все живые модели (`tusur`, `local`, `gemini`) разделяют общее хранилище (`unified-live` / `defense-live`, `agent/examples.py::resolve_storage_dir` с автомиграцией `unified-*`), а тестовый режим остаётся изолированным (`unified-test` / `defense-test`). В `--defense` загружаются дословные T1–T8 из `backend/storage/case_data/messages.json` (`seed_case_messages`).
+- `app/moderator.py` — главный роутер кабинета, middleware `guard` (проверка `Host`, `Origin`, `x-mvp`, CSP), жизненный цикл задачи и маршруты `/view/{key}/preview/*`. Совместимость моделей при `/run` и `/examine` проверяется через `modes_compatible()` (переключение между живыми моделями разрешено, смешивание с `test` запрещено).
 - Окончательная отмена задачи (`declined`) закрывает ожидающую приёмки попытку и запрос на расширение области. Для принятой правки используется откат.
-- `app/models.py` — SQLite-схема: `Project`, `Task`, `Attempt`, `AuditLog`, `ArchivedChat`.
+- `app/models.py`, `app/database.py` — SQLite-схема (`Project`, `Task`, `Attempt`, `AuditLog`, `ArchivedChat`) с `timeout=15` для безопасной работы общего живого хранилища.
 - `app/routers/projects.py` — загрузка `.zip`, `/stats`, Git-журнал `/journal`, лента событий `/events`, `/diff/{commit_hash}`, ассеты `POST /assets` и `DELETE /assets?path=...` (только tracked-изображения с проверкой пути, `AuditLog` `asset_deleted` и коммитом в `GitSandbox.delete_asset`).
-- `app/services/visual.py` — парсер HTML/каталога (`Elements`, с `context` карточек для дублирующихся кнопок), `compile_visual_batch`, генерация патчей (`style`, `content`, `image`, `background-image`, `block`, `move`), поддержка `copies` (до 15 мест с `approved_targets`) для `content` и `style` (`background`/`text`/`frame`), `review_locations`, таргетинг занятий `lesson.html?id=N`.
-- `app/services/checked.py` — оркестратор генерации, единый слой ретраев `propose_with_retry` (учитывает `Retry-After` и `TimeoutError`), материализация и сверка с `check_card`.
+- `app/services/visual.py` — парсер HTML/каталога (`Elements`, с `context` карточек для дублирующихся кнопок), `compile_visual_batch`, генерация патчей (`style`, `content`, `image`, `background-image`, `block`, `move`), поддержка `copies` (до 15 мест с `approved_targets`) для `content` и `style` (`background`/`text`/`frame`), `review_locations` (включая `#signup` для `operation="form"`), таргетинг занятий `lesson.html?id=N`.
+- `app/services/checked.py` — оркестратор генерации, единый слой ретраев `propose_with_retry` (учитывает `Retry-After` и `TimeoutError`), `modes_compatible()`, материализация (`operation="form"` для `signup.html`, регистронезависимая сверка `#RRGGBB` для `visual`) и сверка с `check_card`.
 - `app/services/placement.py` — позиционирование элементов (`Слева Xpx, сверху Ypx` относительно стабильного контейнера и слоты внутри блока).
 - `app/services/git_sandbox.py`, `app/services/site_archive.py` — песочница, импорт ZIP (контроль реальных распакованных байт `MAX_EXPANDED_BYTES`), staging, коммиты, двухшаговый откат (`git revert`) и отмена отката.
 - `app/services/chat_plan.py`, `clarify_scope.py`, `scope_extension.py` — планировщик чата (`plan`, `plan_photo`, серверная валидация живого чата `resolve_chat_proposal`, `normalize_acceptance_checks`, `merge_acceptance_checks`), возврат запрещённых заявок и расширение области файлов. В живых режимах `/dialogue` вызывает `agent/dialogue.py::converse` с безопасным каталогом элементов `build_site_catalog` (без сырого HTML/кода), позволяя вести естественный диалог и собирать/уточнять правку прямо в чате без сброса в редактор.
@@ -39,8 +39,10 @@
    - В `compare.js` **не ставьте `!important`** на `outline-color`, `outline-width` и `box-shadow` у `[data-review-current]` — это глушит `@keyframes`-пульсацию.
    - В `picker.js` при каждом `renderSelection()` обновляется `data-page-frame` через `toggleAttribute` по `nextQueued`, перестраивается слой отложенных правок (`queuedStyle`, `restoreQueued()`, `allById`, `[data-queued]`) и сохраняется `stayingInline` при непрерывном inline-вводе текста.
    - В `visual.py` `Elements` выставляет `insert` для `h1..h6`, `p`, `div.notice`, `#catalog`, `#lesson`, `footer` (проверяется `test_visual_static_markup`).
-7. **Ретраи внешних LLM (`start_gemini.py`, `checked.py`):**
+7. **Ретраи, формат ответов и переключение LLM (`editors.py`, `start_gemini.py`, `checked.py`):**
    - Единственный слой ретраев — `checked.py::propose_with_retry`. Не добавляйте внутренние циклы ретраев в `Editor.generate()`; при `429`/`503` передавайте `EditorHTTPError(status, retry_after=...)` (fail-fast при `retry_after > 10s`), а сетевые таймауты (`httpx.TimeoutException`) транслируйте в `TimeoutError`.
+   - `Qwen.propose()` делегирует `Ollama.propose()` (без сырого `files` для `visual`, с поддержкой `BLOCK_LINES`). Все JSON-ответы `Editor.generate()` (включая `CONVERSE_KEYS`) должны содержать строго строковые значения.
+   - Автогенерируемые тексты карточек (`change`, `expected_result`, `acceptance_checks`) не должны содержать слова, попадающие под `forbidden()` (`удал*` и т.д. — используйте «исключены» / «убраны»).
 
 ## 3. Тестирование
 

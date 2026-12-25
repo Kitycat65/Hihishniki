@@ -25,18 +25,18 @@
 - `GET /api/tasks/{tid}` — полная карточка задачи, история версий, попытки, диалог, `visual_edits`, `locations`, `scope_clarification`, `scope_extension`.
 - `POST /api/tasks/{tid}/archive` — архивация / разархивация (`{ "archived": true | false }`).
 - `GET /api/tasks/{tid}/elements?unified=true` — каталог доступных страниц, элементов (включая `context` карточек), изображений и занятий (`lesson.html?id=N`) для `VisualPicker`.
-- `POST /api/tasks/{tid}/save` — сохранение черновика карточки (`Fields`, включая `visual` или `visual_edits`; `copies` поддерживаются для `content` и `style`: `background`/`text`/`frame`).
-- `POST /api/tasks/{tid}/confirm` — подтверждение границ правки (`human_confirmed = True`, проверка `acceptance_checks`, `approved_targets` для `content`/`style` с `copies`, `forbidden()`).
+- `POST /api/tasks/{tid}/save` — сохранение черновика карточки (`Fields`, `operation`: `label | color | typo | year | filter | form | visual`, включая `visual` или `visual_edits`; `copies` поддерживаются для `content` и `style`: `background`/`text`/`frame`).
+- `POST /api/tasks/{tid}/confirm` — подтверждение границ правки (`human_confirmed = True`, проверка `acceptance_checks`, `approved_targets` для `content`/`style` с `copies`, `parse_form_spec` для `operation="form"`, `forbidden()`).
 - `POST /api/tasks/{tid}/edit` — снятие подтверждения для редактирования карточки (`confirmed`/`rejected` → `draft`).
 - `POST /api/tasks/{tid}/decline` — окончательная отмена задачи из `draft`, `confirmed`, `review` или `rejected` (`reason` от 3 до 1500 символов). Сохраняет статус `declined` и отклоняет ожидающую приёмки попытку.
 - `POST /api/tasks/{tid}/dialogue` — свободный диалог с сохранением `visual_edits` / `visual` / `anchor`. Записи с `off_topic: true` остаются видимыми в истории, исключаются из контекста модели и не меняют карточку.
 - `POST /api/tasks/{tid}/clarify` и `POST /api/tasks/{tid}/questions` — уточнение карточки (блокируются `409`, если уже выбран `visual`, `visual_edits` или `anchor`; `/clarify` также проверяет `forbidden()`).
-- `POST /api/tasks/{tid}/pick-tool` и `POST /api/tasks/{tid}/block-draft` — подбор инструмента и черновик блока (только локальная Qwen, advisory).
-- `POST /api/tasks/{tid}/return-for-clarification` и `POST /api/tasks/{tid}/clarify-scope` — возврат запрещённой заявки на уточнение и создание новой связанной задачи.
+- `POST /api/tasks/{tid}/pick-tool` и `POST /api/tasks/{tid}/block-draft` — подбор инструмента и черновик блока (доступны для любой живой модели `editor.mode != "test"`, advisory).
+- `POST /api/tasks/{tid}/return-for-clarification` и `POST /api/tasks/{tid}/clarify-scope` — возврат запрещённой заявки на уточнение (с пояснением отсутствия БД пользователей для T7 и синхронным regex из `cards.py`) и создание новой связанной задачи.
 - `GET /api/tasks/{tid}/scope-extension/candidates` и `POST /api/tasks/{tid}/scope-extension/{request|cancel|approve}` — согласование расширения области на дополнительные файлы.
-- `POST /api/tasks/{tid}/run` — запуск генерации в staging.
-- `POST /api/tasks/{tid}/{aid}/review` — получение проверок, токена приёмки и превью.
-- `POST /api/tasks/{tid}/{aid}/examine` — независимая проверка diff моделью (advisory).
+- `POST /api/tasks/{tid}/run` — запуск генерации в staging (проверяет `modes_compatible()`: переключение между живыми моделями разрешено, смешивание с `test` возвращает `409`).
+- `POST /api/tasks/{tid}/{aid}/review` — получение проверок (включая автопроверки `signup.html` для `operation="form"`), токена приёмки и превью.
+- `POST /api/tasks/{tid}/{aid}/examine` — независимая проверка diff моделью (advisory, работает для любой живой модели через `modes_compatible()`).
 - `POST /api/tasks/{tid}/{aid}/accept` — применение staging в `live` (`token`, `reviewed_files`, `marks`).
 - `POST /api/tasks/{tid}/{aid}/reject` — отклонение попытки с комментарием.
 - `POST /api/tasks/{tid}/rollback/preview` (алиас `/undo`), `rollback/confirm` (алиас `/restore`) и `rollback/undo/{preview|confirm}` — двухшаговый откат и отмена отката.

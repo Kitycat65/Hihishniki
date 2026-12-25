@@ -21,10 +21,10 @@
 
 ## 2. Жизненный цикл правки (Human-in-the-loop)
 
-1. **Draft (`POST /api/tasks`)**: создаётся задача из свободного чата или строгой формы; при необходимости запускается диалог уточнения (`/dialogue`, `/clarify`, `/questions`) или открывается интерактивный редактор (`VisualPicker`).
+1. **Draft (`POST /api/tasks`)**: создаётся задача из свободного чата (живой диалог `converse()` по код-фри каталогу `build_site_catalog()` с фильтрацией `off_topic`) или строгой формы (инженерный бланк с обязательными критериями); при необходимости запускается диалог уточнения (`/dialogue`, `/clarify`, `/questions`) или открывается интерактивный редактор (`VisualPicker`).
 2. **Confirm (`POST /api/tasks/{id}/confirm`)**: модератор явно подтверждает границы правки (файлы, ожидаемый результат, критерии приёмки). Без `human_confirmed == True` и при наличии `forbidden()` или открытых вопросов запуск агента невозможен (`handover_rule`).
 3. **Run → Staging (`POST /api/tasks/{id}/run`)**:
-   - Для одиночных/текстовых правок вызывается выбранный `Editor` (возвращает только JSON, без доступа к ФС и Git).
+   - Для одиночных, текстовых, стилевых и формовых (`operation="form"`, `signup.html`) правок вызывается выбранный `Editor` (возвращает только плоский JSON, без доступа к ФС и Git). Переключение между живыми моделями (`Qwen ТУСУРа`, `Gemini API`, `Ollama`) работает на едином хранилище (`unified-live` / `defense-live`) через `modes_compatible()`, а `test` остаётся изолированным.
    - Для пакетного списка `visual_edits` сервер детерминированно компилирует подтверждённый пакет (`compile_visual_batch`).
    - Результат материализуется в изолированный staging-клон, сверяется с `check_card` и сохраняется как `Attempt` в статусе `review`.
 4. **Review (`POST /api/tasks/{id}/{attempt_id}/review`)**: генерируются автоматические проверки, diff кода и URL для синхронного сравнения «Было / Стало» (`PreviewPair` + `compare.js`).
@@ -41,8 +41,9 @@
 ## 4. Деплой на Orange Pi 3 LTS
 
 - Рабочий каталог на плате: `/opt/hihishniki` (собранный `dist/` доставляется с ПК через `deploy_opi.py`, Node.js на плате не требуется).
-- Три `systemd`-сервиса:
+- Основные `systemd`-сервисы на плате:
   - `open-city-gemini.service` (порт `8786`, Gemini API через локальный `xray` `127.0.0.1:10809`),
   - `open-city-test.service` (порт `8787`, оффлайн-резерв без ИИ),
-  - `open-city-tunnel.service` (`cloudflared` HTTPS-туннель на `127.0.0.1:8786`).
+  - `open-city-tunnel.service` (`cloudflared` HTTPS-туннель на `127.0.0.1:8786`),
+  - `open-city-discord-bot.service` (командный бот маршрутизации задач `#общие-задачи` → `#к-фронту` / `#к-бэку`).
 - Постоянный токен доступа хранится только в `/opt/hihishniki/backend/.env` (`OPEN_CITY_ACCESS_TOKEN`, `chmod 600`).

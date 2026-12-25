@@ -9,7 +9,7 @@
 - `shared/` — общий API-клиент и утилиты: `api.ts`, `previewViewport.ts`, `blockText.ts`, `toolHints.ts`, `hooks/{useDictation,usePastedPhoto}.ts`.
 - `features/editor/` — интерактивный редактор сайта: `VisualPicker.tsx/.css`, `BlockEditor.tsx`, `ToolChoice.tsx`.
 - `features/review/` — проверка изменений «Было / Стало»: `Result.tsx`, `PreviewPair.tsx/.css`, `PageCheck.tsx/.css`, `attempt-comparison/`.
-- `features/tasks/` — карточка задачи, свободный чат, фото по `Ctrl+V`, уточнение и расширение области: `TaskBoard.tsx`, `FreeChat.tsx`, `ChatPhoto.tsx/.css`, `ClarifyScope.tsx/.css`, `scope-extension/`.
+- `features/tasks/` — карточка задачи, свободный чат, фото по `Ctrl+V`, забраковка заявки, уточнение и расширение области: `TaskBoard.tsx`, `FreeChat.tsx`, `DiscardTask.tsx`, `ChatPhoto.tsx/.css`, `ClarifyScope.tsx/.css`, `scope-extension/`.
 - `features/projects/` — проекты, папки, меню действий, журнал/древо версий и клиентский отчёт: `ProjectPanel.tsx`, `SiteFolders.tsx/.css`, `SiteActionsMenu.tsx/.css`, `Journal.tsx/.css`, `customer-report/`.
 - `features/conversation/` — автономные компоненты истории диалогов (`ConversationPanel`, `Thread`; пока используются только в `qa/conversation-ui/`).
 - `assets/` — изображения (`logo_01.png`, `fon.png`).
@@ -44,13 +44,15 @@
   - Главный экран `Landing` (`App.tsx`) не добавляет лишних полей при смене режимов «Свободный» ↔ «Строгий» (без прыжков верстки), меняя только описание, плейсхолдер и подпись кнопки отправки.
 - **`features/projects/SiteActionsMenu.tsx`** и `App.tsx`:
   - На десктопе кнопки «Открыть сайт», «Журнал и древо» и «Обзор сайта» сгруппированы в выпадающую шестерёнку справа сверху (дубль «Журнал проекта» из верхней шапки убран).
+  - В списке чатов слева (`ChatRow`) и шапке карточки (`.task-header .state`) статусы задач подсвечиваются через `data-status` и токены `--theme-warning/-soft`, `--theme-danger/-soft`, `--theme-info`, `--theme-success/-soft` (обе темы).
   - Переключение темы использует `document.startViewTransition` + `flushSync` с учётом `prefers-reduced-motion` (`src/styles/theme.css`).
 - **`shared/api.ts`**:
-  - Используйте `safeRandomId()` вместо прямого `crypto.randomUUID()` (для работы на не-HTTPS LAN-адресах Orange Pi) и `readJsonSafe()` при обработке ответов `fetch`.
+  - Используйте `safeRandomId()` вместо прямого `crypto.randomUUID()` (для работы на не-HTTPS LAN-адресах Orange Pi), `readJsonSafe()` при обработке ответов `fetch` и `modelLabel(mode)` для отображения текущей LLM (поддерживает `qwen-api`, `gemini-api`, `local-*`, `test`).
+  - `Edit.operation` включает `'form'` (`signup.html` в `previewUrl` и «Упрощение формы» в `TaskBoard.tsx`).
 - **`features/review/PreviewPair.tsx`** + `backend/app/preview_scripts/compare.js`:
   - Канал `channel: 'compare'`, синхронный скролл и синхронные переходы по внутренним ссылкам (`navigate`) с сохранением `?compare=1`.
 - **`features/projects/Journal.tsx`**:
-  - Полноэкранная вкладка уровня проекта («Древо версий» `/journal` + `/diff/{hash}` и «Журнал проекта» `/events` с зелёным стилем Админа и синим ИИ).
+  - Полноэкранная вкладка уровня проекта («Древо версий» `/journal` + `/diff/{hash}` и «Журнал проекта» `/events` с зелёным стилем Админа и синим ИИ), с адаптивным лэйаутом `<=960px` / `<=600px` (`display: block`) без наложения панелей и поддержкой `prefers-reduced-motion`.
 - **Анимации и мобильная шторка (`styles/integration.css`, `features/projects/SiteFolders.css`):**
   - Все анимации оборачивайте в `@media (prefers-reduced-motion: no-preference)` (или отключайте при `reduce`).
   - У `dialog.tasks-drawer` внутри `@supports (transition-behavior: allow-discrete)` сохраняйте `z-index: 1100` (выше `.folder-menu`), чтобы при закрытии в Safari/Firefox шторка не проваливалась под `<main>`.
